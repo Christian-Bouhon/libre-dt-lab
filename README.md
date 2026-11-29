@@ -147,6 +147,24 @@ Then point darktable at the installed library via the **AI** tab in preferences
 prerequisites, manual install, and troubleshooting. Verify the active provider
 with `darktable -d ai`.
 
+### AI assistant (darkroom)
+
+The darkroom has a native **AI assistant** panel that proposes conservative
+slider adjustments for the current image. It can adjust active modules and
+activate allowed inactive modules. The allowed module list is managed in
+**Preferences -> Assistant**. By default it sends only metadata, slider values,
+local image statistics and the request as text. An optional 768 px preview of
+the current render, without metadata, can be enabled for vision-capable models.
+Ollama runs locally by default. API providers are optional: DeepSeek, OpenAI,
+OpenRouter, Groq, Mistral, xAI, Together, Fireworks, Perplexity, Google Gemini
+and Anthropic Claude. Each provider supports the optional preview when its model
+accepts images, and has its own endpoint, model and secure key slot.
+
+Configure it in **Preferences -> Assistant** (click **Detect** to list local
+Ollama models), then use **Analyze**, **Apply** and **Revert** in the darkroom
+panel. See [dev-doc/AI_ASSISTANT.md](dev-doc/AI_ASSISTANT.md) for setup,
+privacy, the module list and statistics.
+
 ### MCP server (optional)
 
 Libre DT-Lab ships `libre-dt-lab-mcp`, a headless

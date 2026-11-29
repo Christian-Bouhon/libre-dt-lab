@@ -4402,4 +4402,333 @@
     <shortdescription>order or exclude MIDI devices</shortdescription>
     <longdescription>comma-separated list of device name fragments that if matched load MIDI device at id given by location in list\nadd encoding and number of knobs like 'Loupedeck:127,BeatStep:63:16'\nprefix with '-' to ignore matching devices\njust '-' stops loading all further devices or on its own disables MIDI completely</longdescription>
   </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/modules</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>allowed assistant modules</shortdescription>
+    <longdescription>pipe-separated list of module operations the assistant may use; empty selects the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/tone_texture</name>
+    <type>string</type>
+    <default>auto</default>
+    <shortdescription>assistant tone and texture preference</shortdescription>
+    <longdescription>preferred module for local tone and texture work</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/tone_mapper</name>
+    <type>string</type>
+    <default>auto</default>
+    <shortdescription>assistant tone mapper preference</shortdescription>
+    <longdescription>preferred tone mapper, or auto to follow the darkroom workflow</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/color</name>
+    <type>string</type>
+    <default>auto</default>
+    <shortdescription>assistant color preference</shortdescription>
+    <longdescription>preferred module for color work, or auto</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/detail</name>
+    <type>string</type>
+    <default>auto</default>
+    <shortdescription>assistant detail preference</shortdescription>
+    <longdescription>preferred module for detail work, or auto</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/exposure_bias</name>
+    <type min="-2.0" max="2.0">float</type>
+    <default>0.0</default>
+    <shortdescription>assistant exposure bias</shortdescription>
+    <longdescription>base exposure bias added to the assistant suggestion when highlights allow</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/auto_refine</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>auto-refine assistant plans</shortdescription>
+    <longdescription>run one refinement pass on the provisional preview</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/autoapply</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>autoapply assistant plans</shortdescription>
+    <longdescription>apply each valid plan immediately in the darkroom</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/auto_3dcf</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>auto-adjust 3DCF before the assistant preview</shortdescription>
+    <longdescription>apply 3DCF's automatic tone adjustment once per image</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/auto_3dcf_mode</name>
+    <type>string</type>
+    <default>neutral</default>
+    <shortdescription>3DCF auto-adjust mode</shortdescription>
+    <longdescription>contrasty, neutral or soft</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/auto_agx_levels</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>AGX auto levels</shortdescription>
+    <longdescription>read exposure from metadata and the exposure module before the preview</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/auto_agx_pivot</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>AGX auto pivot target output</shortdescription>
+    <longdescription>set the pivot from the image average luminance before the preview</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/send_image</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>send a preview image to the assistant</shortdescription>
+    <longdescription>attach a metadata-free JPEG preview when the provider supports vision</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/allow_cloud_models</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>include Ollama cloud models</shortdescription>
+    <longdescription>list Ollama cloud models during model detection</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/timeout</name>
+    <type min="0" max="3600">int</type>
+    <default>0</default>
+    <shortdescription>assistant request timeout</shortdescription>
+    <longdescription>seconds before a provider request times out; 0 uses the provider default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/provider</name>
+    <type>string</type>
+    <default>ollama</default>
+    <shortdescription>assistant API provider</shortdescription>
+    <longdescription>provider identifier used by the assistant</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>legacy assistant endpoint</shortdescription>
+    <longdescription>legacy endpoint kept for migration</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>legacy assistant model</shortdescription>
+    <longdescription>legacy model kept for migration</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/ollama/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant ollama endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/ollama/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant ollama model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/deepseek/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant deepseek endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/deepseek/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant deepseek model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/openai_gpt/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant openai_gpt endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/openai_gpt/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant openai_gpt model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/openrouter/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant openrouter endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/openrouter/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant openrouter model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/groq/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant groq endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/groq/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant groq model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/mistral/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant mistral endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/mistral/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant mistral model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/xai/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant xai endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/xai/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant xai model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/together/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant together endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/together/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant together model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/fireworks/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant fireworks endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/fireworks/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant fireworks model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/perplexity/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant perplexity endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/perplexity/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant perplexity model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/local_openai/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant local_openai endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/local_openai/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant local_openai model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/gemini/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant gemini endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/gemini/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant gemini model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/anthropic/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant anthropic endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/anthropic/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant anthropic model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/custom/endpoint</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant custom endpoint</shortdescription>
+    <longdescription>per-provider endpoint for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/custom/model</name>
+    <type>string</type>
+    <default></default>
+    <shortdescription>assistant custom model</shortdescription>
+    <longdescription>per-provider model for the assistant; empty uses the built-in default</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/batch_max_images</name>
+    <type min="1" max="1000">int</type>
+    <default>10</default>
+    <shortdescription>maximum images per batch</shortdescription>
+    <longdescription>maximum number of selected images processed by one lighttable batch; each image costs one assistant request, or two with auto-refine</longdescription>
+  </dtconfig>
 </dtconfiglist>

@@ -346,6 +346,12 @@ typedef struct dt_iop_3dcf_gui_data_t
   gboolean auto_apply_requested;
   /* Preset read from auto_mode_combo when the flag above is set. */
   dt_iop_st_auto_mode_t auto_requested_mode;
+  /* Optional completion callback for the assistant's "auto before preview"
+     request. Cleared once called. */
+  void (*assistant_auto_done)(gpointer user_data);
+  gpointer assistant_auto_data;
+  guint auto_generation;
+  guint auto_requested_generation;
   /* Picked grey-point luminance (scene-referred Y, module working space).
      0 = no pick, the estimator falls back to the scene average.
      Deliberately not a module parameter: only the resulting sliders
@@ -979,8 +985,71 @@ static void _auto_request(dt_iop_module_t *self, dt_iop_st_auto_mode_t mode)
   if(!g) return;
 
   g->auto_requested_mode = mode;
+  g->auto_requested_generation = ++g->auto_generation;
   g->auto_apply_requested = TRUE;
   dt_dev_reprocess_preview(self->dev);
+}
+
+/* Entry point for the AI assistant: request the same auto-adjust as the
+   color picker, with an optional completion callback fired after the history
+   item is written. Returns FALSE when the module has no GUI/preview context. */
+__attribute__((visibility("default")))
+gboolean dt_iop_3dcf_request_auto(dt_iop_module_t *self,
+                                  int mode,
+                                  void (*done)(gpointer),
+                                  gpointer user_data)
+{
+  if(!self || !self->gui_data || !self->dev) return FALSE;
+  dt_iop_st_auto_mode_t auto_mode
+    = (mode >= DT_ST_AUTO_CONTRASTY && mode <= DT_ST_AUTO_SOFT)
+        ? (dt_iop_st_auto_mode_t)mode
+        : DT_ST_AUTO_NEUTRAL;
+
+  dt_iop_3dcf_gui_data_t *g = self->gui_data;
+  g->assistant_auto_done = done;
+  g->assistant_auto_data = user_data;
+  _auto_request(self, auto_mode);
+  return TRUE;
+}
+
+/* Headless variant used by the lighttable batch: computes the same auto
+   settings from the module input buffer (linear Rec.2020 RGB, the buffer
+   process() receives in ivoid) and writes them into the module params. No
+   GUI data, preview pipe or idle callback is involved. Returns TRUE when the
+   parameters actually moved. */
+__attribute__((visibility("default")))
+gboolean dt_iop_3dcf_auto_apply(dt_iop_module_t *self,
+                                const float *in,
+                                const int width,
+                                const int height,
+                                const int ch,
+                                const int mode)
+{
+  if(!self || !self->params || !in || width <= 0 || height <= 0 || ch < 3
+     || self->params_size < (int)sizeof(dt_iop_3dcf_params_t))
+    return FALSE;
+
+  const dt_iop_st_auto_mode_t auto_mode
+    = (mode >= DT_ST_AUTO_CONTRASTY && mode <= DT_ST_AUTO_SOFT)
+        ? (dt_iop_st_auto_mode_t)mode
+        : DT_ST_AUTO_NEUTRAL;
+
+  dt_iop_3dcf_params_t before;
+  memcpy(&before, self->params, sizeof(before));
+  auto_adjust_3dcf_params(in, width, height, ch,
+                          (dt_iop_3dcf_params_t *)self->params, auto_mode, 0.0f);
+  return memcmp(&before, self->params, sizeof(before)) != 0;
+}
+
+__attribute__((visibility("default")))
+void dt_iop_3dcf_cancel_auto(dt_iop_module_t *self)
+{
+  if(!self || !self->gui_data) return;
+  dt_iop_3dcf_gui_data_t *g = self->gui_data;
+  g->auto_generation++;
+  g->auto_apply_requested = FALSE;
+  g->assistant_auto_done = NULL;
+  g->assistant_auto_data = NULL;
 }
 
 /* Changing the combobox selection doesn't move the picker's sampled area:
@@ -1016,12 +1085,19 @@ typedef struct _st_auto_result_t
 {
   dt_iop_module_t *self;
   dt_iop_3dcf_params_t params;
+  guint generation;
 } _st_auto_result_t;
 static gboolean _auto_apply_to_gui(gpointer user_data)
 {
   _st_auto_result_t *res = (_st_auto_result_t *)user_data;
   dt_iop_module_t *self = res->self;
   dt_iop_3dcf_gui_data_t *g = self->gui_data;
+
+  if(!g || res->generation != g->auto_generation)
+  {
+    free(res);
+    return G_SOURCE_REMOVE;
+  }
 
   if(g)
   {
@@ -1049,7 +1125,16 @@ static gboolean _auto_apply_to_gui(gpointer user_data)
     gtk_widget_queue_draw(GTK_WIDGET(g->graph));
   }
 
+  void (*assistant_done)(gpointer) = g ? g->assistant_auto_done : NULL;
+  gpointer assistant_data = g ? g->assistant_auto_data : NULL;
+  if(g)
+  {
+    g->assistant_auto_done = NULL;
+    g->assistant_auto_data = NULL;
+  }
+
   free(res);
+  if(assistant_done) assistant_done(assistant_data);
   return G_SOURCE_REMOVE;
 }
 
@@ -2630,6 +2715,7 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
       if(res)
       {
         res->self = self;
+        res->generation = g->auto_requested_generation;
         memcpy(&res->params, &d->params, sizeof(dt_iop_3dcf_params_t));
         auto_adjust_3dcf_params((const float *)ivoid, width, height, ch, &res->params,
                                 mode, picked_grey);

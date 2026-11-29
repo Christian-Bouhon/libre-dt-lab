@@ -38091,9 +38091,6 @@ msgstr ""
 #~ msgid "save"
 #~ msgstr "Enregistrer"
 
-#~ msgid "add"
-#~ msgstr "Ajouter"
-
 #~ msgid "write sidecar file for each image"
 #~ msgstr "Écrire un fichier XMP redondant pour chaque image"
 
@@ -44558,3 +44555,1065 @@ msgstr ""
 #~ msgctxt "accel"
 #~ msgid "history copy"
 #~ msgstr "Copier le développement"
+
+#: src/common/assistant/assistant_actions.c:585
+msgid "`%s.%s` is outside the requested scope"
+msgstr "`%s.%s` est hors du périmètre demandé"
+
+#: src/common/assistant/assistant_actions.c:624
+msgid "assistant returned an empty response"
+msgstr "l’assistant a renvoyé une réponse vide"
+
+#: src/common/assistant/assistant_actions.c:632
+msgid "assistant did not return a JSON object"
+msgstr "l’assistant n’a pas renvoyé d’objet JSON"
+
+#: src/common/assistant/assistant_actions.c:642
+msgid "assistant returned invalid JSON"
+msgstr "l’assistant a renvoyé un JSON invalide"
+
+#: src/common/assistant/assistant_actions.c:651
+msgid "assistant returned an unexpected response"
+msgstr "l’assistant a renvoyé une réponse inattendue"
+
+#: src/common/assistant/assistant_actions.c:670
+msgid "assistant response has no changes array"
+msgstr "la réponse de l’assistant ne contient pas de tableau de modifications"
+
+#: src/common/assistant/assistant_actions.c:683 src/common/assistant/assistant_actions.c:702
+msgid "assistant returned an invalid change"
+msgstr "l’assistant a renvoyé une modification invalide"
+
+#: src/common/assistant/assistant_actions.c:692 src/common/assistant/assistant_actions.c:734
+msgid "assistant returned an incomplete change"
+msgstr "l’assistant a renvoyé une modification incomplète"
+
+#: src/common/assistant/assistant_actions.c:744
+msgid "assistant returned a non-numeric value"
+msgstr "l’assistant a renvoyé une valeur non numérique"
+
+#: src/common/assistant/assistant_actions.c:840 src/common/assistant/assistant_actions.c:1088
+msgid "`%s` is proposed twice"
+msgstr "`%s` est proposé deux fois"
+
+#: src/common/assistant/assistant_actions.c:842 src/common/assistant/assistant_actions.c:1111
+msgid "module `%s` cannot be activated"
+msgstr "le module `%s` ne peut pas être activé"
+
+#: src/common/assistant/assistant_actions.c:851
+msgid "`%s`: another tone mapper is already active"
+msgstr "`%s` : un autre mappeur tonal est déjà actif"
+
+#: src/common/assistant/assistant_actions.c:854
+msgid "`%s`: preferred tone mapper is `%s`"
+msgstr "`%s` : le mappeur tonal préféré est `%s`"
+
+#: src/common/assistant/assistant_actions.c:862
+msgid "`%s`: too many new modules"
+msgstr "`%s` : trop de nouveaux modules"
+
+#: src/common/assistant/assistant_actions.c:886
+msgid "`%s.%s`: too many changes"
+msgstr "`%s.%s` : trop de modifications"
+
+#: src/common/assistant/assistant_actions.c:1010 src/common/assistant/assistant_actions.c:1011
+msgid "safety-limited"
+msgstr "limité par sécurité"
+
+#: src/common/assistant/assistant_actions.c:1044
+msgid "no plan to validate"
+msgstr "aucun plan à valider"
+
+#: src/common/assistant/assistant_actions.c:1050
+msgid "assistant proposed too many changes"
+msgstr "l’assistant a proposé trop de modifications"
+
+#: src/common/assistant/assistant_actions.c:1066
+msgid "module `%s` is not allowed in preferences"
+msgstr "le module `%s` n’est pas autorisé dans les préférences"
+
+#: src/common/assistant/assistant_actions.c:1079
+msgid "`%s.%s` is not allowed"
+msgstr "`%s.%s` n’est pas autorisé"
+
+#: src/common/assistant/assistant_actions.c:1100
+msgid "module `%s` cannot expose `%s`"
+msgstr "le module `%s` ne peut pas exposer `%s`"
+
+#: src/common/assistant/assistant_actions.c:1124
+msgid "assistant proposed too many new modules"
+msgstr "l’assistant a proposé trop de nouveaux modules"
+
+#: src/common/assistant/assistant_actions.c:1135
+msgid "another tone mapper is already active"
+msgstr "un autre mappeur tonal est déjà actif"
+
+#: src/common/assistant/assistant_actions.c:1145
+msgid "preferred tone mapper is `%s`"
+msgstr "le mappeur tonal préféré est `%s`"
+
+#: src/common/assistant/assistant_actions.c:1155
+msgid "assistant proposed an invalid value"
+msgstr "l’assistant a proposé une valeur invalide"
+
+#: src/common/assistant/assistant_actions.c:1162
+msgid "`%s.%s` proposed %.3g is outside [%.3g, %.3g]"
+msgstr "`%s.%s` : la valeur proposée %.3g est hors de [%.3g, %.3g]"
+
+#: src/common/assistant/assistant_actions.c:1176
+msgid "`%s.%s` change is too large (current %.3g, proposed %.3g, max delta %.3g)"
+msgstr "`%s.%s` : modification trop importante (actuelle %.3g, proposée %.3g, écart max %.3g)"
+
+#: src/common/assistant/assistant_actions.c:1186
+msgid "; use `exposure.exposure` for a larger global exposure change"
+msgstr " ; utilisez `exposure.exposure` pour une modification d’exposition globale plus importante"
+
+#: src/common/assistant/assistant_actions.c:1311
+msgid "exposure bias preference"
+msgstr "préférence de biais d’exposition"
+
+#: src/common/assistant/assistant_actions.c:1414
+msgid "no apply session"
+msgstr "aucune session d’application"
+
+#: src/common/assistant/assistant_actions.c:1420 src/common/assistant/assistant_actions.c:1452
+msgid "assistant changes require the darkroom view"
+msgstr "les modifications de l’assistant nécessitent la vue chambre noire"
+
+#: src/common/assistant/assistant_actions.c:1430
+msgid "could not create the revert snapshot; no change was applied"
+msgstr "impossible de créer l’instantané d’annulation ; aucune modification n’a été appliquée"
+
+#: src/common/assistant/assistant_actions.c:1447
+msgid "no plan to apply"
+msgstr "aucun plan à appliquer"
+
+#: src/common/assistant/assistant_actions.c:1459 src/libs/ai_assistant.c:683 src/libs/ai_assistant.c:1073 src/libs/ai_assistant.c:1098 src/libs/ai_assistant.c:1110 src/libs/ai_assistant.c:1324
+msgid "invalid plan"
+msgstr "plan invalide"
+
+#: src/common/assistant/assistant_actions.c:1468
+msgid "this apply session belongs to another image"
+msgstr "cette session d’application appartient à une autre image"
+
+#: src/common/assistant/assistant_actions.c:1493
+msgid "cannot load module `%s`"
+msgstr "impossible de charger le module `%s`"
+
+#: src/common/assistant/assistant_actions.c:1526 src/common/assistant/assistant_actions.c:1913
+msgid "no valid change is selected"
+msgstr "aucune modification valide n’est sélectionnée"
+
+#: src/common/assistant/assistant_actions.c:1682 src/common/assistant/assistant_actions.c:1859
+msgid "could not create the revert snapshot"
+msgstr "impossible de créer l’instantané d’annulation"
+
+#: src/common/assistant/assistant_actions.c:1838
+msgid "no image or plan to apply"
+msgstr "aucune image ou plan à appliquer"
+
+#: src/common/assistant/assistant_actions.c:1884
+msgid "module `%s` is not available"
+msgstr "le module `%s` n’est pas disponible"
+
+#: src/common/assistant/assistant_actions.c:1953 src/common/assistant/assistant_actions.c:2065
+msgid "revert snapshot is unavailable"
+msgstr "l’instantané d’annulation est indisponible"
+
+#: src/common/assistant/assistant_actions.c:1960
+msgid "could not restore the revert snapshot; the current history was left unchanged"
+msgstr "impossible de restaurer l’instantané d’annulation ; l’historique actuel n’a pas été modifié"
+
+#: src/common/assistant/assistant_actions.c:1994 src/common/assistant/assistant_actions.c:2059
+msgid "nothing to revert"
+msgstr "rien à annuler"
+
+#: src/common/assistant/assistant_context.c:91
+msgid "no image is open in the darkroom"
+msgstr "aucune image n’est ouverte dans la chambre noire"
+
+#: src/common/assistant/assistant_image.c:105
+msgid "no image to analyze"
+msgstr "aucune image à analyser"
+
+#: src/common/assistant/assistant_image.c:142
+msgid "could not build the preview image"
+msgstr "impossible de générer l’image d’aperçu"
+
+#: src/common/assistant/assistant_image.c:151
+msgid "could not allocate the preview image"
+msgstr "impossible d’allouer l’image d’aperçu"
+
+#: src/common/assistant/assistant_image.c:179
+msgid "could not encode the preview image: %s"
+msgstr "impossible d’encoder l’image d’aperçu : %s"
+
+#: src/common/assistant/assistant_image.c:180 src/libs/ai_assistant.c:503 src/libs/ai_assistant.c:1250 src/libs/ai_assistant.c:1489 src/libs/ai_assistant.c:1974 src/libs/ai_assistant.c:2154 src/libs/ai_assistant.c:2162 src/libs/ai_assistant.c:2205 src/libs/ai_assistant.c:2218
+msgid "unknown error"
+msgstr "erreur inconnue"
+
+#: src/common/assistant/assistant_provider.c:35
+msgid "Ollama (local)"
+msgstr "Ollama (local)"
+
+#: src/common/assistant/assistant_provider.c:37
+msgid "DeepSeek"
+msgstr "DeepSeek"
+
+#: src/common/assistant/assistant_provider.c:40
+msgid "OpenAI"
+msgstr "OpenAI"
+
+#: src/common/assistant/assistant_provider.c:43
+msgid "OpenRouter"
+msgstr "OpenRouter"
+
+#: src/common/assistant/assistant_provider.c:46
+msgid "Groq"
+msgstr "Groq"
+
+#: src/common/assistant/assistant_provider.c:49
+msgid "Mistral"
+msgstr "Mistral"
+
+#: src/common/assistant/assistant_provider.c:52
+msgid "xAI Grok"
+msgstr "xAI Grok"
+
+#: src/common/assistant/assistant_provider.c:55
+msgid "Together AI"
+msgstr "Together AI"
+
+#: src/common/assistant/assistant_provider.c:58
+msgid "Fireworks AI"
+msgstr "Fireworks AI"
+
+#: src/common/assistant/assistant_provider.c:61
+msgid "Perplexity"
+msgstr "Perplexity"
+
+#: src/common/assistant/assistant_provider.c:65
+msgid "Local server (LM Studio / vLLM)"
+msgstr "Serveur local (LM Studio / vLLM)"
+
+#: src/common/assistant/assistant_provider.c:68
+msgid "Google Gemini"
+msgstr "Google Gemini"
+
+#: src/common/assistant/assistant_provider.c:72
+msgid "Anthropic Claude"
+msgstr "Anthropic Claude"
+
+#: src/common/assistant/assistant_provider.c:75
+msgid "Custom API"
+msgstr "API personnalisée"
+
+#: src/common/assistant/assistant_provider.c:235 src/common/assistant/assistant_provider.c:488
+msgid "API key contains invalid characters"
+msgstr "la clé API contient des caractères invalides"
+
+#: src/common/assistant/assistant_provider.c:243 src/common/assistant/assistant_provider.c:265
+msgid "secure storage is unavailable; the key is kept for this session only"
+msgstr "le stockage sécurisé est indisponible ; la clé n’est conservée que pour cette session"
+
+#: src/common/assistant/assistant_provider.c:413
+msgid "could not initialize the URL parser"
+msgstr "impossible d’initialiser l’analyseur d’URL"
+
+#: src/common/assistant/assistant_provider.c:421
+msgid "endpoint is not a valid URL"
+msgstr "le point de terminaison n’est pas une URL valide"
+
+#: src/common/assistant/assistant_provider.c:433 src/common/assistant/assistant_provider.c:441
+msgid "endpoint must use http:// or https://"
+msgstr "le point de terminaison doit utiliser http:// ou https://"
+
+#: src/common/assistant/assistant_provider.c:448
+msgid "endpoint has no host"
+msgstr "le point de terminaison n’a pas d’hôte"
+
+#: src/common/assistant/assistant_provider.c:455
+msgid "http endpoints are allowed only for localhost or a loopback address; use https:// for remote endpoints"
+msgstr "les points de terminaison http ne sont autorisés que pour localhost ou une adresse de bouclage ; utilisez https:// pour les points de terminaison distants"
+
+#: src/common/assistant/assistant_provider.c:476
+msgid "endpoint is empty"
+msgstr "le point de terminaison est vide"
+
+#: src/common/assistant/assistant_provider.c:481
+msgid "model is empty; use detect or type a model"
+msgstr "le modèle est vide ; utilisez la détection ou saisissez un modèle"
+
+#: src/common/assistant/assistant_provider.c:494
+msgid "API key is required for this provider"
+msgstr "une clé API est requise pour ce fournisseur"
+
+#: src/common/assistant/assistant_provider.c:1127 src/common/assistant/assistant_provider.c:1742
+msgid "could not initialize the network client"
+msgstr "impossible d’initialiser le client réseau"
+
+#: src/common/assistant/assistant_provider.c:1164
+msgid "invalid JSON response"
+msgstr "réponse JSON invalide"
+
+#: src/common/assistant/assistant_provider.c:1173
+msgid "unexpected model list response"
+msgstr "réponse inattendue de la liste des modèles"
+
+#: src/common/assistant/assistant_provider.c:1245
+msgid "invalid Ollama endpoint"
+msgstr "point de terminaison Ollama invalide"
+
+#: src/common/assistant/assistant_provider.c:1261
+msgid "Ollama is not reachable: %s"
+msgstr "Ollama est injoignable : %s"
+
+#: src/common/assistant/assistant_provider.c:1262 src/common/assistant/assistant_provider.c:1386
+msgid "network error"
+msgstr "erreur réseau"
+
+#: src/common/assistant/assistant_provider.c:1273
+msgid "Ollama returned HTTP %ld: %s"
+msgstr "Ollama a renvoyé HTTP %ld : %s"
+
+#: src/common/assistant/assistant_provider.c:1283
+msgid "Ollama returned invalid JSON"
+msgstr "Ollama a renvoyé un JSON invalide"
+
+#: src/common/assistant/assistant_provider.c:1343
+msgid "invalid endpoint"
+msgstr "point de terminaison invalide"
+
+#: src/common/assistant/assistant_provider.c:1384
+msgid "%s is not reachable: %s"
+msgstr "%s est injoignable : %s"
+
+#: src/common/assistant/assistant_provider.c:1399 src/common/assistant/assistant_provider.c:1955 src/common/assistant/assistant_provider.c:1978
+msgid "%s returned HTTP %ld: %s"
+msgstr "%s a renvoyé HTTP %ld : %s"
+
+#: src/common/assistant/assistant_provider.c:1415
+msgid "%s returned an invalid model list: %s"
+msgstr "%s a renvoyé une liste de modèles invalide : %s"
+
+#: src/common/assistant/assistant_provider.c:1417
+msgid "parse error"
+msgstr "erreur d’analyse"
+
+#: src/common/assistant/assistant_provider.c:1505
+msgid "provider returned invalid JSON"
+msgstr "le fournisseur a renvoyé un JSON invalide"
+
+#: src/common/assistant/assistant_provider.c:1513
+msgid "provider returned an unexpected response"
+msgstr "le fournisseur a renvoyé une réponse inattendue"
+
+#: src/common/assistant/assistant_provider.c:1669
+msgid "Gemini blocked the request: %s"
+msgstr "Gemini a bloqué la requête : %s"
+
+#: src/common/assistant/assistant_provider.c:1670
+msgid "unknown reason"
+msgstr "raison inconnue"
+
+#: src/common/assistant/assistant_provider.c:1678
+msgid "the provider stopped before the answer was complete (token limit reached)"
+msgstr "le fournisseur s’est arrêté avant la fin de la réponse (limite de jetons atteinte)"
+
+#: src/common/assistant/assistant_provider.c:1680
+msgid "provider returned no usable message content"
+msgstr "le fournisseur n’a renvoyé aucun contenu de message exploitable"
+
+#: src/common/assistant/assistant_provider.c:1734
+msgid "assistant is not configured"
+msgstr "l’assistant n’est pas configuré"
+
+#: src/common/assistant/assistant_provider.c:1828
+msgid "could not build the request"
+msgstr "impossible de construire la requête"
+
+#: src/common/assistant/assistant_provider.c:1856 src/common/assistant/assistant_provider.c:1995
+msgid "request cancelled"
+msgstr "requête annulée"
+
+#: src/common/assistant/assistant_provider.c:1866
+msgid "Ollama did not answer within %d seconds. The model may still be loading, or it may be too large for this machine. Try a smaller model."
+msgstr "Ollama n’a pas répondu dans les %d secondes. Le modèle est peut-être encore en cours de chargement, ou trop volumineux pour cette machine. Essayez un modèle plus petit."
+
+#: src/common/assistant/assistant_provider.c:1871
+msgid "the provider did not answer within %d seconds"
+msgstr "le fournisseur n’a pas répondu dans les %d secondes"
+
+#: src/common/assistant/assistant_provider.c:1884
+msgid "Ollama is not reachable at %s. Make sure it is running."
+msgstr "Ollama est injoignable à l’adresse %s. Vérifiez qu’il est bien démarré."
+
+#: src/common/assistant/assistant_provider.c:1897
+msgid "Ollama request failed at %s: %s"
+msgstr "échec de la requête Ollama à %s : %s"
+
+#: src/common/assistant/assistant_provider.c:1968
+msgid "Ollama model '%s' is not installed. Open Preferences > Assistant and click Detect."
+msgstr "le modèle Ollama « %s » n’est pas installé. Ouvrez Préférences > Assistant et cliquez sur Détecter."
+
+#: src/common/assistant/assistant_provider.c:1972
+msgid "authentication failed for %s (HTTP %ld): %s. Check that the API key belongs to this provider and is the secret key, not its identifier."
+msgstr "échec de l’authentification pour %s (HTTP %ld) : %s. Vérifiez que la clé API correspond à ce fournisseur et qu’il s’agit de la clé secrète, pas de son identifiant."
+
+#: src/common/assistant/assistant_provider.c:2007
+msgid "request failed"
+msgstr "échec de la requête"
+
+#: src/common/assistant/assistant_stats.c:141
+msgid "invalid pixel buffer"
+msgstr "tampon de pixels invalide"
+
+#: src/common/assistant/assistant_stats.c:339
+msgid "no image to render"
+msgstr "aucune image à rendre"
+
+#: src/common/assistant/assistant_stats.c:376
+msgid "could not render the image"
+msgstr "impossible de rendre l’image"
+
+#: src/common/assistant/assistant_stats.c:397
+msgid "could not compute image statistics"
+msgstr "impossible de calculer les statistiques de l’image"
+
+#: src/gui/preferences_assistant.c:146
+msgid "%d module(s) allowed"
+msgstr "%d module(s) autorisé(s)"
+
+#: src/gui/preferences_assistant.c:353
+msgid "Endpoint changed. Click detect to list models, or type a model."
+msgstr "Point de terminaison modifié. Cliquez sur Détecter pour lister les modèles, ou saisissez un modèle."
+
+#: src/gui/preferences_assistant.c:369
+msgid "Ollama runs locally by default. Cloud models are opt-in. The optional preview image stays local unless a cloud model is selected."
+msgstr "Ollama s’exécute localement par défaut. Les modèles cloud sont optionnels. L’image d’aperçu facultative reste locale sauf si un modèle cloud est sélectionné."
+
+#: src/gui/preferences_assistant.c:375
+msgid "Cloud provider: text is sent; a 1280 px preview image is sent only if explicitly enabled, without metadata."
+msgstr "Fournisseur cloud : le texte est envoyé ; une image d’aperçu de 1280 px n’est envoyée que si elle est explicitement activée, sans métadonnées."
+
+#: src/gui/preferences_assistant.c:377
+msgid "Cloud provider: text is sent to the provider; images are never sent."
+msgstr "Fournisseur cloud : le texte est envoyé au fournisseur ; les images ne sont jamais envoyées."
+
+#: src/gui/preferences_assistant.c:380
+msgid "Local server endpoint; the optional preview image stays on this machine if the endpoint is local."
+msgstr "Point de terminaison de serveur local ; l’image d’aperçu facultative reste sur cette machine si le point de terminaison est local."
+
+#: src/gui/preferences_assistant.c:384
+msgid "Custom endpoint: text and the optional preview image go to this endpoint; check that you trust it."
+msgstr "Point de terminaison personnalisé : le texte et l’image d’aperçu facultative sont envoyés à ce point de terminaison ; vérifiez que vous lui faites confiance."
+
+#: src/gui/preferences_assistant.c:402
+msgid "not required for Ollama"
+msgstr "non requise pour Ollama"
+
+#: src/gui/preferences_assistant.c:404
+msgid "key stored securely"
+msgstr "clé stockée de façon sécurisée"
+
+#: src/gui/preferences_assistant.c:407
+msgid "key kept for this session only"
+msgstr "clé conservée pour cette session uniquement"
+
+#: src/gui/preferences_assistant.c:410
+msgid "no key stored; secure storage unavailable (session only)"
+msgstr "aucune clé stockée ; stockage sécurisé indisponible (session uniquement)"
+
+#: src/gui/preferences_assistant.c:412
+msgid "no key stored"
+msgstr "aucune clé stockée"
+
+#: src/gui/preferences_assistant.c:415
+msgid "no key stored (optional for this provider)"
+msgstr "aucune clé stockée (facultative pour ce fournisseur)"
+
+#: src/gui/preferences_assistant.c:454 src/gui/preferences_assistant.c:731 src/gui/preferences_assistant.c:966
+msgid "e.g. llama3.1:8b"
+msgstr "ex. llama3.1:8b"
+
+#: src/gui/preferences_assistant.c:455 src/gui/preferences_assistant.c:967
+msgid "detect or type a model"
+msgstr "détecter ou saisir un modèle"
+
+#: src/gui/preferences_assistant.c:459 src/gui/preferences_assistant.c:1006
+msgid "Click detect to list installed Ollama models."
+msgstr "Cliquez sur Détecter pour lister les modèles Ollama installés."
+
+#: src/gui/preferences_assistant.c:462
+msgid "Click detect to list models for this provider, or type a model."
+msgstr "Cliquez sur Détecter pour lister les modèles de ce fournisseur, ou saisissez un modèle."
+
+#: src/gui/preferences_assistant.c:524
+msgid "Could not list models."
+msgstr "Impossible de lister les modèles."
+
+#: src/gui/preferences_assistant.c:549
+msgid "No model returned by this provider."
+msgstr "Aucun modèle renvoyé par ce fournisseur."
+
+#: src/gui/preferences_assistant.c:584
+msgid "Detected %u model(s). Kept current model '%s' because it is not in the provider list."
+msgstr "%u modèle(s) détecté(s). Le modèle actuel « %s » est conservé car il ne figure pas dans la liste du fournisseur."
+
+#: src/gui/preferences_assistant.c:592
+msgid "Detected %u model(s). Selected '%s'."
+msgstr "%u modèle(s) détecté(s). « %s » sélectionné."
+
+#: src/gui/preferences_assistant.c:667
+msgid "could not list models"
+msgstr "impossible de lister les modèles"
+
+#: src/gui/preferences_assistant.c:680
+msgid "Configuration and API key look valid.\nModel listing succeeded."
+msgstr "La configuration et la clé API semblent valides.\nLa liste des modèles a été récupérée."
+
+#: src/gui/preferences_assistant.c:682
+msgid "Configuration is incomplete."
+msgstr "La configuration est incomplète."
+
+#: src/gui/preferences_assistant.c:701 src/libs/ai_assistant.c:215
+msgid "AI assistant"
+msgstr "Assistant IA"
+
+#: src/gui/preferences_assistant.c:706
+msgid "API provider"
+msgstr "Fournisseur d’API"
+
+#: src/gui/preferences_assistant.c:721
+msgid "endpoint"
+msgstr "point de terminaison"
+
+#: src/gui/preferences_assistant.c:743
+msgid "include Ollama cloud models"
+msgstr "inclure les modèles cloud Ollama"
+
+#: src/gui/preferences_assistant.c:746
+msgid "Cloud models are listed by detect. Text, and the optional preview image if enabled, can be sent to Ollama cloud."
+msgstr "Les modèles cloud sont listés par la détection. Le texte, et l’image d’aperçu facultative si elle est activée, peuvent être envoyés à Ollama cloud."
+
+#: src/gui/preferences_assistant.c:752
+msgid "API key"
+msgstr "Clé API"
+
+#: src/gui/preferences_assistant.c:757
+msgid "cloud providers only"
+msgstr "fournisseurs cloud uniquement"
+
+#: src/gui/preferences_assistant.c:761
+msgid "Remove the stored API key for this provider."
+msgstr "Supprime la clé API enregistrée pour ce fournisseur."
+
+#: src/gui/preferences_assistant.c:771
+msgid "verify configuration"
+msgstr "vérifier la configuration"
+
+#: src/gui/preferences_assistant.c:775 src/libs/ai_assistant.c:2859
+msgid "send preview image"
+msgstr "envoyer l’image d’aperçu"
+
+#: src/gui/preferences_assistant.c:778
+msgid "Attach a 1280 px JPEG preview of the current darkroom render. It has no metadata. The selected model must support vision; otherwise the request falls back to text-only."
+msgstr "Joindre un aperçu JPEG de 1280 px du rendu actuel de la chambre noire. Il ne contient aucune métadonnée. Le modèle sélectionné doit gérer la vision, sinon la requête se rabat sur le texte seul."
+
+#: src/gui/preferences_assistant.c:787
+msgid "exposure bias (EV)"
+msgstr "biais d’exposition (EV)"
+
+#: src/gui/preferences_assistant.c:795
+msgid "Added to the assistant's exposure suggestion when highlights allow. 0.0 is neutral; the base suggestion still reacts to the image."
+msgstr "Ajouté à la suggestion d’exposition de l’assistant lorsque les hautes lumières le permettent. 0,0 est neutre ; la suggestion de base réagit toujours à l’image."
+
+#: src/gui/preferences_assistant.c:803
+msgid "assistant modules"
+msgstr "modules de l’assistant"
+
+#: src/gui/preferences_assistant.c:810
+msgid "The assistant can only use these modules. It may activate inactive modules from this list."
+msgstr "L’assistant ne peut utiliser que ces modules. Il peut activer des modules inactifs de cette liste."
+
+#: src/gui/preferences_assistant.c:832
+msgid "role"
+msgstr "rôle"
+
+#: src/gui/preferences_assistant.c:846
+msgid "add"
+msgstr "ajouter"
+
+#: src/gui/preferences_assistant.c:873
+msgid "tone & texture preference"
+msgstr "préférence tonalité et texture"
+
+#: src/gui/preferences_assistant.c:877
+msgid "Tone & Texture"
+msgstr "Tonalité et texture"
+
+#: src/gui/preferences_assistant.c:879
+msgid "Tone Equalizer"
+msgstr "Égaliseur de tons"
+
+#: src/gui/preferences_assistant.c:881
+msgid "Automatic"
+msgstr "Automatique"
+
+#: src/gui/preferences_assistant.c:893
+msgid "tone mapper preference"
+msgstr "préférence de mappeur tonal"
+
+#: src/gui/preferences_assistant.c:915
+msgid "color preference"
+msgstr "préférence de couleur"
+
+#: src/gui/preferences_assistant.c:933
+msgid "detail preference"
+msgstr "préférence de détail"
+
+#: src/gui/preferences_assistant.c:950
+msgid "By default no image is sent. If 'send preview image' is enabled, a 1280 px JPEG of the current render without metadata is sent to the selected provider. A vision-capable model is required; otherwise the request falls back to text-only."
+msgstr "Par défaut, aucune image n’est envoyée. Si « envoyer l’image d’aperçu » est activé, un JPEG de 1280 px du rendu actuel sans métadonnées est envoyé au fournisseur sélectionné. Un modèle compatible vision est requis ; sinon la requête se rabat sur le texte seul."
+
+#: src/gui/preferences_assistant.c:999
+msgid "Configured model: '%s'. Click detect to verify it is installed."
+msgstr "Modèle configuré : « %s ». Cliquez sur Détecter pour vérifier qu’il est installé."
+
+#: src/gui/preferences_assistant.c:1010
+msgid "Click detect to list models, or type a model."
+msgstr "Cliquez sur Détecter pour lister les modèles, ou saisissez un modèle."
+
+#: src/gui/preferences_assistant.c:1038
+msgid "Assistant"
+msgstr "Assistant"
+
+#: src/libs/ai_assistant.c:221
+msgid "Analyze the current settings and propose a first-pass set of slider changes"
+msgstr "Analyse les réglages actuels et propose une première série de modifications de curseurs"
+
+#: src/libs/ai_assistant.c:342 src/libs/ai_assistant.c:1958
+msgid "Assistant not configured: %s"
+msgstr "Assistant non configuré : %s"
+
+#: src/libs/ai_assistant.c:343 src/libs/ai_assistant.c:1959
+msgid "check preferences"
+msgstr "vérifiez les préférences"
+
+#: src/libs/ai_assistant.c:384
+msgid "Ask for a batch instruction…"
+msgstr "Demandez une consigne pour le lot…"
+
+#: src/libs/ai_assistant.c:385 src/libs/ai_assistant.c:2854
+msgid "Ask for a first-pass adjustment…"
+msgstr "Demandez un premier réglage…"
+
+#: src/libs/ai_assistant.c:430 src/libs/ai_assistant.c:1744
+msgid "Auto-adjusting 3DCF…"
+msgstr "Réglage automatique 3DCF…"
+
+#: src/libs/ai_assistant.c:435
+msgid "Computing AGX auto levels…"
+msgstr "Calcul des niveaux automatiques AGX…"
+
+#: src/libs/ai_assistant.c:440
+msgid "Batch running…"
+msgstr "Lot en cours…"
+
+#: src/libs/ai_assistant.c:445
+msgid "Select images and use Autoapply selection."
+msgstr "Sélectionnez des images et utilisez « Application automatique à la sélection »."
+
+#: src/libs/ai_assistant.c:450 src/libs/ai_assistant.c:2076
+msgid "Analyzing…"
+msgstr "Analyse…"
+
+#: src/libs/ai_assistant.c:456 src/libs/ai_assistant.c:1950
+msgid "Open an image in the darkroom."
+msgstr "Ouvrez une image dans la chambre noire."
+
+#: src/libs/ai_assistant.c:461 src/libs/ai_assistant.c:465 src/libs/ai_assistant.c:2189
+msgid "Changes applied. Proposals cleared; use Revert to undo."
+msgstr "Modifications appliquées. Propositions effacées ; utilisez Annuler pour revenir en arrière."
+
+#: src/libs/ai_assistant.c:463
+msgid "Plan ready. Review and apply."
+msgstr "Plan prêt. Vérifiez puis appliquez."
+
+#: src/libs/ai_assistant.c:597 src/libs/ai_assistant.c:2838
+msgid "Apply"
+msgstr "Appliquer"
+
+#: src/libs/ai_assistant.c:597
+msgid "Module"
+msgstr "Module"
+
+#: src/libs/ai_assistant.c:597
+msgid "Slider"
+msgstr "Curseur"
+
+#: src/libs/ai_assistant.c:598
+msgid "Value"
+msgstr "Valeur"
+
+#: src/libs/ai_assistant.c:598
+msgid "Why"
+msgstr "Pourquoi"
+
+#: src/libs/ai_assistant.c:729
+msgid "Correcting the proposal…"
+msgstr "Correction de la proposition…"
+
+#: src/libs/ai_assistant.c:737 src/libs/ai_assistant.c:803 src/libs/ai_assistant.c:827
+msgid "No change proposed."
+msgstr "Aucune modification proposée."
+
+#: src/libs/ai_assistant.c:743
+msgid "Plan proposed."
+msgstr "Plan proposé."
+
+#: src/libs/ai_assistant.c:757
+msgid "No slider change."
+msgstr "Aucune modification de curseur."
+
+#: src/libs/ai_assistant.c:796
+msgid "Assistant: %s"
+msgstr "Assistant : %s"
+
+#: src/libs/ai_assistant.c:801 src/libs/ai_assistant.c:825
+msgid "No change in the requested scope."
+msgstr "Aucune modification dans le périmètre demandé."
+
+#: src/libs/ai_assistant.c:808
+msgid "Changes applied."
+msgstr "Modifications appliquées."
+
+#: src/libs/ai_assistant.c:818
+msgid "Plan ready: %u changes, %u module(s) to enable."
+msgstr "Plan prêt : %u modification(s), %u module(s) à activer."
+
+#: src/libs/ai_assistant.c:909
+msgid "Auto-applied: step 1; refinement cancelled."
+msgstr "Appliqué automatiquement : étape 1 ; raffinement annulé."
+
+#: src/libs/ai_assistant.c:912 src/libs/ai_assistant.c:913
+msgid "Request cancelled."
+msgstr "Requête annulée."
+
+#: src/libs/ai_assistant.c:930 src/libs/ai_assistant.c:958 src/libs/ai_assistant.c:1102
+msgid "Auto-applied: step 1; refinement failed."
+msgstr "Appliqué automatiquement : étape 1 ; échec du raffinement."
+
+#: src/libs/ai_assistant.c:934
+msgid "Assistant error."
+msgstr "Erreur de l’assistant."
+
+#: src/libs/ai_assistant.c:948 src/libs/ai_assistant.c:956 src/libs/ai_assistant.c:963 src/libs/ai_assistant.c:2453
+msgid "invalid response"
+msgstr "réponse invalide"
+
+#: src/libs/ai_assistant.c:962
+msgid "Assistant returned an unusable response."
+msgstr "L’assistant a renvoyé une réponse inutilisable."
+
+#: src/libs/ai_assistant.c:974
+msgid "Ignored invalid proposal: %s"
+msgstr "Proposition invalide ignorée : %s"
+
+#: src/libs/ai_assistant.c:976
+msgid "unknown slider"
+msgstr "curseur inconnu"
+
+#: src/libs/ai_assistant.c:985
+msgid "invalid slider"
+msgstr "curseur invalide"
+
+#: src/libs/ai_assistant.c:1012
+msgid "Ignored out-of-scope change: %s"
+msgstr "Modification hors périmètre ignorée : %s"
+
+#: src/libs/ai_assistant.c:1023
+msgid "no change in the requested scope"
+msgstr "aucune modification dans le périmètre demandé"
+
+#: src/libs/ai_assistant.c:1056
+msgid "Simplified proposal: %s"
+msgstr "Proposition simplifiée : %s"
+
+#: src/libs/ai_assistant.c:1087
+msgid "Safety-limited proposal: %s"
+msgstr "Proposition limitée par sécurité : %s"
+
+#: src/libs/ai_assistant.c:1109
+msgid "Assistant proposed an invalid change."
+msgstr "L’assistant a proposé une modification invalide."
+
+#: src/libs/ai_assistant.c:1158
+msgid "Auto-applied: step 1 + refinement."
+msgstr "Appliqué automatiquement : étape 1 + raffinement."
+
+#: src/libs/ai_assistant.c:1174
+msgid "Auto-applied: step 1; refinement not applied."
+msgstr "Appliqué automatiquement : étape 1 ; raffinement non appliqué."
+
+#: src/libs/ai_assistant.c:1192 src/libs/ai_assistant.c:2444
+msgid "could not apply the plan"
+msgstr "impossible d’appliquer le plan"
+
+#: src/libs/ai_assistant.c:1222
+msgid "Auto-applied step 1; refining…"
+msgstr "Étape 1 appliquée automatiquement ; raffinement…"
+
+#: src/libs/ai_assistant.c:1229 src/libs/ai_assistant.c:1237
+msgid "Auto-applied: step 1."
+msgstr "Appliqué automatiquement : étape 1."
+
+#: src/libs/ai_assistant.c:1249
+msgid "Could not restore the original preview. Use Revert."
+msgstr "Impossible de restaurer l’aperçu d’origine. Utilisez Annuler."
+
+#: src/libs/ai_assistant.c:1280
+msgid "No further refinement; keeping the first plan."
+msgstr "Aucun raffinement supplémentaire ; le premier plan est conservé."
+
+#: src/libs/ai_assistant.c:1289
+msgid "Merged the refinement into the first plan."
+msgstr "Le raffinement a été fusionné dans le premier plan."
+
+#: src/libs/ai_assistant.c:1299
+msgid "Simplified refined proposal: %s"
+msgstr "Proposition raffinée simplifiée : %s"
+
+#: src/libs/ai_assistant.c:1315
+msgid "Safety-limited refined proposal: %s"
+msgstr "Proposition raffinée limitée par sécurité : %s"
+
+#: src/libs/ai_assistant.c:1323
+msgid "The refined proposal was not applicable."
+msgstr "La proposition raffinée n’était pas applicable."
+
+#: src/libs/ai_assistant.c:1362
+msgid "Refining on the provisional preview…"
+msgstr "Raffinement sur l’aperçu provisoire…"
+
+#: src/libs/ai_assistant.c:1488
+msgid "Preview image unavailable: %s. Continuing with text only."
+msgstr "Image d’aperçu indisponible : %s. Poursuite en texte seul."
+
+#: src/libs/ai_assistant.c:1521
+msgid "Preview image was rejected by the provider; retried text-only. %s"
+msgstr "L’image d’aperçu a été rejetée par le fournisseur ; nouvelle tentative en texte seul. %s"
+
+#: src/libs/ai_assistant.c:1926
+msgid "Auto-adjusting AGX…"
+msgstr "Réglage automatique AGX…"
+
+#: src/libs/ai_assistant.c:1973
+msgid "Could not read the current image settings."
+msgstr "Impossible de lire les réglages actuels de l’image."
+
+#: src/libs/ai_assistant.c:2115
+msgid "You: %s"
+msgstr "Vous : %s"
+
+#: src/libs/ai_assistant.c:2153 src/libs/ai_assistant.c:2161
+msgid "Could not apply the changes."
+msgstr "Impossible d’appliquer les modifications."
+
+#: src/libs/ai_assistant.c:2188
+msgid "Changes applied. Proposals cleared."
+msgstr "Modifications appliquées. Propositions effacées."
+
+#: src/libs/ai_assistant.c:2204 src/libs/ai_assistant.c:2217
+msgid "Could not revert the changes."
+msgstr "Impossible d’annuler les modifications."
+
+#: src/libs/ai_assistant.c:2229 src/libs/ai_assistant.c:2230
+msgid "Changes reverted."
+msgstr "Modifications annulées."
+
+#: src/libs/ai_assistant.c:2243
+msgid "Stopping batch…"
+msgstr "Arrêt du lot…"
+
+#: src/libs/ai_assistant.c:2249
+msgid "3DCF auto-adjust cancelled."
+msgstr "Réglage automatique 3DCF annulé."
+
+#: src/libs/ai_assistant.c:2256
+msgid "AGX auto levels cancelled."
+msgstr "Niveaux automatiques AGX annulés."
+
+#: src/libs/ai_assistant.c:2263
+msgid "Stopping…"
+msgstr "Arrêt…"
+
+#: src/libs/ai_assistant.c:2291
+msgid "Batch %u/%u: image %d"
+msgstr "Lot %u/%u : image %d"
+
+#: src/libs/ai_assistant.c:2316
+msgid "Batch image %d: %s"
+msgstr "Image %d du lot : %s"
+
+#: src/libs/ai_assistant.c:2328
+msgid "Batch finished: %u image(s) applied, %u processed."
+msgstr "Lot terminé : %u image(s) appliquée(s), %u traitée(s)."
+
+#: src/libs/ai_assistant.c:2423
+msgid "could not read the image context"
+msgstr "impossible de lire le contexte de l’image"
+
+#: src/libs/ai_assistant.c:2449
+msgid "no change proposed"
+msgstr "aucune modification proposée"
+
+#: src/libs/ai_assistant.c:2569
+msgid "No images selected."
+msgstr "Aucune image sélectionnée."
+
+#: src/libs/ai_assistant.c:2591
+msgid "Starting batch…"
+msgstr "Démarrage du lot…"
+
+#: src/libs/ai_assistant.c:2621
+msgid "Batch reverted: %u image(s)."
+msgstr "Lot annulé : %u image(s)."
+
+#: src/libs/ai_assistant.c:2703
+msgid "Attach a 1280 px JPEG preview of the current darkroom render. It contains no metadata and is sent to the selected provider. The model must support vision or the request falls back to text-only."
+msgstr "Joindre un aperçu JPEG de 1280 px du rendu actuel de la chambre noire. Il ne contient aucune métadonnée et est envoyé au fournisseur sélectionné. Le modèle doit gérer la vision, sinon la requête se rabat sur le texte seul."
+
+#: src/libs/ai_assistant.c:2706
+msgid "Vision support is unavailable for this provider."
+msgstr "La vision n’est pas disponible pour ce fournisseur."
+
+#: src/libs/ai_assistant.c:2719
+msgid "New conversation."
+msgstr "Nouvelle conversation."
+
+#: src/libs/ai_assistant.c:2837
+msgid "Analyze"
+msgstr "Analyser"
+
+#: src/libs/ai_assistant.c:2839
+msgid "Revert"
+msgstr "Annuler"
+
+#: src/libs/ai_assistant.c:2840
+msgid "Stop"
+msgstr "Arrêter"
+
+#: src/libs/ai_assistant.c:2841
+msgid "Settings"
+msgstr "Paramètres"
+
+#: src/libs/ai_assistant.c:2842
+msgid "New chat"
+msgstr "Démarrer"
+
+#: src/libs/ai_assistant.c:2845
+msgid "Forget the previous exchanges and start a fresh conversation."
+msgstr "Oublier les échanges précédents et démarrer une nouvelle conversation."
+
+#: src/libs/ai_assistant.c:2855
+msgid "Send"
+msgstr "Envoyer"
+
+#: src/libs/ai_assistant.c:2862
+msgid "autoapply plans"
+msgstr "appliquer automatiquement les plans"
+
+#: src/libs/ai_assistant.c:2865
+msgid "Apply each valid plan immediately. The first plan and its refinement become separate history steps sharing one Revert."
+msgstr "Applique immédiatement chaque plan valide. Le premier plan et son raffinement deviennent deux étapes d’historique distinctes partageant une même annulation."
+
+#: src/libs/ai_assistant.c:2872
+msgid "auto-refine plans"
+msgstr "raffiner automatiquement les plans"
+
+#: src/libs/ai_assistant.c:2875
+msgid "Run one more pass on the provisional preview and apply the returned corrections as a second history step. In the darkroom, without 'autoapply plans', the refined plan is still shown for review. In the lighttable batch this doubles the requests but both steps share one Revert."
+msgstr "Effectue une passe supplémentaire sur l’aperçu provisoire et applique les corrections renvoyées comme deuxième étape d’historique. Dans la chambre noire, sans « appliquer automatiquement les plans », le plan raffiné reste proposé pour vérification. Dans le lot de la table lumineuse, cela double les requêtes mais les deux étapes partagent une même annulation."
+
+#: src/libs/ai_assistant.c:2888
+msgid "auto-adjust 3DCF before preview"
+msgstr "réglage automatiquement 3DCF"
+
+#: src/libs/ai_assistant.c:2891
+msgid "Apply 3DCF's automatic tone adjustment once per image, before the preview and statistics are sent to the assistant. In the lighttable batch it runs on every selected image that has 3DCF enabled."
+msgstr "Applique une fois par image le réglage tonal automatique de 3DCF, avant l’envoi de l’aperçu et des statistiques à l’assistant. Dans le lot de la table lumineuse, il s’exécute sur chaque image sélectionnée où 3DCF est activé."
+
+#: src/libs/ai_assistant.c:2914
+msgid "AGX auto levels"
+msgstr "niveaux automatiques AGX"
+
+#: src/libs/ai_assistant.c:2917
+msgid "Use AGX's 'read exposure from metadata and exposure module' action to set the black and white input levels before the preview. In the lighttable batch it runs on every selected image that has AGX enabled."
+msgstr "Utilise l’action « lire l’exposition depuis les métadonnées et le module exposition » d’AGX pour régler les niveaux d’entrée noir et blanc avant l’aperçu. Dans le lot de la table lumineuse, elle s’exécute sur chaque image sélectionnée où AGX est activé."
+
+#: src/libs/ai_assistant.c:2927
+msgid "AGX auto pivot target output"
+msgstr "pivot automatique AGX"
+
+#: src/libs/ai_assistant.c:2930
+msgid "Use AGX's pivot target output picker: set the pivot from the sampled or whole-image average luminance and adjust its output accordingly, without a separate pivot relative exposure step. In the lighttable batch it runs on every selected image that has AGX enabled."
+msgstr "Utilise le sélecteur de sortie cible du pivot d’AGX : règle le pivot à partir de la luminance moyenne échantillonnée ou de l’image entière et ajuste sa sortie en conséquence, sans étape séparée d’exposition relative du pivot. Dans le lot de la table lumineuse, il s’exécute sur chaque image sélectionnée où AGX est activé."
+
+#: src/libs/ai_assistant.c:2943
+msgid "Autoapply selection"
+msgstr "Application automatique à la sélection"
+
+#: src/libs/ai_assistant.c:2707
+msgid "No image is sent unless this is enabled. Attach a 1280 px JPEG preview of the current darkroom render. It contains no metadata and is sent to the selected provider. The model must support vision or the request falls back to text-only."
+msgstr "Aucune image n’est envoyée tant que cette option n’est pas activée. Joindre un aperçu JPEG de 1280 px du rendu actuel de la chambre noire. Il ne contient aucune métadonnée et est envoyé au fournisseur sélectionné. Le modèle doit gérer la vision, sinon la requête se rabat sur le texte seul."
+
+#: src/libs/ai_assistant.c:2951
+#: src/libs/ai_assistant.c:2952
+msgid "Revert last batch"
+msgstr "Annuler le dernier lot"
+
+msgid "tone mapper"
+msgstr "mappeur tonal"
+
+msgid "maximum images per batch"
+msgstr "nombre maximal d’images par lot"
+
+msgid "maximum number of selected images processed by one lighttable batch; each image costs one assistant request, or two with auto-refine"
+msgstr "nombre maximal d’images sélectionnées traitées par un lot de la table lumineuse ; chaque image coûte une requête à l’assistant, ou deux avec le raffinement automatique"
+
+msgid "%u images selected; only the first %u will be processed."
+msgstr "%u images sélectionnées ; seules les %u premières seront traitées."
+
+msgid "Analyze and autoapply the current lighttable selection. The maximum number of images per batch is set in Preferences > Assistant."
+msgstr "Analyse et applique automatiquement la sélection actuelle de la table lumineuse. Le nombre maximal d’images par lot se règle dans Préférences > Assistant."
+
+msgid "Stop the running batch. The image being processed finishes, then the remaining images are skipped; applied images stay revertable."
+msgstr "Arrête le lot en cours. L’image en cours de traitement se termine, puis les images restantes sont ignorées ; les images déjà appliquées restent annulables."
+
+msgid "%s · enable"
+msgstr "%s · activer"
+
+msgid "could not store the snapshot"
+msgstr "impossible d’enregistrer l’instantané"
+
+msgid "could not restore the snapshot"
+msgstr "impossible de restaurer l’instantané"
+
+msgid "Some images could not be reverted; click Revert last batch again to retry."
+msgstr "Certaines images n’ont pas pu être annulées ; cliquez à nouveau sur Annuler le dernier lot pour réessayer."
+
+msgid "Detecting models…"
+msgstr "Détection des modèles…"
+
+msgid "Verifying configuration…"
+msgstr "Vérification de la configuration…"
+
+msgid "Provider changed; click detect again."
+msgstr "Le fournisseur a changé ; cliquez à nouveau sur Détecter."
+
+msgid "Maximum number of selected images processed by one batch. Each image costs one assistant request, or two with auto-refine."
+msgstr "Nombre maximal d’images sélectionnées traitées par un lot. Chaque image coûte une requête à l’assistant, ou deux avec le raffinement automatique."
+
+msgid "Preview image rejected by this model; sending previews is now disabled."
+msgstr "Aperçu refusé par ce modèle ; l’envoi des images d’aperçu est désormais désactivé."

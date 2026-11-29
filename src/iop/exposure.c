@@ -873,6 +873,15 @@ static float _exposure_proxy_get_effective_exposure(dt_iop_module_t *self)
   return _total_adjustment_ev(self, p);
 }
 
+/* The same effective exposure for callers outside the darkroom, e.g. the
+   lighttable batch, which cannot rely on the view-gated proxy above. */
+__attribute__((visibility("default")))
+float dt_iop_exposure_effective_ev(dt_iop_module_t *self)
+{
+  if(!self || !self->params) return 0.0f;
+  return _exposure_proxy_get_effective_exposure(self);
+}
+
 static void _exposure_proxy_handle_event(int n_press,
                                          gdouble delta,
                                          GdkModifierType state,

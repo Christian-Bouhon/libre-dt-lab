@@ -27,9 +27,9 @@ dt_undo_lt_history_t *dt_history_snapshot_item_init(void)
   return (dt_undo_lt_history_t *)g_malloc0(sizeof(dt_undo_lt_history_t));
 }
 
-void dt_history_snapshot_create(const dt_imgid_t imgid,
-                                const int snap_id,
-                                const int history_end)
+gboolean dt_history_snapshot_create(const dt_imgid_t imgid,
+                                    const int snap_id,
+                                    const int history_end)
 {
   sqlite3_stmt *stmt;
   gboolean all_ok = TRUE;
@@ -49,6 +49,8 @@ void dt_history_snapshot_create(const dt_imgid_t imgid,
     DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, snap_id);
     DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, imgid);
     all_ok = all_ok && (sqlite3_step(stmt) == SQLITE_DONE);
+    // the dummy row is what makes an empty-history snapshot restorable
+    all_ok = all_ok && (sqlite3_changes(dt_database_get(darktable.db)) > 0);
 
     goto end_create;
   }
@@ -69,6 +71,8 @@ void dt_history_snapshot_create(const dt_imgid_t imgid,
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, imgid);
   DT_DEBUG_SQLITE3_BIND_INT(stmt, 3, history_end);
   all_ok = all_ok && (sqlite3_step(stmt) == SQLITE_DONE);
+  // a snapshot with no history row is not restorable
+  all_ok = all_ok && (sqlite3_changes(dt_database_get(darktable.db)) > 0);
   sqlite3_finalize(stmt);
 
   // copy current state into undo_masks_history
@@ -113,11 +117,12 @@ void dt_history_snapshot_create(const dt_imgid_t imgid,
              "[dt_history_snapshot_undo_create] fails to create a snapshot for %d",
              imgid);
   }
+  return all_ok;
 }
 
-void dt_history_snapshot_undo_create(const dt_imgid_t imgid,
-                                     int *snap_id,
-                                     int *history_end)
+gboolean dt_history_snapshot_undo_create(const dt_imgid_t imgid,
+                                         int *snap_id,
+                                         int *history_end)
 {
   // create history & mask snapshots for imgid, return the snapshot id
   sqlite3_stmt *stmt;
@@ -149,20 +154,43 @@ void dt_history_snapshot_undo_create(const dt_imgid_t imgid,
     *history_end = sqlite3_column_int(stmt, 0);
   sqlite3_finalize(stmt);
 
-  dt_history_snapshot_create(imgid, *snap_id, *history_end);
+  const gboolean created
+    = dt_history_snapshot_create(imgid, *snap_id, *history_end);
 
   dt_unlock_image(imgid);
+  return created;
 }
 
-static void _history_snapshot_restore(const dt_imgid_t imgid,
-                                      const int snap_id,
-                                      const int history_end)
+static gboolean _history_snapshot_restore(const dt_imgid_t imgid,
+                                          const int snap_id,
+                                          const int history_end)
 {
   // restore the given snapshot for imgid
   sqlite3_stmt *stmt;
   gboolean all_ok = TRUE;
 
   dt_lock_image(imgid);
+
+  // Refuse to delete the current history when the snapshot is missing: the
+  // INSERT ... SELECT below would silently copy zero rows and look successful.
+  DT_DEBUG_SQLITE3_PREPARE_V2(dt_database_get(darktable.db),
+                              "SELECT COUNT(*)"
+                              " FROM memory.snapshot_history"
+                              " WHERE imgid=?1 AND id=?2", -1, &stmt, NULL);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 1, imgid);
+  DT_DEBUG_SQLITE3_BIND_INT(stmt, 2, snap_id);
+  const gboolean snapshot_exists
+    = (sqlite3_step(stmt) == SQLITE_ROW) && (sqlite3_column_int(stmt, 0) > 0);
+  sqlite3_finalize(stmt);
+
+  if(!snapshot_exists)
+  {
+    dt_print(DT_DEBUG_ALWAYS,
+             "[_history_snapshot_undo_restore] missing snapshot %d for %d",
+             snap_id, imgid);
+    dt_unlock_image(imgid);
+    return FALSE;
+  }
 
   dt_database_start_transaction(darktable.db);
 
@@ -240,14 +268,15 @@ static void _history_snapshot_restore(const dt_imgid_t imgid,
   dt_unlock_image(imgid);
 
   dt_history_hash_write_from_history(imgid, DT_HISTORY_HASH_CURRENT);
+  return all_ok;
 }
 
-void dt_history_snapshot_restore(const dt_imgid_t imgid,
-                                 const int snap_id,
-                                 const int history_end)
+gboolean dt_history_snapshot_restore(const dt_imgid_t imgid,
+                                     const int snap_id,
+                                     const int history_end)
 {
-  if(history_end != -1)
-    _history_snapshot_restore(imgid, snap_id, history_end);
+  if(history_end == -1) return FALSE;
+  return _history_snapshot_restore(imgid, snap_id, history_end);
 }
 
 void dt_history_snapshot_clear(const dt_imgid_t imgid,

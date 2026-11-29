@@ -32,9 +32,9 @@ typedef struct dt_undo_lt_history_t
 
 dt_undo_lt_history_t *dt_history_snapshot_item_init(void);
 
-void dt_history_snapshot_undo_create(const dt_imgid_t imgid,
-                                     int *snap_id,
-                                     int *history_end);
+gboolean dt_history_snapshot_undo_create(const dt_imgid_t imgid,
+                                         int *snap_id,
+                                         int *history_end);
 
 void dt_history_snapshot_undo_pop(gpointer user_data,
                                   const dt_undo_type_t type,
@@ -48,12 +48,12 @@ void dt_history_snapshot_undo_lt_history_data_free(gpointer data);
    used for darkroom history snapshot and sharing code with the history
    undo.
 */
-void dt_history_snapshot_create(const dt_imgid_t imgid,
-                                const int snap_id,
-                                const int history_end);
-void dt_history_snapshot_restore(const dt_imgid_t imgid,
-                                 const int snap_id,
-                                 const int history_end);
+gboolean dt_history_snapshot_create(const dt_imgid_t imgid,
+                                    const int snap_id,
+                                    const int history_end);
+gboolean dt_history_snapshot_restore(const dt_imgid_t imgid,
+                                     const int snap_id,
+                                     const int history_end);
 void dt_history_snapshot_clear(const dt_imgid_t imgid,
                                const int snap_id);
 

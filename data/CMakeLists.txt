@@ -165,6 +165,12 @@ endif()
 FILE(COPY wb_presets.json DESTINATION "${DARKTABLE_DATADIR}")
 install(FILES wb_presets.json DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/libre-dt-lab COMPONENT DTApplication)
 
+#
+# Install AI assistant module catalog
+#
+FILE(COPY ai_assistant_modules.json DESTINATION "${DARKTABLE_DATADIR}")
+install(FILES ai_assistant_modules.json DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/libre-dt-lab COMPONENT DTApplication)
+
 if(USE_AI)
   #
   # Install AI models registry

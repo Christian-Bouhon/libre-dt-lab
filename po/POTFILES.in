@@ -111,6 +111,11 @@ src/common/ai/restore_raw_linear.c
 src/common/ai/restore_rgb.c
 src/common/ai/segmentation.c
 src/common/ai_models.c
+src/common/assistant/assistant_actions.c
+src/common/assistant/assistant_context.c
+src/common/assistant/assistant_image.c
+src/common/assistant/assistant_provider.c
+src/common/assistant/assistant_stats.c
 src/common/camera_control.c
 src/common/collection.c
 src/common/color_harmony.c
@@ -226,6 +231,7 @@ src/gui/import_metadata.c
 src/gui/metadata_tags.c
 src/gui/preferences.c
 src/gui/preferences_ai.c
+src/gui/preferences_assistant.c
 src/gui/presets.c
 src/gui/splash.c
 src/gui/styles_dialog.c
@@ -359,6 +365,7 @@ src/iop/vibrance.c
 src/iop/vignette.c
 src/iop/watermark.c
 src/iop/zonesystem.c
+src/libs/ai_assistant.c
 src/libs/backgroundjobs.c
 src/libs/camera.c
 src/libs/collect.c

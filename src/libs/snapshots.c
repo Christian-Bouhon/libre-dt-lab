@@ -1207,7 +1207,12 @@ static void _take_snapshot(dt_lib_module_t *self,
   s->history_end = history_end;
   s->imgid = darktable.develop->image_storage.id;
 
-  dt_history_snapshot_create(s->imgid, s->id, s->history_end);
+  if(!dt_history_snapshot_create(s->imgid, s->id, s->history_end))
+  {
+    _clear_snapshot_entry(s);
+    dt_control_log(_("could not store the snapshot"));
+    return;
+  }
 
   GtkLabel *lnum =
     (GtkLabel *)_lib_snapshot_button_get_item(s->button, _SNAPSHOT_BUTTON_NUM);
@@ -1387,7 +1392,11 @@ static void _lib_snapshots_restore_callback(GtkButton *widget,
 
   const dt_imgid_t imgid = s->imgid;
 
-  dt_history_snapshot_restore(imgid, s->id, s->history_end);
+  if(!dt_history_snapshot_restore(imgid, s->id, s->history_end))
+  {
+    dt_control_log(_("could not restore the snapshot"));
+    return;
+  }
 
   dt_dev_undo_start_record(darktable.develop);
 

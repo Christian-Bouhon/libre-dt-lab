@@ -170,6 +170,12 @@ typedef struct dt_iop_agx_gui_data_t
 {
   GtkNotebook *notebook;
   GtkWidget *auto_gamma;
+  gboolean assistant_auto_requested;
+  gboolean assistant_auto_levels;
+  gboolean assistant_auto_pivot;
+  guint assistant_auto_generation;
+  void (*assistant_auto_done)(gpointer);
+  gpointer assistant_auto_data;
   GtkWidget *curve_gamma;
   GtkDrawingArea *graph_drawing_area;
 
@@ -1035,10 +1041,10 @@ static void _update_pivot_slider_settings(GtkWidget* const slider,
   DT_LEAVE_GUI_UPDATE();
 }
 
-static void _update_pivot_x(const float old_black_ev, const float old_white_ev, dt_iop_module_t *self, dt_iop_agx_params_t *const p)
+static void _update_pivot_x_params(const float old_black_ev,
+                                   const float old_white_ev,
+                                   dt_iop_agx_params_t *const p)
 {
-  const dt_iop_agx_gui_data_t *g = self->gui_data;
-
   const float new_black_ev = p->range_black_relative_ev;
   const float new_white_ev = p->range_white_relative_ev;
   const float new_range = new_white_ev - new_black_ev;
@@ -1052,23 +1058,35 @@ static void _update_pivot_x(const float old_black_ev, const float old_white_ev, 
 
   // new_range is ensured to be > 0 due to hard limits on sliders
   p->curve_pivot_x = (clamped_pivot_ev - new_black_ev) / new_range;
-
-  _update_pivot_slider_settings(g->basic_curve_controls.curve_pivot_x, p);
 }
 
-static void _adjust_relative_exposure_from_exposure_params(dt_iop_module_t *self)
+static void _update_pivot_x(const float old_black_ev, const float old_white_ev, dt_iop_module_t *self, dt_iop_agx_params_t *const p)
+{
+  _update_pivot_x_params(old_black_ev, old_white_ev, p);
+
+  // Headless callers (the lighttable batch) have no GUI sliders to refresh.
+  const dt_iop_agx_gui_data_t *g = self->gui_data;
+  if(g) _update_pivot_slider_settings(g->basic_curve_controls.curve_pivot_x, p);
+}
+
+static void _adjust_relative_exposure_from_ev(dt_iop_module_t *self,
+                                               const float exposure)
 {
   dt_iop_agx_params_t *p = self->params;
 
   const float old_black_ev = p->range_black_relative_ev;
   const float old_white_ev = p->range_white_relative_ev;
 
-  const float exposure = dt_dev_exposure_get_effective_exposure(self->dev);
-
   p->range_black_relative_ev = CLAMPF((-8.f + 0.5f * exposure) * (1.f + p->dynamic_range_scaling), -20.f, -0.1f);
   p->range_white_relative_ev = CLAMPF((4.f + 0.8 * exposure) * (1.f + p->dynamic_range_scaling), 0.1f, 20.f);
 
   _update_pivot_x(old_black_ev, old_white_ev, self, p);
+}
+
+static void _adjust_relative_exposure_from_exposure_params(dt_iop_module_t *self)
+{
+  _adjust_relative_exposure_from_ev(
+    self, dt_dev_exposure_get_effective_exposure(self->dev));
 }
 
 static void _agx_tone_mapping(dt_aligned_pixel_t rgb_in_out,
@@ -1170,6 +1188,254 @@ static void _apply_auto_tune_exposure(const dt_iop_module_t *self)
   dt_bauhaus_slider_set(g->black_exposure_picker, p->range_black_relative_ev);
   dt_bauhaus_slider_set(g->white_exposure_picker, p->range_white_relative_ev);
   DT_LEAVE_GUI_UPDATE();
+}
+
+static gboolean _agx_auto_compute(dt_iop_module_t *self,
+                                  const dt_iop_agx_params_t *base,
+                                  const float *in,
+                                  const int width,
+                                  const int height,
+                                  const int ch,
+                                  const dt_iop_order_iccprofile_info_t *profile,
+                                  const gboolean levels,
+                                  const gboolean pivot,
+                                  dt_iop_agx_params_t *out)
+{
+  if(!self || !base || !out || width <= 0 || height <= 0 || ch < 3)
+    return FALSE;
+
+  *out = *base;
+  float black_norm = 0.0f;
+  float white_norm = 0.0f;
+  float picked_lum = 0.0f;
+
+  const gboolean have_pick
+    = self->picked_color[0] + self->picked_color[1] + self->picked_color[2]
+      > 1e-8f;
+  if(have_pick)
+  {
+    black_norm = min3f(self->picked_color_min);
+    white_norm = max3f(self->picked_color_max);
+    picked_lum = _luminance_from_profile(self->picked_color, profile);
+  }
+  else
+  {
+    float min_rgb[3] = { 1e30f, 1e30f, 1e30f };
+    float max_rgb[3] = { 0.0f, 0.0f, 0.0f };
+    const size_t total = (size_t)width * (size_t)height;
+    double sum_lum = 0.0;
+    uint32_t valid = 0;
+    for(size_t i = 0; i < total; i++)
+    {
+      dt_aligned_pixel_t pixel = {
+        in[i * ch + 0], in[i * ch + 1], in[i * ch + 2], 1.0f
+      };
+      for(int c = 0; c < 3; c++)
+      {
+        min_rgb[c] = fminf(min_rgb[c], pixel[c]);
+        max_rgb[c] = fmaxf(max_rgb[c], pixel[c]);
+      }
+      const float lum = _luminance_from_profile(pixel, profile);
+      if(lum > _epsilon)
+      {
+        sum_lum += lum;
+        valid++;
+      }
+    }
+    if(valid == 0) return FALSE;
+    black_norm = min3f(min_rgb);
+    white_norm = max3f(max_rgb);
+    // The target-output picker uses the average luminance of its sample.
+    picked_lum = (float)(sum_lum / (double)valid);
+  }
+
+  if(black_norm <= 0.0f || white_norm <= 0.0f) return FALSE;
+  const float scale = 1.0f + out->dynamic_range_scaling;
+
+  if(levels)
+  {
+    float black_ev = CLAMPF(log2f(fmaxf(_epsilon, black_norm) / 0.18f) * scale,
+                            -20.0f, -0.1f);
+    float white_ev = CLAMPF(log2f(fmaxf(_epsilon, white_norm) / 0.18f) * scale,
+                            0.1f, 20.0f);
+    if(white_ev <= black_ev + 0.2f) white_ev = black_ev + 0.2f;
+    out->range_black_relative_ev = black_ev;
+    out->range_white_relative_ev = white_ev;
+  }
+
+  if(pivot && picked_lum > _epsilon)
+  {
+    const float black_ev = out->range_black_relative_ev;
+    const float white_ev = out->range_white_relative_ev;
+    const float range = fmaxf(white_ev - black_ev, 0.2f);
+    const float pivot_ev
+      = CLAMPF(log2f(picked_lum / 0.18f) * scale, black_ev, white_ev);
+    const float pivot_x = CLAMPF((pivot_ev - black_ev) / range,
+                                 _epsilon, 1.0f - _epsilon);
+
+    // Match the target-output picker order: evaluate the target on the
+    // current curve at the new input pivot, then store output and input.
+    // Doing this after moving pivot_x would preserve the old output and make
+    // the target slider appear stuck at 18%.
+    const tone_mapping_params_t tone_params
+      = _calculate_tone_mapping_params(out);
+    const float target_y = _apply_curve(pivot_x, &tone_params);
+    out->curve_pivot_y_linear_output = powf(target_y, out->curve_gamma);
+    out->curve_pivot_x = pivot_x;
+  }
+  return TRUE;
+}
+
+typedef struct _agx_auto_result_t
+{
+  dt_iop_module_t *self;
+  dt_iop_agx_params_t params;
+  guint generation;
+} _agx_auto_result_t;
+
+static gboolean _agx_auto_apply_to_gui(gpointer user_data)
+{
+  _agx_auto_result_t *res = user_data;
+  dt_iop_module_t *self = res->self;
+  dt_iop_agx_gui_data_t *g = self->gui_data;
+
+  if(!g || res->generation != g->assistant_auto_generation)
+  {
+    free(res);
+    return G_SOURCE_REMOVE;
+  }
+
+  memcpy(self->params, &res->params, sizeof(dt_iop_agx_params_t));
+  DT_ENTER_GUI_UPDATE();
+  dt_bauhaus_slider_set(g->black_exposure_picker,
+                        res->params.range_black_relative_ev);
+  dt_bauhaus_slider_set(g->white_exposure_picker,
+                        res->params.range_white_relative_ev);
+  dt_bauhaus_slider_set(g->basic_curve_controls.curve_pivot_x,
+                        res->params.curve_pivot_x);
+  dt_bauhaus_slider_set(g->basic_curve_controls.curve_pivot_y_linear,
+                        res->params.curve_pivot_y_linear_output);
+  DT_LEAVE_GUI_UPDATE();
+  dt_dev_add_history_item(darktable.develop, self, TRUE);
+
+  void (*done)(gpointer) = g->assistant_auto_done;
+  gpointer done_data = g->assistant_auto_data;
+  g->assistant_auto_done = NULL;
+  g->assistant_auto_data = NULL;
+  free(res);
+  if(done) done(done_data);
+  return G_SOURCE_REMOVE;
+}
+
+typedef struct _agx_levels_result_t
+{
+  dt_iop_module_t *self;
+  void (*done)(gpointer);
+  gpointer user_data;
+  guint generation;
+} _agx_levels_result_t;
+
+static gboolean _agx_levels_done_idle(gpointer user_data)
+{
+  _agx_levels_result_t *res = user_data;
+  dt_iop_module_t *self = res->self;
+  dt_iop_agx_gui_data_t *g = self->gui_data;
+  if(g && res->generation == g->assistant_auto_generation && res->done)
+    res->done(res->user_data);
+  free(res);
+  return G_SOURCE_REMOVE;
+}
+
+__attribute__((visibility("default")))
+gboolean dt_iop_agx_request_auto(dt_iop_module_t *self,
+                                 gboolean levels,
+                                 gboolean pivot,
+                                 void (*done)(gpointer),
+                                 gpointer user_data)
+{
+  if(!self || !self->gui_data || !self->dev || (!levels && !pivot))
+    return FALSE;
+  dt_iop_agx_gui_data_t *g = self->gui_data;
+  g->assistant_auto_generation++;
+
+  if(levels)
+  {
+    // The "read exposure from metadata and exposure module" button.
+    _adjust_relative_exposure_from_exposure_params(self);
+    dt_iop_gui_update(self);
+    dt_dev_add_history_item(darktable.develop, self, TRUE);
+  }
+
+  if(pivot)
+  {
+    g->assistant_auto_levels = FALSE; // levels, if any, are already applied
+    g->assistant_auto_pivot = TRUE;
+    g->assistant_auto_done = done;
+    g->assistant_auto_data = user_data;
+    g->assistant_auto_requested = TRUE;
+    dt_dev_reprocess_preview(self->dev);
+    return TRUE;
+  }
+
+  _agx_levels_result_t *res = malloc(sizeof(_agx_levels_result_t));
+  if(!res) return FALSE;
+  res->self = self;
+  res->done = done;
+  res->user_data = user_data;
+  res->generation = g->assistant_auto_generation;
+  g_idle_add(_agx_levels_done_idle, res);
+  return TRUE;
+}
+
+__attribute__((visibility("default")))
+void dt_iop_agx_cancel_auto(dt_iop_module_t *self)
+{
+  if(!self || !self->gui_data) return;
+  dt_iop_agx_gui_data_t *g = self->gui_data;
+  g->assistant_auto_generation++;
+  g->assistant_auto_requested = FALSE;
+  g->assistant_auto_done = NULL;
+  g->assistant_auto_data = NULL;
+}
+
+/* Headless levels: the same "read exposure from metadata and exposure module"
+   action as the button, without touching a GUI or the history. The caller
+   passes the effective exposure of the target image (the darkroom proxy is
+   view-gated) and writes the history item itself. */
+__attribute__((visibility("default")))
+void dt_iop_agx_auto_levels(dt_iop_module_t *self, const float exposure_ev)
+{
+  if(!self || !self->params
+     || self->params_size < (int)sizeof(dt_iop_agx_params_t)) return;
+  _adjust_relative_exposure_from_ev(self, exposure_ev);
+}
+
+/* Headless pivot target: samples the module input buffer (linear RGB, the
+   buffer process() receives) and computes the pivot exactly like the preview
+   picker, then writes the result into the module params. Returns TRUE when
+   the parameters actually moved. */
+__attribute__((visibility("default")))
+gboolean dt_iop_agx_auto_pivot(dt_iop_module_t *self,
+                               const float *in,
+                               const int width,
+                               const int height,
+                               const int ch,
+                               const dt_iop_order_iccprofile_info_t *profile)
+{
+  if(!self || !self->params || !in || !profile
+     || width <= 0 || height <= 0 || ch < 3
+     || self->params_size < (int)sizeof(dt_iop_agx_params_t))
+    return FALSE;
+
+  dt_iop_agx_params_t out;
+  if(!_agx_auto_compute(self, self->params, in, width, height, ch, profile,
+                        FALSE, TRUE, &out))
+    return FALSE;
+
+  dt_iop_agx_params_t before;
+  memcpy(&before, self->params, sizeof(before));
+  memcpy(self->params, &out, sizeof(out));
+  return memcmp(&before, self->params, sizeof(before)) != 0;
 }
 
 static void _read_exposure_params_callback(GtkWidget *widget,
@@ -1368,6 +1634,35 @@ void process(dt_iop_module_t *self,
     dt_print(DT_DEBUG_ALWAYS,
              "[agx process] Failed to obtain a valid base profile. Module will not run correctly.");
     return;
+  }
+
+  /* AI assistant preflight: use the preview input buffer, with the same
+     min/max and pivot formulas as the AGX pickers. A valid manual picker
+     sample takes precedence; otherwise the whole preview is sampled. */
+  dt_iop_agx_gui_data_t *gui_data = self->gui_data;
+  if(gui_data && gui_data->assistant_auto_requested
+     && dt_pipe_is_preview(piece->pipe))
+  {
+    const gboolean levels = gui_data->assistant_auto_levels;
+    const gboolean pivot = gui_data->assistant_auto_pivot;
+    gui_data->assistant_auto_requested = FALSE;
+
+    dt_iop_agx_params_t params;
+    const dt_iop_agx_params_t *base_params
+      = (const dt_iop_agx_params_t *)self->params;
+    if(_agx_auto_compute(self, base_params, in, roi_in->width, roi_in->height,
+                         piece->colors, pipe_work_profile, levels, pivot,
+                         &params))
+    {
+      _agx_auto_result_t *res = malloc(sizeof(_agx_auto_result_t));
+      if(res)
+      {
+        res->self = self;
+        res->params = params;
+        res->generation = gui_data->assistant_auto_generation;
+        g_idle_add(_agx_auto_apply_to_gui, res);
+      }
+    }
   }
 
   dt_colormatrix_t pipe_to_base_transposed;
@@ -2740,6 +3035,10 @@ void commit_params(dt_iop_module_t *self,
   processing_params->tone_mapping_params = _calculate_tone_mapping_params(p);
   processing_params->primaries_params = _get_primaries_params(p);
   processing_params->input_exposure_factor = powf(2.0f, p->input_exposure);
+
+  const dt_iop_agx_gui_data_t *g = self->gui_data;
+  if(g && g->assistant_auto_requested && dt_pipe_is_preview(pipe))
+    piece->process_cl_ready = FALSE;
 }
 
 void reload_defaults(dt_iop_module_t *self)
