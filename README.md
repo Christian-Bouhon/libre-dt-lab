@@ -147,6 +147,26 @@ Then point darktable at the installed library via the **AI** tab in preferences
 prerequisites, manual install, and troubleshooting. Verify the active provider
 with `darktable -d ai`.
 
+### MCP server (optional)
+
+Libre DT-Lab ships `libre-dt-lab-mcp`, a headless
+[Model Context Protocol](https://modelcontextprotocol.io) server that exposes
+the raw engine to AI agents over stdio. It is built by default
+(`-DUSE_MCP=OFF` or `./build.sh --disable-mcp` to disable it) and lives next to
+`libre-dt-lab-cli`.
+
+Give the server its own config/cache directory so it never locks the library
+used by the GUI, and use `--read-only` when an agent should not modify anything:
+
+```sh
+libre-dt-lab-mcp --core --configdir ~/.config/libre-dt-lab-mcp \
+                         --cachedir  ~/.cache/libre-dt-lab-mcp
+```
+
+See [dev-doc/MCP.md](dev-doc/MCP.md) for Claude Code/Desktop setup, the helper
+script `tools/mcp/print-client-config.sh`, and troubleshooting. The full tool
+reference is in [src/mcp/README.md](src/mcp/README.md).
+
 Installing
 ----------
 

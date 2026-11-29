@@ -175,6 +175,14 @@ if(USE_AI)
   install(FILES ort_gpu.json DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/libre-dt-lab COMPONENT DTApplication)
 endif(USE_AI)
 
+if(USE_MCP)
+  #
+  # Install libre-dt-lab-mcp tool descriptions/schemas (editable without a rebuild)
+  #
+  FILE(COPY mcp_tools.json DESTINATION "${DARKTABLE_DATADIR}")
+  install(FILES mcp_tools.json DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/libre-dt-lab COMPONENT DTApplication)
+endif(USE_MCP)
+
 #
 # Transform darktableconfig.xml into darktablerc
 #
