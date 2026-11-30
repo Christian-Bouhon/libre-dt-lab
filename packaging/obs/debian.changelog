@@ -1,3 +1,14 @@
+libre-dt-lab (1.1.0-1) unstable; urgency=medium
+
+  * Libre DT-Lab 1.1.0: native AI assistant and headless MCP server.
+  * Assistant: conservative plans, progressive apply/revert, auto-refine and
+    automatic 3DCF/AGX selection. The preview image is strictly opt-in and
+    only used by vision-capable models; Ollama works locally out of the box.
+  * libre-dt-lab-mcp exposes the raw engine over stdio, with a read-only mode.
+  * Includes the 1.0.0 white balance and chromatic adaptation pipeline.
+
+ -- Christian Bouhon <christian.bouhon@outlook.be>  Mon, 30 Nov 2026 12:00:00 +0100
+
 libre-dt-lab (1.0.0-1) unstable; urgency=medium
 
   * Initial Libre DT-Lab package (fork of darktable).

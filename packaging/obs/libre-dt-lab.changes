@@ -1,4 +1,12 @@
 -------------------------------------------------------------------
+Mon Nov 30 2026 Christian Bouhon <christian.bouhon@outlook.be>
+- Libre DT-Lab 1.1.0
+  * native AI assistant in the darkroom (plans, apply/revert, auto-refine)
+  * opt-in preview image for vision-capable models; local Ollama support
+  * headless MCP server (libre-dt-lab-mcp) with a read-only mode
+  * 1.0.0 white balance / chromatic adaptation pipeline included
+
+-------------------------------------------------------------------
 Wed Oct 07 2026 Christian Bouhon <christian.bouhon@outlook.be>
 - Initial Libre DT-Lab package (fork of darktable)
   * independent fork released as libre-1.0.0

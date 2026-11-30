@@ -1,23 +1,13 @@
-What's new in version 1.0.0
+What's new in version 1.1.0
 
-First Microsoft Store release of Libre DT-Lab, an independent fork of darktable.
+AI ASSISTANT
+• Native darkroom assistant that proposes conservative slider adjustments, with explicit Analyze, Apply and Revert steps.
+• Text-only by default: metadata, slider values and local image statistics. The 768 px preview is strictly opt-in and only used by vision-capable models.
+• Local Ollama models out of the box, plus optional DeepSeek, OpenAI, OpenRouter, Groq, Mistral, xAI, Together, Fireworks, Perplexity, Google Gemini and Anthropic Claude endpoints.
+• Automatic refine, automatic 3DCF/AGX selection and lighttable batch processing (1 to 1000 images).
 
-ORIGINAL MODULES
-• Tone & Texture: multi-scale tonal and contrast processing in scene-referred linear RGB.
-• 3DCF (3D Colorimetric Film): tone mapping based on the ACES 2.0 SSTS curve with a spectral film-gamut simulation.
-• ACES 2.0 Reference Rendering: faithful ACES 2.0 CAM DRT output transform.
-• Enhanced Basecurve with selectable tone-mapping engines.
-• Tone-mapping selector to switch the active tone mapper in one click.
+MCP SERVER
+• libre-dt-lab-mcp exposes the raw engine to AI agents over stdio, with a read-only mode.
 
-MASKS
-• New unified mask panel: the whole mask UI (shapes, operators, controls) is gathered in the module and can be detached into a floating window.
-• Per-shape list inside the module: each shape has its own opacity and invert, a combine operator, and can be renamed by double-clicking.
-• Reorder shapes with up/down arrows; the combine order is preserved.
-• Click a shape row to show only that shape (isolate it); click again to leave.
-• "Delete unused shapes" cleans up masks in one action, and unused forms are pruned from every history snapshot.
-• Path and brush masks: resize paths via rasterization/re-vectorization, smoother node editing (no unwanted snapping on release, no tangent smoothing across spikes), and better editing near or beyond the image borders.
-
-WORKFLOW
-• Native ".lab.xmp" sidecars for safe coexistence with darktable.
-• Detachable module panels.
-• Separate settings and cache directories.
+ALSO INCLUDED
+• The 1.0.0 white balance and chromatic adaptation pipeline, the Libre DT-Lab modules and the native .lab.xmp sidecars.
