@@ -1,3 +1,34 @@
+## Libre DT-Lab 1.1.0 — AI assistant and MCP server
+
+This release adds an optional, local-first AI photography assistant and a
+headless MCP server on top of the Libre DT-Lab 1.0.0 feature set.
+
+AI ASSISTANT (DARKROOM)
+
+- Native assistant panel that proposes conservative slider adjustments for the
+  current image, with explicit Analyze / Apply / Revert steps and a progressive,
+  revertible application.
+- Metadata, slider values and local image statistics are sent as text by
+  default. The 768 px preview is strictly opt-in ("send preview image") and only
+  used by vision-capable models; providers such as Claude and Gemini are not
+  text-only.
+- Local Ollama models out of the box, plus optional DeepSeek, OpenAI,
+  OpenRouter, Groq, Mistral, xAI, Together, Fireworks, Perplexity, Google Gemini
+  and Anthropic Claude endpoints, each with its own secure key slot.
+- Automatic refine, automatic 3DCF/AGX selection, deterministic exposure and a
+  configurable lighttable batch (1 to 1000 images, default 10).
+- Full setup, privacy and troubleshooting notes in `dev-doc/AI_ASSISTANT.md`.
+
+MCP SERVER
+
+- `libre-dt-lab-mcp` exposes the raw engine to AI agents over stdio, with a
+  read-only mode for safe experiments. It is built by default
+  (`-DUSE_MCP=OFF` or `./build.sh --disable-mcp` to disable it).
+- Client setup and tool reference in `dev-doc/MCP.md` and `src/mcp/README.md`.
+
+This release also includes the 1.0.0 white balance and chromatic adaptation
+pipeline, the Libre DT-Lab modules and the native `.lab.xmp` sidecar format.
+
 We're proud to announce the bug-fix release of darktable, 5.6.1!
 
 ## Libre DT-Lab — new white balance and chromatic adaptation pipeline

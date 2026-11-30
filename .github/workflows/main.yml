@@ -537,6 +537,10 @@ jobs:
           # Set the environment variable for subsequent steps
           echo "RELEASE_DATE=$NOW" >> $GITHUB_ENV
         shell: bash
+      - name: Compute stable release version
+        if: startsWith(github.ref, 'refs/tags/libre-')
+        run: echo "RELEASE_VERSION=${GITHUB_REF_NAME#libre-}" >> $GITHUB_ENV
+        shell: bash
       - name: Create GitHub release
         uses: ncipollo/release-action@v1.21.0
         env:
@@ -549,10 +553,10 @@ jobs:
           tag: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Main' }}
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/libre-') }}
           draft: false
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Libre DT-Lab {0}', github.ref_name) || format('Libre DT-Lab "experimental build" {0}', env.RELEASE_DATE) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/libre-') && format('Libre DT-Lab {0}', env.RELEASE_VERSION) || (startsWith(github.ref, 'refs/tags/') && format('Libre DT-Lab {0}', github.ref_name) || format('Libre DT-Lab "experimental build" {0}', env.RELEASE_DATE)) }}
           # Please do not modify the body text by adding line breaks in paragraphs, as this text should display well on screens of different widths
           body: |
-            This is a experimental version of the darktable raw development software. This fork serves as a development lab for exploring new approaches to the photographic workflow. It includes specific modules and modifications to existing tools that are not part of the official release.
+            ${{ startsWith(github.ref, 'refs/tags/libre-') && 'This is a stable release of Libre DT-Lab, an independent fork of darktable.' || 'This is a experimental version of the darktable raw development software.' }} This fork serves as a development lab for exploring new approaches to the photographic workflow. It includes specific modules and modifications to existing tools that are not part of the official release.
 
             You can use this if you want to try new features without waiting for releases. From time to time, in development builds, old difficult-to-reproduce bugs are fixed, but it is also true that in the development process with the introduction of new complex code, the stability of the program may suffer compared to official releases, so **use it with caution**!
 
