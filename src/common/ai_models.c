@@ -32,6 +32,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Metadata requests (release index and checksums) are small but can happen on
+// slow or proxied links: a bare 5 s budget aborts the transfer right after a
+// slow TCP/TLS handshake and surfaces as "timeout was reached". Keep a
+// generous connect/total budget, like the assistant transport.
+#define AI_META_CONNECT_TIMEOUT 30L
+#define AI_META_TOTAL_TIMEOUT 60L
+
 // internal layout of the registry singleton (darktable.ai_registry);
 // external callers go through the accessors in ai_models.h — the lock
 // and the model list are intentionally hidden so nobody can
@@ -172,8 +179,8 @@ static char *_find_latest_compatible_release(const char *repository, char **erro
   curl_easy_setopt(curl, CURLOPT_URL, url);
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _curl_write_string);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, response);
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, AI_META_CONNECT_TIMEOUT);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, AI_META_TOTAL_TIMEOUT);
 
   CURLcode res = curl_easy_perform(curl);
   long http_code = 0;
@@ -293,8 +300,8 @@ static char *_fetch_asset_digest(
   curl_easy_setopt(curl, CURLOPT_URL, url);
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _curl_write_string);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, response);
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, AI_META_CONNECT_TIMEOUT);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, AI_META_TOTAL_TIMEOUT);
 
   CURLcode res = curl_easy_perform(curl);
   long http_code = 0;
@@ -925,8 +932,8 @@ static gpointer _check_updates_worker(gpointer data)
   curl_easy_setopt(curl, CURLOPT_URL, url);
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _curl_write_string);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, response);
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, AI_META_CONNECT_TIMEOUT);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, AI_META_TOTAL_TIMEOUT);
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
 
   CURLcode res = curl_easy_perform(curl);
@@ -1726,7 +1733,7 @@ char *dt_ai_models_download_sync(const char *model_id,
   curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &dl);
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
   // cap connect at 15s (default 300s is far too long for a UI path)
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, AI_META_CONNECT_TIMEOUT);
   // stalled-transfer abort: < 1 KB/s for 60s -> CURLE_OPERATION_TIMEDOUT,
   // caught by the retry loop. no overall CURLOPT_TIMEOUT: a slow but
   // progressing transfer isn't broken
