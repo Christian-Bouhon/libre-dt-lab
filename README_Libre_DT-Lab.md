@@ -138,7 +138,7 @@ Configuration and cache are stored in `~/.config/libre-dt-lab/` and `~/.cache/li
 
 ## Download
 
-Pre-built packages are available in the [Releases](https://github.com/Christian-Bouhon/libre-dt-lab/releases/tag/Main) section.
+Pre-built stable packages are available in the [latest release](https://github.com/Christian-Bouhon/libre-dt-lab/releases/latest) section. Development builds are published in the [Main prerelease](https://github.com/Christian-Bouhon/libre-dt-lab/releases/tag/Main).
 
 ### Linux AppImage
 ```bash

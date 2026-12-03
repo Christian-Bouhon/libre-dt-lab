@@ -1,3 +1,12 @@
+libre-dt-lab (1.1.1-1) unstable; urgency=medium
+
+  * Libre DT-Lab 1.1.1: opt-in AI assistant and provider presets.
+  * Assistant disabled by default, with activation and cloud consent screens.
+  * Four provider adapters with OpenAI-compatible presets; existing keys kept.
+  * Microsoft Store/MSIX package removed; Windows builds use Inno + portable ZIP.
+
+ -- Christian Bouhon <christian.bouhon@outlook.be>  Thu, 03 Dec 2026 00:00:00 +0100
+
 libre-dt-lab (1.1.0-1) unstable; urgency=medium
 
   * Libre DT-Lab 1.1.0: native AI assistant and headless MCP server.

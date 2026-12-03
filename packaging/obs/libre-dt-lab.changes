@@ -1,4 +1,11 @@
 -------------------------------------------------------------------
+Thu Dec 03 2026 Christian Bouhon <christian.bouhon@outlook.be>
+- Libre DT-Lab 1.1.1
+  * AI assistant disabled by default, with activation and cloud consent screens
+  * four provider adapters with OpenAI-compatible presets; existing keys kept
+  * Microsoft Store/MSIX package removed; Windows builds use Inno + portable ZIP
+
+-------------------------------------------------------------------
 Mon Nov 30 2026 Christian Bouhon <christian.bouhon@outlook.be>
 - Libre DT-Lab 1.1.0
   * native AI assistant in the darkroom (plans, apply/revert, auto-refine)
