@@ -1,3 +1,13 @@
+## Libre DT-Lab 1.2.0 — mask eraser and preview comfort
+
+- Added an eraser to the drawn-mask panel. It paints a brush combined with
+  "difference", removing the painted area from the mask built by the shapes
+  above it; reorder it with the existing up/down controls. The button is
+  disabled while the mask is empty.
+- The mask preview now switches itself off when a module setting is changed,
+  so the effect of the adjustment is visible instead of the overlay. Changing
+  the mask or blend controls keeps the preview on.
+
 ## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
 
 The AI assistant is now disabled by default and hidden from darkroom and
