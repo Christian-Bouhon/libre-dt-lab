@@ -2042,20 +2042,26 @@ static int _brush_events_button_released(dt_iop_module_t *module,
 
       if(gui->creation_continuous)
       {
+        const dt_masks_state_t creation_op = gui->creation_op;
         //spot and retouch manage creation_continuous in their own way
         if(crea_module
            && !dt_iop_module_is(crea_module, "spots")
            && !dt_iop_module_is(crea_module, "retouch"))
         {
+          const gboolean erasing =
+            (creation_op & DT_MASKS_STATE_DIFFERENCE) != 0;
           dt_iop_gui_blend_data_t *bd = crea_module->blend_data;
           for(int n = 0; n < DEVELOP_MASKS_NB_SHAPES; n++)
-            if(bd->masks_type[n] == form->type)
+            if(!erasing && bd->masks_type[n] == form->type)
               gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[n]), TRUE);
+          if(bd->masks_eraser)
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_eraser), erasing);
 
           gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_edit), FALSE);
           dt_masks_form_t *newform = dt_masks_create(form->type);
           dt_masks_change_form_gui(newform);
           darktable.develop->form_gui->creation_module = crea_module;
+          darktable.develop->form_gui->creation_op = creation_op;
           darktable.develop->form_gui->creation_continuous = TRUE;
           darktable.develop->form_gui->creation_continuous_module = crea_module;
         }

@@ -434,7 +434,9 @@ void dt_masks_gui_form_save_creation(dt_develop_t *dev,
     grpt->state = DT_MASKS_STATE_SHOW | DT_MASKS_STATE_USE;
     if(grp->points)
     {
-      if(form->type == DT_MASKS_BRUSH)
+      if(gui && (gui->creation_op & DT_MASKS_STATE_OP))
+        grpt->state |= gui->creation_op & DT_MASKS_STATE_OP;
+      else if(form->type == DT_MASKS_BRUSH)
         grpt->state |= DT_MASKS_STATE_SUM;
       else
         grpt->state |= DT_MASKS_STATE_UNION;
@@ -1429,6 +1431,7 @@ void dt_masks_clear_form_gui(const dt_develop_t *dev)
   dev->form_gui->point_border_dragging = dev->form_gui->seg_dragging =
     dev->form_gui->feather_dragging = dev->form_gui->point_dragging = -1;
   dev->form_gui->creation_closing_form = dev->form_gui->creation = FALSE;
+  dev->form_gui->creation_op = DT_MASKS_STATE_NONE;
   dev->form_gui->pressure_sensitivity = DT_MASKS_PRESSURE_OFF;
   dev->form_gui->creation_module = NULL;
   dev->form_gui->point_edited = -1;
@@ -1479,6 +1482,9 @@ void dt_masks_reset_form_gui(void)
     for(int n = 0; n < DEVELOP_MASKS_NB_SHAPES; n++)
       if(bd->masks_shapes[n])
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[n]), 0);
+
+    if(bd->masks_eraser)
+      gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_eraser), 0);
   }
 }
 
@@ -1503,6 +1509,11 @@ void dt_masks_reset_show_masks_icons(void)
       {
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[n]), 0);
         gtk_widget_queue_draw(bd->masks_shapes[n]);
+      }
+      if(bd->masks_eraser)
+      {
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_eraser), 0);
+        gtk_widget_queue_draw(bd->masks_eraser);
       }
     }
   }

@@ -678,6 +678,8 @@ static void _blendop_masks_mode_callback(const dt_develop_mask_mode_t mask_mode,
   {
     for(int n = 0; n < DEVELOP_MASKS_NB_SHAPES; n++)
       gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->masks_shapes[n]), FALSE);
+    if(data->masks_eraser)
+      gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->masks_eraser), FALSE);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->masks_edit), FALSE);
     dt_masks_set_edit_mode(data->module, DT_MASKS_EDIT_OFF);
     _box_set_visible(data->masks_box, FALSE);
@@ -686,6 +688,8 @@ static void _blendop_masks_mode_callback(const dt_develop_mask_mode_t mask_mode,
   {
     for(int n = 0; n < DEVELOP_MASKS_NB_SHAPES; n++)
       gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->masks_shapes[n]), FALSE);
+    if(data->masks_eraser)
+      gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->masks_eraser), FALSE);
     _box_set_visible(data->masks_box, FALSE);
   }
 
@@ -1601,6 +1605,41 @@ static gboolean _blendop_blendif_invert(GtkButton *button,
   return TRUE;
 }
 
+static void _blendop_masks_start_shape(dt_iop_module_t *self,
+                                       const dt_masks_type_t type,
+                                       const dt_masks_state_t op,
+                                       const gboolean continuous)
+{
+  dt_iop_gui_blend_data_t *bd = self->blend_data;
+
+  _blendop_masks_modes_toggle(NULL, self, DEVELOP_MASK_MASK);
+
+  // set all shape buttons to inactive
+  for(int n = 0; n < DEVELOP_MASKS_NB_SHAPES; n++)
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[n]), FALSE);
+  if(bd->masks_eraser)
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_eraser), FALSE);
+
+  // we want to be sure that the iop has focus
+  dt_iop_request_focus(self);
+  dt_iop_color_picker_reset(self, FALSE);
+  bd->masks_shown = DT_MASKS_EDIT_FULL;
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_edit), FALSE);
+  // we create the new form
+  dt_masks_form_t *form = dt_masks_create(type);
+  dt_masks_change_form_gui(form);
+  darktable.develop->form_gui->creation_module = self;
+  darktable.develop->form_gui->creation_op = op;
+
+  if(continuous)
+  {
+    darktable.develop->form_gui->creation_continuous = TRUE;
+    darktable.develop->form_gui->creation_continuous_module = self;
+  }
+
+  dt_control_queue_redraw_center();
+}
+
 static gboolean _blendop_masks_add_shape(GtkWidget *widget,
                                          GdkEventButton *event,
                                          dt_iop_module_t *self)
@@ -1634,30 +1673,34 @@ static gboolean _blendop_masks_add_shape(GtkWidget *widget,
   }
 #endif
 
-  _blendop_masks_modes_toggle(NULL, self, DEVELOP_MASK_MASK);
-
-  // set all shape buttons to inactive
-  for(int n = 0; n < DEVELOP_MASKS_NB_SHAPES; n++)
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[n]), FALSE);
-
-  // we want to be sure that the iop has focus
-  dt_iop_request_focus(self);
-  dt_iop_color_picker_reset(self, FALSE);
-  bd->masks_shown = DT_MASKS_EDIT_FULL;
+  _blendop_masks_start_shape(self, bd->masks_type[this],
+                             DT_MASKS_STATE_NONE, continuous);
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(widget), TRUE);
-  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_edit), FALSE);
-  // we create the new form
-  dt_masks_form_t *form = dt_masks_create(bd->masks_type[this]);
-  dt_masks_change_form_gui(form);
-  darktable.develop->form_gui->creation_module = self;
 
-  if(continuous)
-  {
-    darktable.develop->form_gui->creation_continuous = TRUE;
-    darktable.develop->form_gui->creation_continuous_module = self;
-  }
+  return TRUE;
+}
 
-  dt_control_queue_redraw_center();
+// the eraser paints a brush shape combined with "difference", so the painted
+// area is removed from the mask built by the shapes above it. The operator is
+// already serialized per group point; this only picks it at creation time.
+static gboolean _blendop_masks_add_eraser(GtkWidget *widget,
+                                          GdkEventButton *event,
+                                          dt_iop_module_t *self)
+{
+  if(DT_IN_GUI_UPDATE()
+     || event->button != GDK_BUTTON_PRIMARY)
+    return TRUE;
+
+  dt_masks_form_t *grp = dt_masks_get_from_id(darktable.develop,
+                                              self->blend_params->mask_id);
+  if(!grp || !(grp->type & DT_MASKS_GROUP) || !grp->points)
+    return TRUE;
+
+  const gboolean continuous = dt_modifier_is(event->state, GDK_CONTROL_MASK);
+
+  _blendop_masks_start_shape(self, DT_MASKS_BRUSH,
+                             DT_MASKS_STATE_DIFFERENCE, continuous);
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(widget), TRUE);
 
   return TRUE;
 }
@@ -1725,6 +1768,8 @@ static gboolean _blendop_masks_show_and_edit(GtkWidget *widget,
     // set all add shape buttons to inactive
     for(int n = 0; n < DEVELOP_MASKS_NB_SHAPES; n++)
       gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[n]), FALSE);
+    if(bd->masks_eraser)
+      gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_eraser), FALSE);
 
     DT_LEAVE_GUI_UPDATE();
 
@@ -2780,6 +2825,14 @@ static void _update_module_masks_list(dt_iop_module_t *module)
 
   dt_masks_form_t *grp
     = dt_masks_get_from_id(darktable.develop, module->blend_params->mask_id);
+
+  // the eraser subtracts from what is already there: nothing to erase from
+  // an empty mask
+  if(bd->masks_eraser)
+    gtk_widget_set_sensitive
+      (bd->masks_eraser,
+       grp && (grp->type & DT_MASKS_GROUP) && grp->points);
+
   if(!grp || !(grp->type & DT_MASKS_GROUP) || !grp->points)
   {
     bd->masks_list_updating = FALSE;
@@ -3200,22 +3253,27 @@ void dt_iop_gui_update_masks(dt_iop_module_t *module)
                                  bp->mask_combine & DEVELOP_COMBINE_MASKS_POS);
   }
 
+  const gboolean erasing =
+    module->dev->form_gui
+    && module->dev->form_visible
+    && module->dev->form_gui->creation
+    && module->dev->form_gui->creation_module == module
+    && (module->dev->form_gui->creation_op & DT_MASKS_STATE_DIFFERENCE);
+
   // update buttons status
   for(int n = 0; n < DEVELOP_MASKS_NB_SHAPES; n++)
   {
-    if(module->dev->form_gui
-       && module->dev->form_visible
-       && module->dev->form_gui->creation
-       && module->dev->form_gui->creation_module == module
-       && (module->dev->form_visible->type & bd->masks_type[n]))
-    {
-      gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[n]), TRUE);
-    }
-    else
-    {
-      gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[n]), FALSE);
-    }
+    const gboolean active =
+      !erasing
+      && module->dev->form_gui
+      && module->dev->form_visible
+      && module->dev->form_gui->creation
+      && module->dev->form_gui->creation_module == module
+      && (module->dev->form_visible->type & bd->masks_type[n]);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[n]), active);
   }
+  if(bd->masks_eraser)
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_eraser), erasing);
 
   DT_LEAVE_GUI_UPDATE();
 
@@ -3502,6 +3560,15 @@ void dt_iop_gui_init_masks(GtkWidget *blendw, dt_iop_module_t *module)
                                                   G_CALLBACK(_blendop_masks_add_shape),
                                                   FALSE, 0, 0,
                                                   dtgtk_cairo_paint_masks_brush, abox);
+
+    bd->masks_eraser = dt_iop_togglebutton_new(module, "blend`shapes",
+                                               N_("erase from mask"),
+                                               N_("erase multiple areas"),
+                                               G_CALLBACK(_blendop_masks_add_eraser),
+                                               FALSE, 0, 0,
+                                               dtgtk_cairo_paint_masks_brush_and_inverse,
+                                               abox);
+    gtk_widget_set_sensitive(bd->masks_eraser, FALSE);
 
     bd->masks_list = GTK_BOX(dt_gui_vbox());
     dt_gui_add_class(GTK_WIDGET(bd->masks_list), "dt_masks_module_list");
@@ -4036,6 +4103,8 @@ void dt_iop_gui_blending_lose_focus(dt_iop_module_t *module)
 
       for(int k=0; k < DEVELOP_MASKS_NB_SHAPES; k++)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_shapes[k]), FALSE);
+      if(bd->masks_eraser)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->masks_eraser), FALSE);
     }
 
     dt_pthread_mutex_lock(&bd->lock);

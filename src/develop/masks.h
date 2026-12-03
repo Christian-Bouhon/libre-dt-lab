@@ -459,6 +459,9 @@ typedef struct dt_masks_form_gui_t
   gboolean creation_closing_form;
   dt_iop_module_t *creation_module;
   dt_iop_module_t *creation_continuous_module;
+  // operator to use for the shape being created, e.g. difference for the
+  // eraser. only read when the shape joins a non-empty group.
+  dt_masks_state_t creation_op;
 
   dt_masks_pressure_sensitivity_t pressure_sensitivity;
 
