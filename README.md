@@ -147,44 +147,6 @@ Then point darktable at the installed library via the **AI** tab in preferences
 prerequisites, manual install, and troubleshooting. Verify the active provider
 with `darktable -d ai`.
 
-### AI assistant (darkroom)
-
-The darkroom has a native **AI assistant** panel that proposes conservative
-slider adjustments for the current image. It can adjust active modules and
-activate allowed inactive modules. The allowed module list is managed in
-**Preferences -> Assistant**. By default it sends only metadata, slider values,
-local image statistics and the request as text. An optional 768 px preview of
-the current render, without metadata, can be enabled for vision-capable models.
-Ollama runs locally by default. API providers are optional: DeepSeek, OpenAI,
-OpenRouter, Groq, Mistral, xAI, Together, Fireworks, Perplexity, Google Gemini
-and Anthropic Claude. Each provider supports the optional preview when its model
-accepts images, and has its own endpoint, model and secure key slot.
-
-Configure it in **Preferences -> Assistant** (click **Detect** to list local
-Ollama models), then use **Analyze**, **Apply** and **Revert** in the darkroom
-panel. See [dev-doc/AI_ASSISTANT.md](dev-doc/AI_ASSISTANT.md) for setup,
-privacy, the module list and statistics.
-
-### MCP server (optional)
-
-Libre DT-Lab ships `libre-dt-lab-mcp`, a headless
-[Model Context Protocol](https://modelcontextprotocol.io) server that exposes
-the raw engine to AI agents over stdio. It is built by default
-(`-DUSE_MCP=OFF` or `./build.sh --disable-mcp` to disable it) and lives next to
-`libre-dt-lab-cli`.
-
-Give the server its own config/cache directory so it never locks the library
-used by the GUI, and use `--read-only` when an agent should not modify anything:
-
-```sh
-libre-dt-lab-mcp --core --configdir ~/.config/libre-dt-lab-mcp \
-                         --cachedir  ~/.cache/libre-dt-lab-mcp
-```
-
-See [dev-doc/MCP.md](dev-doc/MCP.md) for Claude Code/Desktop setup, the helper
-script `tools/mcp/print-client-config.sh`, and troubleshooting. The full tool
-reference is in [src/mcp/README.md](src/mcp/README.md).
-
 Installing
 ----------
 
@@ -193,12 +155,12 @@ you can build the software yourself following the instructions [below](#building
 
 ### Latest release
 
-5.6.0 (stable)
+5.6.2 (stable)
 
-* [Download package for Windows](https://github.com/darktable-org/darktable/releases/download/release-5.6.0/darktable-5.6.0-win64.exe)
-* [Download disk image for macOS on Apple Silicon](https://github.com/darktable-org/darktable/releases/download/release-5.6.0/darktable-5.6.0-arm64.dmg)
-* [Download disk image for macOS on Intel](https://github.com/darktable-org/darktable/releases/download/release-5.6.0/darktable-5.6.0-x86_64.dmg)
-* [Download AppImage for Linux](https://github.com/darktable-org/darktable/releases/download/release-5.6.0/Darktable-5.6.0-x86_64.AppImage)
+* [Download package for Windows](https://github.com/darktable-org/darktable/releases/download/release-5.6.2/darktable-5.6.2-win64.exe)
+* [Download disk image for macOS on Apple Silicon](https://github.com/darktable-org/darktable/releases/download/release-5.6.2/darktable-5.6.2-arm64.dmg)
+* [Download disk image for macOS on Intel](https://github.com/darktable-org/darktable/releases/download/release-5.6.2/darktable-5.6.2-x86_64.dmg)
+* [Download AppImage for Linux](https://github.com/darktable-org/darktable/releases/download/release-5.6.2/Darktable-5.6.2-x86_64.AppImage)
 * [Install native packages or add a third-party repository for Linux distros](https://software.opensuse.org/download.html?project=graphics:darktable:stable&package=darktable)
 * [Install Flatpak package for Linux](https://flathub.org/apps/details/org.darktable.Darktable)
 * [More information about installing darktable on any system](https://www.darktable.org/install/)
@@ -372,7 +334,7 @@ See below (in "Using") how to start a test install of the unstable version witho
 
 #### Latest stable release
 
-5.6.0
+5.6.2
 
 The darktable project releases two major versions every year, on Summer and Winter Solstices, tagged with even numbers (e.g. 4.2, 4.4, 4.6, 4.8).
 Minor revisions are tagged with a third digit (e.g. 4.4.1, 4.4.2) and mostly provide bug fixes and camera support.
@@ -382,7 +344,7 @@ You may want to compile these stable releases yourself to get better performance
 git clone --recurse-submodules --depth 1 https://github.com/darktable-org/darktable.git
 cd darktable
 git fetch --tags
-git checkout tags/release-5.6.0
+git checkout tags/release-5.6.2
 ```
 
 ### Get submodules
