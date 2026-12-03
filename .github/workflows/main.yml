@@ -47,13 +47,13 @@ jobs:
     steps:
       - name: Install compiler ${{ matrix.compiler.compiler }}
         run: |
-          sudo apt-get update
-          sudo apt-get -y install \
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -y -o Acquire::Retries=5 install \
             ${{ matrix.compiler.packages }}
       - name: Install Base Dependencies
         timeout-minutes: 15
         run: |
-          sudo apt-get -y install \
+          sudo apt-get -y -o Acquire::Retries=5 install \
             build-essential \
             desktop-file-utils \
             gettext \
@@ -111,27 +111,37 @@ jobs:
           sudo add-apt-repository -y ppa:savoury1/graphics
           sudo add-apt-repository -y ppa:savoury1/ffmpeg4
           sudo add-apt-repository -y ppa:savoury1/display
-          sudo apt-get update
+          sudo apt-get -o Acquire::Retries=5 update
       - name: Install extra dependencies
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: |
-          sudo apt-get -y install \
-            aom-tools \
-            libaom-dev \
-            libavif-dev \
-            libgphoto2-dev \
-            libde265-dev \
-            libimath-dev \
-            libjpeg-turbo8-dev \
-            libjxl-dev \
-            libopenexr-dev \
-            libopenh264-dev \
-            libopenjp2-7-dev \
-            libsharpyuv-dev \
-            libx265-dev \
-            libwebm-dev \
-            x11proto-dev \
-            libxfixes-dev
+          # Launchpad PPAs occasionally return 503 for pool files. apt is
+          # idempotent and partial installs are harmless, so retry the whole
+          # install instead of failing the build on a transient outage.
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get -y -o Acquire::Retries=5 install \
+              aom-tools \
+              libaom-dev \
+              libavif-dev \
+              libgphoto2-dev \
+              libde265-dev \
+              libimath-dev \
+              libjpeg-turbo8-dev \
+              libjxl-dev \
+              libopenexr-dev \
+              libopenh264-dev \
+              libopenjp2-7-dev \
+              libsharpyuv-dev \
+              libx265-dev \
+              libwebm-dev \
+              x11proto-dev \
+              libxfixes-dev; then
+              exit 0
+            fi
+            echo "::warning::apt install failed (attempt ${attempt}/5), retrying in 30s"
+            sleep 30
+          done
+          exit 1
       - name: Build and install fresh libheif with built-in decoders
         run: |
           git clone --branch v1.23.0 --depth 1 https://github.com/strukturag/libheif src-libheif
@@ -467,8 +477,9 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     needs: [AppImage, Windows, macOS]
-    # Publish whatever built successfully, even if one platform failed
-    if: always()
+    # Publish only when every platform built successfully: removeArtifacts
+    # would otherwise replace the release with an incomplete asset set.
+    if: ${{ always() && needs.AppImage.result == 'success' && needs.Windows.result == 'success' && needs.macOS.result == 'success' }}
     # Serialize publish steps so concurrent runs (e.g. main + 1.0.0 for the
     # same commit) cannot wipe each other's assets from the rolling release.
     concurrency:
