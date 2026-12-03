@@ -37,8 +37,8 @@
 
 #ifdef _WIN32
 // On Windows the libgphoto2 driver directories are not known to the system.
-// The Inno/NSIS installers set CAMLIBS/IOLIBS machine-wide, but a MSIX
-// package cannot; derive them from the executable location when they are not
+// The Inno/NSIS installers set CAMLIBS/IOLIBS machine-wide, but the portable
+// ZIP cannot; derive them from the executable location when they are not
 // already defined (this also makes the portable ZIP work out of the box).
 static void _win_set_gphoto2_env(const char *application_directory)
 {

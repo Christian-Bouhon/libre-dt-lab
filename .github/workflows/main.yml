@@ -254,10 +254,6 @@ jobs:
       CMAKE_BUILD_TYPE: ${{ matrix.btype }}
       TARGET: ${{ matrix.target }}
       GENERATOR: ${{ matrix.generator }}
-      MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME || 'Christian-B.6348823D232E9' }}
-      MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=9866BDE7-54D1-43A5-ACDF-81A156743408' }}
-      MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME || 'Christian-B' }}
-      MSIX_DISPLAY_NAME: ${{ vars.MSIX_DISPLAY_NAME || 'Libre DT-Lab' }}
     steps:
       - uses: msys2/setup-msys2@v2
         with:
@@ -365,35 +361,11 @@ jobs:
           Compress-Archive -Path "$env:INSTALL_PREFIX\*" `
                            -DestinationPath "$env:BUILD_DIR\$zipname"
           Write-Host "Created: $zipname"
-      - name: Get version info
-        run: |
-          cd ${SRC_DIR}
-          echo "VERSION=$(git describe --tags --match 'libre-*' | sed 's/^libre-//;s/-/+/;s/-/~/;s/rc/~rc/')" >> $GITHUB_ENV
-          ([[ ${MSYSTEM_CARCH} == x86_64 ]] && echo "SYSTEM=win64" || echo "SYSTEM=woa64") >> $GITHUB_ENV
-      - name: Build MSIX layout
-        if: matrix.msystem == 'UCRT64'
-        run: |
-          # 4-part Store version derived from the git version (1.0.0+3~g... -> 1.0.0.0)
-          msix_version=$(echo "$VERSION" | sed -E 's/^([0-9]+)\.([0-9]+)\.([0-9]+).*/\1.\2.\3.0/')
-          bash "${SRC_DIR}"/packaging/windows/msix/make-layout.sh \
-            "${INSTALL_PREFIX}" "${BUILD_DIR}/msix-layout" \
-            "${SRC_DIR}/data/pixmaps/256x256/libre-dt-lab.png" \
-            "${SRC_DIR}/packaging/windows/msix/AppxManifest.xml" \
-            "${msix_version}" "x64" "${MSIX_IDENTITY_NAME}" "${MSIX_PUBLISHER}" \
-            "${SRC_DIR}/packaging/windows/msix/file-associations.txt"
-      - name: Pack MSIX
-        if: matrix.msystem == 'UCRT64'
-        shell: pwsh
-        run: |
-          & "${env:SRC_DIR}\packaging\windows\msix\pack-msix.ps1" `
-            -LayoutDir "${env:BUILD_DIR}\msix-layout" `
-            -OutputFile "${env:BUILD_DIR}\libre-dt-lab-${env:VERSION}-win64.msix"
       - name: Package upload
         uses: actions/upload-artifact@v4
         with:
           path: |
             ${{ env.BUILD_DIR }}/libre-dt-lab-*.exe
-            ${{ env.BUILD_DIR }}/libre-dt-lab-*.msix
             ${{ env.BUILD_DIR }}/libre-dt-lab-*portable*.zip
           name: artifact-windows-${{ runner.arch }}
           retention-days: 2

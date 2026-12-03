@@ -146,6 +146,12 @@ chmod +x libre-dt-lab-*-x86_64.AppImage
 ./libre-dt-lab-*-x86_64.AppImage
 ```
 
+### Windows
+Download `libre-dt-lab-*-win64.exe` for the Inno Setup installer, or
+`libre-dt-lab-portable-win64.zip` for the portable build. The Microsoft Store
+package is no longer built; Windows builds are distributed from GitHub
+Releases.
+
 ---
 
 ## Build from source

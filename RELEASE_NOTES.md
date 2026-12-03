@@ -14,6 +14,10 @@ Together, Fireworks, Perplexity, local servers and custom endpoints are presets
 of the OpenAI-compatible adapter. Existing endpoints, models and secure key
 slots are preserved.
 
+The Microsoft Store/MSIX package is no longer built. Windows builds are
+distributed from GitHub Releases as the Inno Setup installer and the portable
+ZIP.
+
 ## Libre DT-Lab 1.1.0 — AI assistant and MCP server
 
 This release adds an optional, local-first AI photography assistant and a
