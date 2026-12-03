@@ -4066,6 +4066,38 @@ void dt_iop_gui_update_blending(dt_iop_module_t *module)
   DT_LEAVE_GUI_UPDATE();
 }
 
+// drop every mask/channel preview of this module. Called when the user edits
+// one of the module's own settings: seeing the effect matters more than the
+// mask overlay, while widgets inside `masks_panel` keep the preview on.
+void dt_iop_gui_blend_mask_preview_off(dt_iop_module_t *module)
+{
+  if(!module || !module->blend_data) return;
+  dt_iop_gui_blend_data_t *bd = module->blend_data;
+
+  if(module->request_mask_display == DT_DEV_PIXELPIPE_DISPLAY_NONE)
+    return;
+
+  dt_pthread_mutex_lock(&bd->lock);
+  if(bd->timeout_handle)
+  {
+    g_source_remove(bd->timeout_handle);
+    bd->timeout_handle = 0;
+  }
+  bd->save_for_leave = DT_DEV_PIXELPIPE_DISPLAY_NONE;
+  dt_pthread_mutex_unlock(&bd->lock);
+
+  module->request_mask_display = DT_DEV_PIXELPIPE_DISPLAY_NONE;
+
+  DT_ENTER_GUI_UPDATE();
+  if(bd->showmask)
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->showmask), FALSE);
+  if(module->mask_indicator)
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(module->mask_indicator), FALSE);
+  DT_LEAVE_GUI_UPDATE();
+
+  dt_iop_refresh_center(module);
+}
+
 void dt_iop_gui_blending_lose_focus(dt_iop_module_t *module)
 {
   DT_GUARD_GUI_UPDATE();

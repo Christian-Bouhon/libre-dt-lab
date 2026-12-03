@@ -4354,6 +4354,17 @@ void dt_iop_gui_changed(dt_action_t *action, GtkWidget *widget, gpointer data)
 
   if(module->gui_changed) module->gui_changed(module, widget, data);
 
+  // editing a module setting means the user wants to see its effect, so drop
+  // the mask preview. Widgets inside the blend/mask panel keep it: adjusting
+  // the mask is exactly when the overlay is needed.
+  const dt_iop_gui_blend_data_t *bd = module->blend_data;
+  if(widget && bd && bd->masks_panel
+     && module->request_mask_display != DT_DEV_PIXELPIPE_DISPLAY_NONE
+     && !gtk_widget_is_ancestor(widget, GTK_WIDGET(bd->masks_panel)))
+  {
+    dt_iop_gui_blend_mask_preview_off(module);
+  }
+
   dt_iop_color_picker_reset(module, TRUE);
 
   dt_dev_add_history_item_target(darktable.develop, module, TRUE, widget);
