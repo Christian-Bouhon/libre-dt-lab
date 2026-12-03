@@ -45617,3 +45617,81 @@ msgstr "Nombre maximal d’images sélectionnées traitées par un lot. Chaque i
 
 msgid "Preview image rejected by this model; sending previews is now disabled."
 msgstr "Aperçu refusé par ce modèle ; l’envoi des images d’aperçu est désormais désactivé."
+
+msgid "enable ai assistant"
+msgstr "activer l’assistant IA"
+
+msgid "the assistant is optional and disabled by default. enabling it can send data to the cloud provider you choose."
+msgstr "l’assistant est optionnel et désactivé par défaut. L’activer peut envoyer des données au fournisseur cloud que vous choisissez."
+
+msgid "by default, only text and numbers are sent: camera and lens metadata, slider values, image statistics and your request. file names, gps coordinates and serial numbers are not sent."
+msgstr "par défaut, seuls du texte et des nombres sont envoyés : métadonnées du boîtier et de l’objectif, valeurs des curseurs, statistiques de l’image et votre demande. Les noms de fichiers, coordonnées GPS et numéros de série ne sont pas envoyés."
+
+msgid "if you enable the preview image, a 1280 px jpeg of the current render is sent. it may contain faces, people, documents, screens or location clues."
+msgstr "si vous activez l’image d’aperçu, un JPEG 1280 px du rendu courant est envoyé. Il peut contenir des visages, des personnes, des documents, des écrans ou des indices de lieu."
+
+msgid "cloud calls are billed by the provider on your account. a lighttable batch can process up to 1,000 images (10 by default), and auto-refine can use a second request per image. ollama and local models do not create api charges."
+msgstr "les appels cloud sont facturés par le fournisseur sur votre compte. Un lot en table lumineuse peut traiter jusqu’à 1 000 images (10 par défaut), et le raffinement automatique peut utiliser une seconde requête par image. Ollama et les modèles locaux ne génèrent pas de frais d’API."
+
+msgid "the request goes directly to the provider, not to the developer. api keys stay in the system credential store."
+msgstr "la requête part directement chez le fournisseur, pas chez le développeur. Les clés API restent dans le magasin d’identifiants du système."
+
+msgid "you can disable the assistant at any time. it will be hidden from darkroom and lighttable."
+msgstr "vous pouvez désactiver l’assistant à tout moment. Il sera masqué de la chambre noire et de la table lumineuse."
+
+msgid "i understand the cost and privacy risks"
+msgstr "je comprends les risques de coût et de confidentialité"
+
+msgid "_enable"
+msgstr "_activer"
+
+msgid "enable cloud ai provider"
+msgstr "activer un fournisseur cloud"
+
+msgid "cloud providers receive your request. by default this is text and numbers; if the preview image is enabled, it may contain faces, people, documents, screens or location clues."
+msgstr "les fournisseurs cloud reçoivent votre requête. Par défaut, il s’agit de texte et de nombres ; si l’image d’aperçu est activée, elle peut contenir des visages, des personnes, des documents, des écrans ou des indices de lieu."
+
+msgid "calls are billed by the provider on your account. a batch and auto-refine can multiply requests. monitor your usage."
+msgstr "les appels sont facturés par le fournisseur sur votre compte. Un lot et le raffinement automatique peuvent multiplier les requêtes. Surveillez votre consommation."
+
+msgid "the request goes directly to the provider, not to the developer. you can switch back to Ollama or a local server at any time."
+msgstr "la requête part directement chez le fournisseur, pas chez le développeur. Vous pouvez revenir à Ollama ou à un serveur local à tout moment."
+
+msgid "i understand and accept the cloud costs and privacy risks"
+msgstr "je comprends et j’accepte les coûts cloud et les risques de confidentialité"
+
+msgid "_continue"
+msgstr "_continuer"
+
+msgid "the assistant is enabled. restart libre-dt-lab if the panel is not visible in darkroom or lighttable."
+msgstr "l’assistant est activé. Redémarrez Libre DT-Lab si le panneau n’est pas visible dans la chambre noire ou la table lumineuse."
+
+msgid "the assistant is disabled and hidden from darkroom and lighttable. enable it to configure a provider."
+msgstr "l’assistant est désactivé et masqué dans la chambre noire et la table lumineuse. Activez-le pour configurer un fournisseur."
+
+msgid "enable the assistant first."
+msgstr "Activez d’abord l’assistant."
+
+msgid "accept the cloud provider warning first."
+msgstr "Acceptez d’abord l’avertissement du fournisseur cloud."
+
+msgid "the ai assistant is disabled."
+msgstr "L’assistant IA est désactivé."
+
+msgid "OpenAI-compatible"
+msgstr "Compatible OpenAI"
+
+msgid "Local server (LM Studio / vLLM / llama.cpp)"
+msgstr "Serveur local (LM Studio / vLLM / llama.cpp)"
+
+msgid "the assistant is disabled"
+msgstr "l’assistant est désactivé"
+
+msgid "cloud provider consent is required"
+msgstr "le consentement du fournisseur cloud est requis"
+
+msgid "choose a preset or type an endpoint. a local endpoint keeps the preview image on this machine."
+msgstr "Choisissez un préréglage ou saisissez un point d’accès. Un point d’accès local garde l’image d’aperçu sur cette machine."
+
+msgid "local endpoint; the optional preview image stays on this machine if the endpoint is local."
+msgstr "Point d’accès local ; l’image d’aperçu optionnelle reste sur cette machine si le point d’accès est local."

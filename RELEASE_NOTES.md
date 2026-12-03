@@ -1,3 +1,19 @@
+## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
+
+The AI assistant is now disabled by default and hidden from darkroom and
+lighttable. Enabling it requires accepting a risk screen that covers cloud API
+costs, batch and auto-refine request counts, and the photos that can leave the
+machine when the preview image is enabled. A second warning covers the first
+cloud provider selection. Disabling the assistant withdraws the consent, stops
+a running request or batch, and hides the panel again. The preview image is
+forced off each time the assistant is enabled.
+
+The provider layer now has four adapters (Ollama, OpenAI-compatible, Google
+Gemini and Anthropic Claude). OpenAI, DeepSeek, OpenRouter, Groq, Mistral, xAI,
+Together, Fireworks, Perplexity, local servers and custom endpoints are presets
+of the OpenAI-compatible adapter. Existing endpoints, models and secure key
+slots are preserved.
+
 ## Libre DT-Lab 1.1.0 — AI assistant and MCP server
 
 This release adds an optional, local-first AI photography assistant and a

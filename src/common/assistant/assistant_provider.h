@@ -26,6 +26,13 @@
 #define DT_ASSISTANT_CONF_TIMEOUT  "plugins/assistant/timeout"
 #define DT_ASSISTANT_CONF_ALLOW_CLOUD "plugins/assistant/allow_cloud_models"
 #define DT_ASSISTANT_CONF_SEND_IMAGE "plugins/assistant/send_image"
+#define DT_ASSISTANT_CONF_ENABLED "plugins/assistant/enabled"
+#define DT_ASSISTANT_CONF_CONSENT "plugins/assistant/consent_version"
+#define DT_ASSISTANT_CONF_CLOUD_CONSENT "plugins/assistant/cloud_consent_version"
+#define DT_ASSISTANT_CONF_PRESET "plugins/assistant/preset"
+
+#define DT_ASSISTANT_CONSENT_VERSION 1
+#define DT_ASSISTANT_CLOUD_CONSENT_VERSION 1
 
 #define DT_ASSISTANT_PW_SLOT "ai_assistant"
 #define DT_ASSISTANT_PW_KEY  "api_key"
@@ -33,19 +40,9 @@
 typedef enum
 {
   DT_ASSISTANT_PROVIDER_OLLAMA = 0,
-  DT_ASSISTANT_PROVIDER_DEEPSEEK,
   DT_ASSISTANT_PROVIDER_OPENAI,
-  DT_ASSISTANT_PROVIDER_OPENROUTER,
-  DT_ASSISTANT_PROVIDER_GROQ,
-  DT_ASSISTANT_PROVIDER_MISTRAL,
-  DT_ASSISTANT_PROVIDER_XAI,
-  DT_ASSISTANT_PROVIDER_TOGETHER,
-  DT_ASSISTANT_PROVIDER_FIREWORKS,
-  DT_ASSISTANT_PROVIDER_PERPLEXITY,
-  DT_ASSISTANT_PROVIDER_LOCAL_OPENAI,
   DT_ASSISTANT_PROVIDER_GEMINI,
   DT_ASSISTANT_PROVIDER_ANTHROPIC,
-  DT_ASSISTANT_PROVIDER_CUSTOM,
   DT_ASSISTANT_PROVIDER_COUNT
 } dt_assistant_provider_t;
 
@@ -72,13 +69,28 @@ typedef struct
 
 typedef struct
 {
+  const char *id;
+  const char *label;
+  const char *endpoint;
+  const char *model;
+  gboolean cloud;
+  gboolean needs_key;
+  gboolean vision;
+} dt_assistant_preset_def_t;
+
+typedef struct
+{
   dt_assistant_provider_t provider;
   dt_assistant_api_t api;
+  char *preset;
   char *endpoint;
   char *model;
   char *api_key;
   int timeout_s;
   gboolean send_image;
+  gboolean cloud;
+  gboolean needs_key;
+  gboolean vision;
 } dt_assistant_config_t;
 
 int dt_assistant_provider_count(void);
@@ -91,6 +103,25 @@ gboolean dt_assistant_provider_needs_key(dt_assistant_provider_t provider);
 gboolean dt_assistant_provider_supports_vision(dt_assistant_provider_t provider);
 char *dt_assistant_provider_conf_key(dt_assistant_provider_t provider,
                                      const char *name);
+
+gboolean dt_assistant_endpoint_is_local(const char *endpoint);
+gboolean dt_assistant_is_enabled(void);
+gboolean dt_assistant_is_cloud_consented(void);
+void dt_assistant_set_enabled(gboolean enabled);
+void dt_assistant_accept_consent(void);
+void dt_assistant_accept_cloud_consent(void);
+
+int dt_assistant_preset_count(void);
+const char *dt_assistant_preset_id_from_index(int index);
+const char *dt_assistant_preset_label_from_index(int index);
+const char *dt_assistant_preset_label(const char *preset);
+const char *dt_assistant_preset_endpoint(const char *preset);
+const char *dt_assistant_preset_model(const char *preset);
+gboolean dt_assistant_preset_is_cloud(const char *preset);
+gboolean dt_assistant_preset_needs_key(const char *preset);
+gboolean dt_assistant_preset_supports_vision(const char *preset);
+const char *dt_assistant_preset_from_legacy_provider(const char *provider);
+char *dt_assistant_preset_conf_key(const char *preset, const char *name);
 
 dt_assistant_provider_t dt_assistant_provider_from_string(const char *value);
 const char *dt_assistant_provider_to_string(dt_assistant_provider_t provider);
@@ -106,11 +137,15 @@ gboolean dt_assistant_config_is_ready(const dt_assistant_config_t *config,
 
 gboolean dt_assistant_secure_storage_available(void);
 gboolean dt_assistant_store_key(dt_assistant_provider_t provider,
+                                const char *preset,
                                 const char *key,
                                 char **error);
-gboolean dt_assistant_has_stored_key(dt_assistant_provider_t provider);
-gboolean dt_assistant_has_runtime_key(dt_assistant_provider_t provider);
+gboolean dt_assistant_has_stored_key(dt_assistant_provider_t provider,
+                                     const char *preset);
+gboolean dt_assistant_has_runtime_key(dt_assistant_provider_t provider,
+                                      const char *preset);
 void dt_assistant_set_runtime_key(dt_assistant_provider_t provider,
+                                  const char *preset,
                                   const char *key);
 
 char *dt_assistant_chat(const dt_assistant_config_t *config,

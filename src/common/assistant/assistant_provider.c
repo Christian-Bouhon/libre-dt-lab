@@ -31,40 +31,13 @@
 #include <math.h>
 #include <string.h>
 
+static gboolean _is_loopback_host(const char *host);
+
 static const dt_assistant_provider_def_t _provider_defs[] = {
   { DT_ASSISTANT_PROVIDER_OLLAMA, "ollama", N_("Ollama (local)"),
     DT_ASSISTANT_API_OLLAMA, "http://localhost:11434/api/chat", "", FALSE, FALSE, TRUE },
-  { DT_ASSISTANT_PROVIDER_DEEPSEEK, "deepseek", N_("DeepSeek"),
-    DT_ASSISTANT_API_OPENAI, "https://api.deepseek.com/chat/completions",
-    "deepseek-chat", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_OPENAI, "openai_gpt", N_("OpenAI"),
-    DT_ASSISTANT_API_OPENAI, "https://api.openai.com/v1/chat/completions",
-    "gpt-4.1-mini", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_OPENROUTER, "openrouter", N_("OpenRouter"),
-    DT_ASSISTANT_API_OPENAI, "https://openrouter.ai/api/v1/chat/completions",
-    "", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_GROQ, "groq", N_("Groq"),
-    DT_ASSISTANT_API_OPENAI, "https://api.groq.com/openai/v1/chat/completions",
-    "llama-3.3-70b-versatile", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_MISTRAL, "mistral", N_("Mistral"),
-    DT_ASSISTANT_API_OPENAI, "https://api.mistral.ai/v1/chat/completions",
-    "mistral-small-latest", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_XAI, "xai", N_("xAI Grok"),
-    DT_ASSISTANT_API_OPENAI, "https://api.x.ai/v1/chat/completions",
-    "", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_TOGETHER, "together", N_("Together AI"),
-    DT_ASSISTANT_API_OPENAI, "https://api.together.xyz/v1/chat/completions",
-    "", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_FIREWORKS, "fireworks", N_("Fireworks AI"),
-    DT_ASSISTANT_API_OPENAI, "https://api.fireworks.ai/inference/v1/chat/completions",
-    "", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_PERPLEXITY, "perplexity", N_("Perplexity"),
-    DT_ASSISTANT_API_OPENAI, "https://api.perplexity.ai/chat/completions",
-    "", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_LOCAL_OPENAI, "local_openai",
-    N_("Local server (LM Studio / vLLM)"),
-    DT_ASSISTANT_API_OPENAI, "http://localhost:1234/v1/chat/completions",
-    "", FALSE, FALSE, TRUE },
+  { DT_ASSISTANT_PROVIDER_OPENAI, "openai", N_("OpenAI-compatible"),
+    DT_ASSISTANT_API_OPENAI, "", "", TRUE, TRUE, TRUE },
   { DT_ASSISTANT_PROVIDER_GEMINI, "gemini", N_("Google Gemini"),
     DT_ASSISTANT_API_GEMINI,
     "https://generativelanguage.googleapis.com/v1beta",
@@ -72,8 +45,35 @@ static const dt_assistant_provider_def_t _provider_defs[] = {
   { DT_ASSISTANT_PROVIDER_ANTHROPIC, "anthropic", N_("Anthropic Claude"),
     DT_ASSISTANT_API_ANTHROPIC, "https://api.anthropic.com/v1/messages",
     "", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_CUSTOM, "custom", N_("Custom API"),
-    DT_ASSISTANT_API_OPENAI, "", "", TRUE, FALSE, TRUE },
+};
+
+/* the presets share the OpenAI-compatible adapter. their ids are also the
+   config and keyring slots, which keeps endpoints, models and API keys from
+   the former one-provider-per-service layout. */
+static const dt_assistant_preset_def_t _preset_defs[] = {
+  { "openai_gpt", N_("OpenAI"),
+    "https://api.openai.com/v1/chat/completions", "gpt-4.1-mini", TRUE, TRUE, TRUE },
+  { "deepseek", N_("DeepSeek"),
+    "https://api.deepseek.com/chat/completions", "deepseek-chat", TRUE, TRUE, TRUE },
+  { "openrouter", N_("OpenRouter"),
+    "https://openrouter.ai/api/v1/chat/completions", "", TRUE, TRUE, TRUE },
+  { "groq", N_("Groq"),
+    "https://api.groq.com/openai/v1/chat/completions",
+    "llama-3.3-70b-versatile", TRUE, TRUE, TRUE },
+  { "mistral", N_("Mistral"),
+    "https://api.mistral.ai/v1/chat/completions",
+    "mistral-small-latest", TRUE, TRUE, TRUE },
+  { "xai", N_("xAI Grok"),
+    "https://api.x.ai/v1/chat/completions", "", TRUE, TRUE, TRUE },
+  { "together", N_("Together AI"),
+    "https://api.together.xyz/v1/chat/completions", "", TRUE, TRUE, TRUE },
+  { "fireworks", N_("Fireworks AI"),
+    "https://api.fireworks.ai/inference/v1/chat/completions", "", TRUE, TRUE, TRUE },
+  { "perplexity", N_("Perplexity"),
+    "https://api.perplexity.ai/chat/completions", "", TRUE, TRUE, TRUE },
+  { "local_openai", N_("Local server (LM Studio / vLLM / llama.cpp)"),
+    "http://localhost:1234/v1/chat/completions", "", FALSE, FALSE, TRUE },
+  { "custom", N_("Custom API"), "", "", FALSE, FALSE, TRUE },
 };
 
 static const dt_assistant_provider_def_t *_def(dt_assistant_provider_t provider)
@@ -81,6 +81,15 @@ static const dt_assistant_provider_def_t *_def(dt_assistant_provider_t provider)
   for(guint i = 0; i < G_N_ELEMENTS(_provider_defs); i++)
     if(_provider_defs[i].provider == provider) return &_provider_defs[i];
   return &_provider_defs[0];
+}
+
+static const dt_assistant_preset_def_t *_preset(const char *preset)
+{
+  if(preset)
+    for(guint i = 0; i < G_N_ELEMENTS(_preset_defs); i++)
+      if(!g_ascii_strcasecmp(preset, _preset_defs[i].id))
+        return &_preset_defs[i];
+  return &_preset_defs[G_N_ELEMENTS(_preset_defs) - 1];
 }
 
 int dt_assistant_provider_count(void)
@@ -132,14 +141,93 @@ char *dt_assistant_provider_conf_key(const dt_assistant_provider_t provider,
                          dt_assistant_provider_id(provider), name);
 }
 
+char *dt_assistant_preset_conf_key(const char *preset, const char *name)
+{
+  return g_strdup_printf("plugins/assistant/%s/%s",
+                         _preset(preset)->id, name);
+}
+
+int dt_assistant_preset_count(void)
+{
+  return (int)G_N_ELEMENTS(_preset_defs);
+}
+
+const char *dt_assistant_preset_id_from_index(const int index)
+{
+  if(index < 0 || index >= (int)G_N_ELEMENTS(_preset_defs))
+    return _preset_defs[0].id;
+  return _preset_defs[index].id;
+}
+
+const char *dt_assistant_preset_label_from_index(const int index)
+{
+  if(index < 0 || index >= (int)G_N_ELEMENTS(_preset_defs))
+    return _preset_defs[0].label;
+  return _preset_defs[index].label;
+}
+
+const char *dt_assistant_preset_label(const char *preset)
+{
+  return _preset(preset)->label;
+}
+
+const char *dt_assistant_preset_endpoint(const char *preset)
+{
+  return _preset(preset)->endpoint;
+}
+
+const char *dt_assistant_preset_model(const char *preset)
+{
+  return _preset(preset)->model;
+}
+
+gboolean dt_assistant_preset_is_cloud(const char *preset)
+{
+  return _preset(preset)->cloud;
+}
+
+gboolean dt_assistant_preset_needs_key(const char *preset)
+{
+  return _preset(preset)->needs_key;
+}
+
+gboolean dt_assistant_preset_supports_vision(const char *preset)
+{
+  return _preset(preset)->vision;
+}
+
+const char *dt_assistant_preset_from_legacy_provider(const char *provider)
+{
+  if(!provider || !provider[0]
+     || !g_ascii_strcasecmp(provider, "openai")
+     || !g_ascii_strcasecmp(provider, "ollama")
+     || !g_ascii_strcasecmp(provider, "gemini")
+     || !g_ascii_strcasecmp(provider, "anthropic"))
+    return "custom";
+
+  for(guint i = 0; i < G_N_ELEMENTS(_preset_defs); i++)
+    if(!g_ascii_strcasecmp(provider, _preset_defs[i].id))
+      return _preset_defs[i].id;
+  return "custom";
+}
+
 dt_assistant_provider_t dt_assistant_provider_from_string(const char *value)
 {
-  if(value && !g_ascii_strcasecmp(value, "openai"))
-    return DT_ASSISTANT_PROVIDER_CUSTOM;
-  if(value)
-    for(guint i = 0; i < G_N_ELEMENTS(_provider_defs); i++)
-      if(!g_ascii_strcasecmp(value, _provider_defs[i].id))
-        return _provider_defs[i].provider;
+  if(!value || !value[0]) return DT_ASSISTANT_PROVIDER_OLLAMA;
+  if(!g_ascii_strcasecmp(value, "gemini"))
+    return DT_ASSISTANT_PROVIDER_GEMINI;
+  if(!g_ascii_strcasecmp(value, "anthropic"))
+    return DT_ASSISTANT_PROVIDER_ANTHROPIC;
+  if(!g_ascii_strcasecmp(value, "ollama"))
+    return DT_ASSISTANT_PROVIDER_OLLAMA;
+
+  /* "openai" and every former service id share the OpenAI-compatible
+     adapter. The preset keeps the service-specific endpoint and model. */
+  for(guint i = 0; i < G_N_ELEMENTS(_preset_defs); i++)
+    if(!g_ascii_strcasecmp(value, _preset_defs[i].id))
+      return DT_ASSISTANT_PROVIDER_OPENAI;
+  if(!g_ascii_strcasecmp(value, "openai"))
+    return DT_ASSISTANT_PROVIDER_OPENAI;
   return DT_ASSISTANT_PROVIDER_OLLAMA;
 }
 
@@ -157,9 +245,52 @@ void dt_assistant_provider_defaults(const dt_assistant_provider_t provider,
   if(model) *model = g_strdup(def->model ? def->model : "");
 }
 
+gboolean dt_assistant_is_enabled(void)
+{
+  return dt_conf_get_bool(DT_ASSISTANT_CONF_ENABLED)
+         && dt_conf_get_int(DT_ASSISTANT_CONF_CONSENT)
+              >= DT_ASSISTANT_CONSENT_VERSION;
+}
+
+gboolean dt_assistant_is_cloud_consented(void)
+{
+  return dt_conf_get_int(DT_ASSISTANT_CONF_CLOUD_CONSENT)
+         >= DT_ASSISTANT_CLOUD_CONSENT_VERSION;
+}
+
+void dt_assistant_set_enabled(const gboolean enabled)
+{
+  dt_conf_set_bool(DT_ASSISTANT_CONF_ENABLED, enabled);
+  /* disabling withdraws the consent: re-enabling goes through the risk screen
+     again, and a hand-edited config cannot reopen the panel by itself. */
+  if(!enabled)
+  {
+    dt_conf_set_int(DT_ASSISTANT_CONF_CONSENT, 0);
+    dt_conf_set_int(DT_ASSISTANT_CONF_CLOUD_CONSENT, 0);
+  }
+}
+
+void dt_assistant_accept_consent(void)
+{
+  dt_conf_set_int(DT_ASSISTANT_CONF_CONSENT, DT_ASSISTANT_CONSENT_VERSION);
+}
+
+void dt_assistant_accept_cloud_consent(void)
+{
+  dt_conf_set_int(DT_ASSISTANT_CONF_CLOUD_CONSENT,
+                  DT_ASSISTANT_CLOUD_CONSENT_VERSION);
+}
+
 static GMutex _key_lock;
-static gchar *_session_keys[DT_ASSISTANT_PROVIDER_COUNT];
-static gboolean _session_key_set[DT_ASSISTANT_PROVIDER_COUNT];
+static GHashTable *_session_keys; // key id -> key
+
+static char *_key_id(const dt_assistant_provider_t provider,
+                     const char *preset)
+{
+  if(provider == DT_ASSISTANT_PROVIDER_OPENAI)
+    return g_strdup(preset && preset[0] ? preset : "custom");
+  return g_strdup(dt_assistant_provider_id(provider));
+}
 
 static char *_clean_key(const char *key)
 {
@@ -177,29 +308,37 @@ static char *_clean_key(const char *key)
 }
 
 void dt_assistant_set_runtime_key(const dt_assistant_provider_t provider,
+                                  const char *preset,
                                   const char *key)
 {
   if((guint)provider >= (guint)DT_ASSISTANT_PROVIDER_COUNT) return;
+  char *id = _key_id(provider, preset);
   g_mutex_lock(&_key_lock);
-  g_free(_session_keys[provider]);
-  _session_keys[provider] = g_strdup(key);
-  _session_key_set[provider] = TRUE;
+  if(!_session_keys)
+    _session_keys = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  g_hash_table_replace(_session_keys, g_strdup(id), g_strdup(key ? key : ""));
   g_mutex_unlock(&_key_lock);
+  g_free(id);
 }
 
-static char *_get_runtime_key(const dt_assistant_provider_t provider)
+static char *_get_runtime_key(const dt_assistant_provider_t provider,
+                              const char *preset)
 {
   if((guint)provider >= (guint)DT_ASSISTANT_PROVIDER_COUNT) return NULL;
+  char *id = _key_id(provider, preset);
   g_mutex_lock(&_key_lock);
-  char *key = _session_key_set[provider]
-                ? g_strdup(_session_keys[provider]) : NULL;
+  const char *stored = _session_keys
+                         ? g_hash_table_lookup(_session_keys, id) : NULL;
+  char *key = stored ? g_strdup(stored) : NULL;
   g_mutex_unlock(&_key_lock);
+  g_free(id);
   return key;
 }
 
-gboolean dt_assistant_has_runtime_key(const dt_assistant_provider_t provider)
+gboolean dt_assistant_has_runtime_key(const dt_assistant_provider_t provider,
+                                      const char *preset)
 {
-  char *key = _get_runtime_key(provider);
+  char *key = _get_runtime_key(provider, preset);
   const gboolean has = key && key[0];
   g_free(key);
   return has;
@@ -211,12 +350,17 @@ gboolean dt_assistant_secure_storage_available(void)
          && darktable.pwstorage->pw_storage_backend != PW_STORAGE_BACKEND_NONE;
 }
 
-static char *_provider_pw_slot(const dt_assistant_provider_t provider)
+static char *_key_pw_slot(const dt_assistant_provider_t provider,
+                          const char *preset)
 {
-  return g_strdup_printf("ai_assistant_%s", dt_assistant_provider_id(provider));
+  char *id = _key_id(provider, preset);
+  char *slot = g_strdup_printf("ai_assistant_%s", id);
+  g_free(id);
+  return slot;
 }
 
 gboolean dt_assistant_store_key(const dt_assistant_provider_t provider,
+                                const char *preset,
                                 const char *key,
                                 char **error)
 {
@@ -230,7 +374,7 @@ gboolean dt_assistant_store_key(const dt_assistant_provider_t provider,
     return FALSE;
   }
 
-  dt_assistant_set_runtime_key(provider, clean);
+  dt_assistant_set_runtime_key(provider, preset, clean);
   if(!dt_assistant_secure_storage_available())
   {
     if(error && clean[0])
@@ -239,14 +383,15 @@ gboolean dt_assistant_store_key(const dt_assistant_provider_t provider,
     return FALSE;
   }
 
-  char *slot = _provider_pw_slot(provider);
+  char *slot = _key_pw_slot(provider, preset);
   GHashTable *table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   g_hash_table_insert(table, g_strdup(DT_ASSISTANT_PW_KEY), g_strdup(clean));
   const gboolean stored = dt_pwstorage_set(slot, table);
   g_hash_table_destroy(table);
   g_free(slot);
 
-  if(stored && provider == DT_ASSISTANT_PROVIDER_CUSTOM && !clean[0])
+  if(stored && provider == DT_ASSISTANT_PROVIDER_OPENAI
+     && !g_strcmp0(preset, "custom") && !clean[0])
   {
     table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
     g_hash_table_insert(table, g_strdup(DT_ASSISTANT_PW_KEY), g_strdup(""));
@@ -260,10 +405,11 @@ gboolean dt_assistant_store_key(const dt_assistant_provider_t provider,
   return stored;
 }
 
-gboolean dt_assistant_has_stored_key(const dt_assistant_provider_t provider)
+gboolean dt_assistant_has_stored_key(const dt_assistant_provider_t provider,
+                                     const char *preset)
 {
   if(!dt_assistant_secure_storage_available()) return FALSE;
-  char *slot = _provider_pw_slot(provider);
+  char *slot = _key_pw_slot(provider, preset);
   GHashTable *table = dt_pwstorage_get(slot);
   g_free(slot);
   gboolean has_key = FALSE;
@@ -274,7 +420,8 @@ gboolean dt_assistant_has_stored_key(const dt_assistant_provider_t provider)
     g_hash_table_destroy(table);
   }
 
-  if(!has_key && provider == DT_ASSISTANT_PROVIDER_CUSTOM)
+  if(!has_key && provider == DT_ASSISTANT_PROVIDER_OPENAI
+     && !g_strcmp0(preset, "custom"))
   {
     table = dt_pwstorage_get(DT_ASSISTANT_PW_SLOT);
     if(table)
@@ -288,9 +435,10 @@ gboolean dt_assistant_has_stored_key(const dt_assistant_provider_t provider)
 }
 
 static char *_stored_key(const dt_assistant_provider_t provider,
+                         const char *preset,
                          const gboolean allow_legacy)
 {
-  char *slot = _provider_pw_slot(provider);
+  char *slot = _key_pw_slot(provider, preset);
   GHashTable *table = dt_assistant_secure_storage_available()
                         ? dt_pwstorage_get(slot) : NULL;
   g_free(slot);
@@ -323,27 +471,79 @@ dt_assistant_config_t dt_assistant_config_load(void)
     = dt_conf_get_string_const(DT_ASSISTANT_CONF_PROVIDER);
   const gboolean legacy_openai
     = provider_value && !g_ascii_strcasecmp(provider_value, "openai");
-  const gboolean legacy = !provider_value || !provider_value[0]
-                          || legacy_openai
-                          || !g_ascii_strcasecmp(provider_value, "ollama");
+
   config.provider = dt_assistant_provider_from_string(provider_value);
   config.api = dt_assistant_provider_api(config.provider);
 
-  const dt_assistant_provider_def_t *def = _def(config.provider);
-  char *endpoint_key = dt_assistant_provider_conf_key(config.provider, "endpoint");
-  char *model_key = dt_assistant_provider_conf_key(config.provider, "model");
-  const char *endpoint = dt_conf_get_string_const(endpoint_key);
-  const char *model = dt_conf_get_string_const(model_key);
   const char *legacy_endpoint = dt_conf_get_string_const(DT_ASSISTANT_CONF_ENDPOINT);
   const char *legacy_model = dt_conf_get_string_const(DT_ASSISTANT_CONF_MODEL);
 
-  if(legacy && (!endpoint || !endpoint[0])) endpoint = legacy_endpoint;
-  if(legacy && (!model || !model[0])) model = legacy_model;
+  if(config.provider == DT_ASSISTANT_PROVIDER_OPENAI)
+  {
+    const char *stored_preset
+      = dt_conf_get_string_const(DT_ASSISTANT_CONF_PRESET);
+    config.preset
+      = g_strdup(dt_assistant_preset_from_legacy_provider(
+          stored_preset && stored_preset[0] ? stored_preset : provider_value));
 
-  config.endpoint = g_strdup(endpoint && endpoint[0] ? endpoint : def->endpoint);
-  config.model = g_strdup(model && model[0] ? model : def->model);
-  g_free(endpoint_key);
-  g_free(model_key);
+    const dt_assistant_preset_def_t *preset = _preset(config.preset);
+    char *endpoint_key = dt_assistant_preset_conf_key(config.preset, "endpoint");
+    char *model_key = dt_assistant_preset_conf_key(config.preset, "model");
+    const char *endpoint = dt_conf_get_string_const(endpoint_key);
+    const char *model = dt_conf_get_string_const(model_key);
+
+    if(!endpoint || !endpoint[0]) endpoint = legacy_endpoint;
+    if(!model || !model[0]) model = legacy_model;
+
+    config.endpoint = g_strdup(endpoint && endpoint[0] ? endpoint : preset->endpoint);
+    config.model = g_strdup(model && model[0] ? model : preset->model);
+    config.cloud = preset->cloud;
+    config.needs_key = preset->needs_key;
+    config.vision = preset->vision;
+
+    g_free(endpoint_key);
+    g_free(model_key);
+  }
+  else
+  {
+    const dt_assistant_provider_def_t *def = _def(config.provider);
+    char *endpoint_key = dt_assistant_provider_conf_key(config.provider, "endpoint");
+    char *model_key = dt_assistant_provider_conf_key(config.provider, "model");
+    const char *endpoint = dt_conf_get_string_const(endpoint_key);
+    const char *model = dt_conf_get_string_const(model_key);
+
+    config.preset = g_strdup("");
+    config.endpoint = g_strdup(endpoint && endpoint[0] ? endpoint : def->endpoint);
+    config.model = g_strdup(model && model[0] ? model : def->model);
+    config.cloud = def->cloud;
+    config.needs_key = def->needs_key;
+    config.vision = def->vision;
+
+    g_free(endpoint_key);
+    g_free(model_key);
+  }
+
+  /* ollama cloud models share the local endpoint but leave the machine. treat
+     them as cloud for the consent gate. */
+  if(config.provider == DT_ASSISTANT_PROVIDER_OLLAMA && config.model
+     && (g_str_has_suffix(config.model, "-cloud")
+         || g_str_has_suffix(config.model, ":cloud")))
+    config.cloud = TRUE;
+
+  const gboolean local_endpoint
+    = dt_assistant_endpoint_is_local(config.endpoint);
+  if(local_endpoint)
+  {
+    config.cloud = FALSE;
+    config.needs_key = FALSE;
+  }
+  else
+  {
+    config.cloud = TRUE;
+    if(config.provider == DT_ASSISTANT_PROVIDER_OPENAI
+       && config.preset && !g_strcmp0(config.preset, "local_openai"))
+      config.needs_key = TRUE;
+  }
 
   int timeout = dt_conf_get_int(DT_ASSISTANT_CONF_TIMEOUT);
   if(timeout <= 0)
@@ -351,8 +551,8 @@ dt_assistant_config_t dt_assistant_config_load(void)
   config.timeout_s = timeout;
   config.send_image = dt_conf_get_bool(DT_ASSISTANT_CONF_SEND_IMAGE);
 
-  config.api_key = _stored_key(config.provider, legacy_openai);
-  char *runtime = _get_runtime_key(config.provider);
+  config.api_key = _stored_key(config.provider, config.preset, legacy_openai);
+  char *runtime = _get_runtime_key(config.provider, config.preset);
   if(runtime)
   {
     g_free(config.api_key);
@@ -366,6 +566,7 @@ dt_assistant_config_t dt_assistant_config_load(void)
 void dt_assistant_config_clear(dt_assistant_config_t *config)
 {
   if(!config) return;
+  g_free(config->preset);
   g_free(config->endpoint);
   g_free(config->model);
   g_free(config->api_key);
@@ -393,6 +594,25 @@ static gboolean _is_loopback_host(const char *host)
   if(address) g_object_unref(address);
   g_free(unbracketed);
   return loopback;
+}
+
+gboolean dt_assistant_endpoint_is_local(const char *endpoint)
+{
+  if(!endpoint || !endpoint[0]) return FALSE;
+
+  CURLU *url = curl_url();
+  if(!url) return FALSE;
+
+  gboolean local = FALSE;
+  char *host = NULL;
+  if(curl_url_set(url, CURLUPART_URL, endpoint, 0) == CURLUE_OK
+     && curl_url_get(url, CURLUPART_HOST, &host, 0) == CURLUE_OK
+     && host)
+    local = _is_loopback_host(host);
+
+  curl_free(host);
+  curl_url_cleanup(url);
+  return local;
 }
 
 /* GLib's GUri is newer than the minimum GLib version this project supports,
@@ -465,6 +685,12 @@ gboolean dt_assistant_config_is_ready(const dt_assistant_config_t *config,
 {
   if(reason) *reason = NULL;
 
+  if(!dt_assistant_is_enabled())
+  {
+    if(reason) *reason = g_strdup(_("the assistant is disabled"));
+    return FALSE;
+  }
+
   if(!config || !config->endpoint || !config->endpoint[0])
   {
     if(reason) *reason = g_strdup(_("endpoint is empty"));
@@ -482,10 +708,14 @@ gboolean dt_assistant_config_is_ready(const dt_assistant_config_t *config,
     if(reason) *reason = g_strdup(_("API key contains invalid characters"));
     return FALSE;
   }
-  if(dt_assistant_provider_needs_key(config->provider)
-     && (!config->api_key || !config->api_key[0]))
+  if(config->needs_key && (!config->api_key || !config->api_key[0]))
   {
     if(reason) *reason = g_strdup(_("API key is required for this provider"));
+    return FALSE;
+  }
+  if(config->cloud && !dt_assistant_is_cloud_consented())
+  {
+    if(reason) *reason = g_strdup(_("cloud provider consent is required"));
     return FALSE;
   }
   return TRUE;

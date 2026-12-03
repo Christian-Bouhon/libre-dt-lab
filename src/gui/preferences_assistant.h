@@ -20,7 +20,8 @@
 
 #include <gtk/gtk.h>
 
-void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack);
+void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
+                        gboolean *restart_required);
 
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py

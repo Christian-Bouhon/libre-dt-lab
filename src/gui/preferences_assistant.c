@@ -34,8 +34,13 @@ typedef struct _detect_ctx_t _detect_ctx_t;
 typedef struct
 {
   GtkWidget *dialog;
+  GtkWidget *enable;
+  GtkWidget *enable_note;
+  GtkWidget *settings_box;
   GtkWidget *provider;
   GtkWidget *provider_note;
+  GtkWidget *preset_label;
+  GtkWidget *preset;
   GtkWidget *endpoint;
   GtkWidget *model;
   GtkWidget *model_status;
@@ -62,6 +67,9 @@ typedef struct
   GtkWidget *verify;
   gboolean populating;
   gboolean detect_running;
+  gboolean *restart_required;
+  dt_assistant_provider_t last_provider;
+  char *last_preset;
   _detect_ctx_t *detect_ctx;
 } dt_prefs_assistant_data_t;
 
@@ -70,6 +78,7 @@ struct _detect_ctx_t
   dt_prefs_assistant_data_t *data;
   gint refs;
   dt_assistant_provider_t provider;
+  char *preset;
   char *endpoint;
   char *api_key;
   gboolean include_cloud;
@@ -86,6 +95,10 @@ enum
   MOD_OP,
   MOD_COLS
 };
+
+static void _ack_toggled(GtkToggleButton *button, gpointer user_data);
+static void _add_warning_label(GtkWidget *box, const char *text);
+static void _update_provider_note(dt_prefs_assistant_data_t *data);
 
 static GtkEntry *_model_entry(dt_prefs_assistant_data_t *data)
 {
@@ -371,20 +384,44 @@ static int _provider_combo_index(dt_assistant_provider_t provider)
   return 0;
 }
 
-static char *_provider_setting(dt_assistant_provider_t provider,
+static const char *_selected_preset(dt_prefs_assistant_data_t *data)
+{
+  return dt_assistant_preset_id_from_index(
+    dt_bauhaus_combobox_get(data->preset));
+}
+
+static int _preset_combo_index(const char *preset)
+{
+  for(int i = 0; i < dt_assistant_preset_count(); i++)
+    if(!g_strcmp0(dt_assistant_preset_id_from_index(i), preset)) return i;
+  return dt_assistant_preset_count() - 1;
+}
+
+static gboolean _provider_uses_preset(const dt_assistant_provider_t provider)
+{
+  return provider == DT_ASSISTANT_PROVIDER_OPENAI;
+}
+
+static char *_provider_setting(const dt_assistant_provider_t provider,
+                               const char *preset,
                                const char *name)
 {
-  char *key = dt_assistant_provider_conf_key(provider, name);
+  char *key = _provider_uses_preset(provider)
+                ? dt_assistant_preset_conf_key(preset, name)
+                : dt_assistant_provider_conf_key(provider, name);
   char *value = dt_conf_get_string(key);
   g_free(key);
   return value;
 }
 
-static void _provider_setting_set(dt_assistant_provider_t provider,
+static void _provider_setting_set(const dt_assistant_provider_t provider,
+                                  const char *preset,
                                   const char *name,
                                   const char *value)
 {
-  char *key = dt_assistant_provider_conf_key(provider, name);
+  char *key = _provider_uses_preset(provider)
+                ? dt_assistant_preset_conf_key(preset, name)
+                : dt_assistant_provider_conf_key(provider, name);
   dt_conf_set_string(key, value ? value : "");
   g_free(key);
 }
@@ -394,8 +431,10 @@ static void _endpoint_changed(GtkEditable *editable, gpointer user_data)
   (void)editable;
   dt_prefs_assistant_data_t *data = (dt_prefs_assistant_data_t *)user_data;
   if(data->populating) return;
-  _provider_setting_set(_selected_provider(data), "endpoint",
+  _provider_setting_set(_selected_provider(data), _selected_preset(data),
+                        "endpoint",
                         gtk_entry_get_text(GTK_ENTRY(data->endpoint)));
+  _update_provider_note(data);
   gtk_label_set_text(GTK_LABEL(data->model_status),
                      _("Endpoint changed. Click detect to list models, or type a model."));
 }
@@ -405,31 +444,48 @@ static void _model_changed(GtkEditable *editable, gpointer user_data)
   (void)editable;
   dt_prefs_assistant_data_t *data = (dt_prefs_assistant_data_t *)user_data;
   if(data->populating) return;
-  _provider_setting_set(_selected_provider(data), "model", _model_text(data));
+  _provider_setting_set(_selected_provider(data), _selected_preset(data),
+                        "model", _model_text(data));
 }
 
 static void _update_provider_note(dt_prefs_assistant_data_t *data)
 {
   const dt_assistant_provider_t provider = _selected_provider(data);
+  const char *preset = _selected_preset(data);
+
   if(provider == DT_ASSISTANT_PROVIDER_OLLAMA)
+  {
     gtk_label_set_text(GTK_LABEL(data->provider_note),
                        _("Ollama runs locally by default. Cloud models are opt-in. "
                          "The optional preview image stays local unless a cloud model is selected."));
-  else if(dt_assistant_provider_is_cloud(provider))
+    return;
+  }
+
+  const gboolean vision = _provider_uses_preset(provider)
+                            ? dt_assistant_preset_supports_vision(preset)
+                            : dt_assistant_provider_supports_vision(provider);
+  const char *endpoint = data->endpoint
+                           ? gtk_entry_get_text(GTK_ENTRY(data->endpoint)) : NULL;
+  if(!endpoint || !endpoint[0])
+  {
+    gtk_label_set_text(GTK_LABEL(data->provider_note),
+                       _("choose a preset or type an endpoint. a local endpoint "
+                         "keeps the preview image on this machine."));
+    return;
+  }
+  const gboolean local = dt_assistant_endpoint_is_local(endpoint);
+
+  if(!local)
     gtk_label_set_text(
       GTK_LABEL(data->provider_note),
-      dt_assistant_provider_supports_vision(provider)
+      vision
         ? _("Cloud provider: text is sent; a 1280 px preview image is sent only "
             "if explicitly enabled, without metadata.")
         : _("Cloud provider: text is sent to the provider; images are never sent."));
-  else if(provider == DT_ASSISTANT_PROVIDER_LOCAL_OPENAI)
-    gtk_label_set_text(GTK_LABEL(data->provider_note),
-                       _("Local server endpoint; the optional preview image stays "
-                         "on this machine if the endpoint is local."));
   else
     gtk_label_set_text(GTK_LABEL(data->provider_note),
-                       _("Custom endpoint: text and the optional preview image "
-                         "go to this endpoint; check that you trust it."));
+                       _("local endpoint; the optional preview image stays on this "
+                         "machine if the endpoint is local."));
 }
 
 static void _batch_max_changed(GtkSpinButton *spin, gpointer user_data)
@@ -442,7 +498,18 @@ static void _batch_max_changed(GtkSpinButton *spin, gpointer user_data)
 static void _update_key_widgets(dt_prefs_assistant_data_t *data)
 {
   const dt_assistant_provider_t provider = _selected_provider(data);
-  const gboolean needs_key = dt_assistant_provider_needs_key(provider);
+  const char *preset = _selected_preset(data);
+  const char *endpoint = data->endpoint
+                           ? gtk_entry_get_text(GTK_ENTRY(data->endpoint)) : NULL;
+  const gboolean local = dt_assistant_endpoint_is_local(endpoint);
+  gboolean needs_key = local
+                         ? FALSE
+                         : (_provider_uses_preset(provider)
+                              ? dt_assistant_preset_needs_key(preset)
+                              : dt_assistant_provider_needs_key(provider));
+  if(!local && provider == DT_ASSISTANT_PROVIDER_OPENAI
+     && !g_strcmp0(preset, "local_openai"))
+    needs_key = TRUE;
   const gboolean ollama = provider == DT_ASSISTANT_PROVIDER_OLLAMA;
 
   const gboolean idle = !data->detect_running;
@@ -454,15 +521,17 @@ static void _update_key_widgets(dt_prefs_assistant_data_t *data)
   gtk_widget_set_sensitive(data->detect, idle);
   if(data->verify) gtk_widget_set_sensitive(data->verify, idle);
   gtk_widget_set_sensitive(data->allow_cloud, idle && ollama);
-  gtk_widget_set_sensitive(
-    data->send_image, dt_assistant_provider_supports_vision(provider));
+  const gboolean vision = _provider_uses_preset(provider)
+                            ? dt_assistant_preset_supports_vision(preset)
+                            : dt_assistant_provider_supports_vision(provider);
+  gtk_widget_set_sensitive(data->send_image, vision);
 
   if(ollama)
     gtk_label_set_text(GTK_LABEL(data->key_status),
                        _("not required for Ollama"));
-  else if(dt_assistant_has_stored_key(provider))
+  else if(dt_assistant_has_stored_key(provider, preset))
     gtk_label_set_text(GTK_LABEL(data->key_status), _("key stored securely"));
-  else if(dt_assistant_has_runtime_key(provider))
+  else if(dt_assistant_has_runtime_key(provider, preset))
     gtk_label_set_text(GTK_LABEL(data->key_status),
                        _("key kept for this session only"));
   else if(!dt_assistant_secure_storage_available())
@@ -475,21 +544,24 @@ static void _update_key_widgets(dt_prefs_assistant_data_t *data)
                        _("no key stored (optional for this provider)"));
 }
 
-static void _provider_changed(GtkWidget *widget, gpointer user_data)
+static void _load_endpoint_model(dt_prefs_assistant_data_t *data,
+                                 const dt_assistant_provider_t provider,
+                                 const char *preset)
 {
-  (void)widget;
-  dt_prefs_assistant_data_t *data = (dt_prefs_assistant_data_t *)user_data;
-  const dt_assistant_provider_t provider = _selected_provider(data);
-  dt_conf_set_string(DT_ASSISTANT_CONF_PROVIDER,
-                     dt_assistant_provider_to_string(provider));
-
   char *endpoint = NULL;
   char *model = NULL;
-  dt_assistant_provider_defaults(provider, &endpoint, &model);
-  char *saved_endpoint = _provider_setting(provider, "endpoint");
-  char *saved_model = _provider_setting(provider, "model");
+  if(_provider_uses_preset(provider))
+  {
+    endpoint = g_strdup(dt_assistant_preset_endpoint(preset));
+    model = g_strdup(dt_assistant_preset_model(preset));
+  }
+  else
+    dt_assistant_provider_defaults(provider, &endpoint, &model);
 
-  if(provider == DT_ASSISTANT_PROVIDER_CUSTOM)
+  char *saved_endpoint = _provider_setting(provider, preset, "endpoint");
+  char *saved_model = _provider_setting(provider, preset, "model");
+
+  if(_provider_uses_preset(provider) && !g_strcmp0(preset, "custom"))
   {
     if(!saved_endpoint || !saved_endpoint[0])
     {
@@ -527,11 +599,165 @@ static void _provider_changed(GtkWidget *widget, gpointer user_data)
   else
     gtk_label_set_text(GTK_LABEL(data->model_status),
                        _("Click detect to list models for this provider, or type a model."));
+}
+
+static gboolean _selection_is_cloud(const dt_assistant_provider_t provider,
+                                    const char *preset)
+{
+  if(provider == DT_ASSISTANT_PROVIDER_OLLAMA) return FALSE;
+  if(provider == DT_ASSISTANT_PROVIDER_OPENAI)
+    return dt_assistant_preset_is_cloud(preset);
+  return dt_assistant_provider_is_cloud(provider);
+}
+
+static gboolean _show_cloud_dialog(dt_prefs_assistant_data_t *data)
+{
+  GtkWidget *dialog
+    = gtk_dialog_new_with_buttons(_("enable cloud ai provider"),
+                                  GTK_WINDOW(data->dialog),
+                                  GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+                                  _("_cancel"), GTK_RESPONSE_CANCEL,
+                                  _("_continue"), GTK_RESPONSE_ACCEPT, NULL);
+  GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+  GtkWidget *box = dt_gui_vbox();
+  gtk_container_set_border_width(GTK_CONTAINER(box), DT_PIXEL_APPLY_DPI(8));
+  gtk_container_add(GTK_CONTAINER(content), box);
+
+  _add_warning_label(box,
+                     _("cloud providers receive your request. by default this is "
+                       "text and numbers; if the preview image is enabled, it may "
+                       "contain faces, people, documents, screens or location clues."));
+  _add_warning_label(box,
+                     _("calls are billed by the provider on your account. a batch "
+                       "and auto-refine can multiply requests. monitor your usage."));
+  _add_warning_label(box,
+                     _("the request goes directly to the provider, not to the "
+                       "developer. you can switch back to Ollama or a local server "
+                       "at any time."));
+
+  GtkWidget *ack
+    = gtk_check_button_new_with_label(
+        _("i understand and accept the cloud costs and privacy risks"));
+  dt_gui_box_add(box, ack);
+
+  GtkWidget *accept
+    = gtk_dialog_get_widget_for_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+  gtk_widget_set_sensitive(accept, FALSE);
+  g_signal_connect(G_OBJECT(ack), "toggled", G_CALLBACK(_ack_toggled), accept);
+
+  gtk_widget_show_all(dialog);
+  const gboolean accepted
+    = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT
+      && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ack));
+  gtk_widget_destroy(dialog);
+  return accepted;
+}
+
+static gboolean _confirm_cloud_if_needed(dt_prefs_assistant_data_t *data,
+                                         const dt_assistant_provider_t provider,
+                                         const char *preset)
+{
+  if(!_selection_is_cloud(provider, preset)) return TRUE;
+  if(dt_assistant_is_cloud_consented()) return TRUE;
+  if(!_show_cloud_dialog(data)) return FALSE;
+  dt_assistant_accept_cloud_consent();
+  return TRUE;
+}
+
+static void _restore_selection(dt_prefs_assistant_data_t *data,
+                               const dt_assistant_provider_t provider,
+                               const char *preset)
+{
+  const gboolean uses_preset = _provider_uses_preset(provider);
+  data->populating = TRUE;
+  dt_bauhaus_combobox_set(data->provider, _provider_combo_index(provider));
+  if(uses_preset) dt_bauhaus_combobox_set(data->preset, _preset_combo_index(preset));
+  gtk_widget_set_visible(data->preset_label, uses_preset);
+  gtk_widget_set_visible(data->preset, uses_preset);
+  data->populating = FALSE;
+
+  dt_conf_set_string(DT_ASSISTANT_CONF_PROVIDER,
+                     dt_assistant_provider_to_string(provider));
+  if(uses_preset) dt_conf_set_string(DT_ASSISTANT_CONF_PRESET, preset);
+
+  _load_endpoint_model(data, provider, uses_preset ? preset : "");
+  _update_provider_note(data);
+  _update_key_widgets(data);
+}
+
+static void _provider_changed(GtkWidget *widget, gpointer user_data)
+{
+  (void)widget;
+  dt_prefs_assistant_data_t *data = (dt_prefs_assistant_data_t *)user_data;
+  if(data->populating) return;
+  const dt_assistant_provider_t provider = _selected_provider(data);
+  const dt_assistant_provider_t old_provider = data->last_provider;
+  const char *old_preset = data->last_preset ? data->last_preset : "custom";
+
+  const gboolean uses_preset = _provider_uses_preset(provider);
+  const char *preset = "";
+  if(uses_preset)
+  {
+    const char *stored = dt_conf_get_string_const(DT_ASSISTANT_CONF_PRESET);
+    preset = dt_assistant_preset_from_legacy_provider(
+      stored && stored[0] ? stored : _selected_preset(data));
+  }
+
+  if(!_confirm_cloud_if_needed(data, provider, preset))
+  {
+    _restore_selection(data, old_provider, old_preset);
+    return;
+  }
+
+  dt_conf_set_string(DT_ASSISTANT_CONF_PROVIDER,
+                     dt_assistant_provider_to_string(provider));
+  gtk_widget_set_visible(data->preset_label, uses_preset);
+  gtk_widget_set_visible(data->preset, uses_preset);
+
+  if(uses_preset)
+  {
+    data->populating = TRUE;
+    dt_bauhaus_combobox_set(data->preset, _preset_combo_index(preset));
+    data->populating = FALSE;
+    dt_conf_set_string(DT_ASSISTANT_CONF_PRESET, preset);
+  }
+
+  _load_endpoint_model(data, provider, preset);
 
   gtk_widget_set_sensitive(data->allow_cloud,
                            provider == DT_ASSISTANT_PROVIDER_OLLAMA);
   _update_provider_note(data);
   _update_key_widgets(data);
+
+  data->last_provider = provider;
+  g_free(data->last_preset);
+  data->last_preset = g_strdup(preset);
+}
+
+static void _preset_changed(GtkWidget *widget, gpointer user_data)
+{
+  (void)widget;
+  dt_prefs_assistant_data_t *data = (dt_prefs_assistant_data_t *)user_data;
+  if(data->populating) return;
+
+  const dt_assistant_provider_t provider = _selected_provider(data);
+  if(!_provider_uses_preset(provider)) return;
+
+  const char *preset = _selected_preset(data);
+  const char *old_preset = data->last_preset ? data->last_preset : "custom";
+  if(!_confirm_cloud_if_needed(data, provider, preset))
+  {
+    _restore_selection(data, provider, old_preset);
+    return;
+  }
+
+  dt_conf_set_string(DT_ASSISTANT_CONF_PRESET, preset);
+  _load_endpoint_model(data, provider, preset);
+  _update_provider_note(data);
+  _update_key_widgets(data);
+  data->last_provider = provider;
+  g_free(data->last_preset);
+  data->last_preset = g_strdup(preset);
 }
 
 static void _send_image_toggled(GtkToggleButton *button, gpointer user_data)
@@ -549,13 +775,14 @@ static void _allow_cloud_toggled(GtkToggleButton *button, gpointer user_data)
 }
 
 static void _store_typed_key(dt_prefs_assistant_data_t *data,
-                             dt_assistant_provider_t provider)
+                             dt_assistant_provider_t provider,
+                             const char *preset)
 {
   const char *typed_key = gtk_entry_get_text(GTK_ENTRY(data->key));
   if(!typed_key || !typed_key[0]) return;
 
   char *error = NULL;
-  dt_assistant_store_key(provider, typed_key, &error);
+  dt_assistant_store_key(provider, preset, typed_key, &error);
   gtk_entry_set_text(GTK_ENTRY(data->key), "");
   _update_key_widgets(data);
   if(error)
@@ -571,6 +798,7 @@ static void _detect_ctx_unref(_detect_ctx_t *ctx)
   if(--ctx->refs > 0) return;
   if(ctx->models) g_ptr_array_free(ctx->models, TRUE);
   g_free(ctx->error);
+  g_free(ctx->preset);
   g_free(ctx->endpoint);
   g_free(ctx->api_key);
   g_free(ctx);
@@ -585,11 +813,13 @@ static void _prefs_data_free(gpointer ptr)
     data->detect_ctx->cancelled = TRUE;
     data->detect_ctx = NULL;
   }
+  g_free(data->last_preset);
   g_free(data);
 }
 
 static void _apply_detected_models(dt_prefs_assistant_data_t *data,
                                    const dt_assistant_provider_t provider,
+                                   const char *preset,
                                    GPtrArray *models)
 {
   char *current = g_strdup(_model_text(data));
@@ -634,7 +864,7 @@ static void _apply_detected_models(dt_prefs_assistant_data_t *data,
     }
     if(!chosen) chosen = (const char *)g_ptr_array_index(models, 0);
     _set_model_text(data, chosen);
-    _provider_setting_set(provider, "model", chosen);
+    _provider_setting_set(provider, preset, "model", chosen);
 
     if(current && current[0] && !current_listed)
     {
@@ -686,7 +916,8 @@ static gboolean _model_query_done_idle(gpointer ptr)
     GPtrArray *models = ctx->models;
     ctx->models = NULL;
 
-    if(_selected_provider(data) != ctx->provider)
+    if(_selected_provider(data) != ctx->provider
+       || g_strcmp0(_selected_preset(data), ctx->preset) != 0)
     {
       gtk_label_set_text(GTK_LABEL(data->model_status),
                          _("Provider changed; click detect again."));
@@ -699,7 +930,7 @@ static gboolean _model_query_done_idle(gpointer ptr)
     }
     else if(models)
     {
-      _apply_detected_models(data, ctx->provider, models);
+      _apply_detected_models(data, ctx->provider, ctx->preset, models);
       g_ptr_array_free(models, TRUE);
     }
     else
@@ -729,9 +960,30 @@ static void _start_model_query(dt_prefs_assistant_data_t *data,
                                const gboolean verify)
 {
   if(data->detect_running) return;
+  if(!dt_assistant_is_enabled())
+  {
+    gtk_label_set_text(GTK_LABEL(data->model_status),
+                       _("enable the assistant first."));
+    return;
+  }
 
   const dt_assistant_provider_t provider = _selected_provider(data);
-  _store_typed_key(data, provider);
+  const char *preset = _selected_preset(data);
+  const char *endpoint = gtk_entry_get_text(GTK_ENTRY(data->endpoint));
+  const gboolean remote
+    = endpoint && endpoint[0] && !dt_assistant_endpoint_is_local(endpoint);
+  if((_selection_is_cloud(provider, preset) || remote)
+     && !dt_assistant_is_cloud_consented())
+  {
+    if(!_show_cloud_dialog(data))
+    {
+      gtk_label_set_text(GTK_LABEL(data->model_status),
+                         _("accept the cloud provider warning first."));
+      return;
+    }
+    dt_assistant_accept_cloud_consent();
+  }
+  _store_typed_key(data, provider, preset);
 
   dt_assistant_config_t config = dt_assistant_config_load();
   char *typed_endpoint = g_strdup(gtk_entry_get_text(GTK_ENTRY(data->endpoint)));
@@ -759,6 +1011,7 @@ static void _start_model_query(dt_prefs_assistant_data_t *data,
   ctx->data = data;
   ctx->refs = 2;
   ctx->provider = provider;
+  ctx->preset = g_strdup(preset);
   ctx->endpoint = typed_endpoint;
   ctx->api_key = g_strdup(config.api_key);
   ctx->include_cloud
@@ -789,10 +1042,11 @@ static void _store_key_clicked(GtkButton *button, gpointer user_data)
   (void)button;
   dt_prefs_assistant_data_t *data = (dt_prefs_assistant_data_t *)user_data;
   const dt_assistant_provider_t provider = _selected_provider(data);
+  const char *preset = _selected_preset(data);
   const char *key = gtk_entry_get_text(GTK_ENTRY(data->key));
 
   char *error = NULL;
-  dt_assistant_store_key(provider, key, &error);
+  dt_assistant_store_key(provider, preset, key, &error);
   gtk_entry_set_text(GTK_ENTRY(data->key), "");
   _update_key_widgets(data);
 
@@ -814,8 +1068,9 @@ static void _clear_key_clicked(GtkButton *button, gpointer user_data)
   (void)button;
   dt_prefs_assistant_data_t *data = (dt_prefs_assistant_data_t *)user_data;
   const dt_assistant_provider_t provider = _selected_provider(data);
+  const char *preset = _selected_preset(data);
   char *error = NULL;
-  dt_assistant_store_key(provider, "", &error);
+  dt_assistant_store_key(provider, preset, "", &error);
   gtk_entry_set_text(GTK_ENTRY(data->key), "");
   _update_key_widgets(data);
   if(error)
@@ -831,18 +1086,185 @@ static void _verify_clicked(GtkButton *button, gpointer user_data)
   _start_model_query((dt_prefs_assistant_data_t *)user_data, TRUE);
 }
 
-void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack)
+static void _ack_toggled(GtkToggleButton *button, gpointer user_data)
+{
+  gtk_widget_set_sensitive(GTK_WIDGET(user_data),
+                           gtk_toggle_button_get_active(button));
+}
+
+static void _add_warning_label(GtkWidget *box, const char *text)
+{
+  GtkWidget *label = gtk_label_new(text);
+  gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(label), 80);
+  gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+  gtk_widget_set_halign(label, GTK_ALIGN_START);
+  dt_gui_box_add(box, label);
+}
+
+static gboolean _show_activation_dialog(dt_prefs_assistant_data_t *data)
+{
+  GtkWidget *dialog
+    = gtk_dialog_new_with_buttons(_("enable ai assistant"),
+                                  GTK_WINDOW(data->dialog),
+                                  GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+                                  _("_cancel"), GTK_RESPONSE_CANCEL,
+                                  _("_enable"), GTK_RESPONSE_ACCEPT, NULL);
+  GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+  GtkWidget *box = dt_gui_vbox();
+  gtk_container_set_border_width(GTK_CONTAINER(box), DT_PIXEL_APPLY_DPI(8));
+  gtk_container_add(GTK_CONTAINER(content), box);
+
+  _add_warning_label(box,
+                     _("the assistant is optional and disabled by default. "
+                       "enabling it can send data to the cloud provider you choose."));
+  _add_warning_label(box,
+                     _("by default, only text and numbers are sent: camera and lens "
+                       "metadata, slider values, image statistics and your request. "
+                       "file names, gps coordinates and serial numbers are not sent."));
+  _add_warning_label(box,
+                     _("if you enable the preview image, a 1280 px jpeg of the "
+                       "current render is sent. it may contain faces, people, "
+                       "documents, screens or location clues."));
+  _add_warning_label(box,
+                     _("cloud calls are billed by the provider on your account. a "
+                       "lighttable batch can process up to 1,000 images (10 by "
+                       "default), and auto-refine can use a second request per image. "
+                       "ollama and local models do not create api charges."));
+  _add_warning_label(box,
+                     _("the request goes directly to the provider, not to the "
+                       "developer. api keys stay in the system credential store."));
+  _add_warning_label(box,
+                     _("you can disable the assistant at any time. it will be hidden "
+                       "from darkroom and lighttable."));
+
+  GtkWidget *ack
+    = gtk_check_button_new_with_label(_("i understand the cost and privacy risks"));
+  dt_gui_box_add(box, ack);
+
+  GtkWidget *accept
+    = gtk_dialog_get_widget_for_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+  gtk_widget_set_sensitive(accept, FALSE);
+  g_signal_connect(G_OBJECT(ack), "toggled", G_CALLBACK(_ack_toggled), accept);
+
+  gtk_widget_show_all(dialog);
+  const gboolean accepted
+    = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT
+      && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ack));
+  gtk_widget_destroy(dialog);
+  return accepted;
+}
+
+static void _update_enable_note(dt_prefs_assistant_data_t *data)
+{
+  if(!data->enable_note) return;
+
+  if(dt_assistant_is_enabled())
+    gtk_label_set_text(GTK_LABEL(data->enable_note),
+                       _("the assistant is enabled. restart libre-dt-lab if the "
+                         "panel is not visible in darkroom or lighttable."));
+  else
+    gtk_label_set_text(GTK_LABEL(data->enable_note),
+                       _("the assistant is disabled and hidden from darkroom and "
+                         "lighttable. enable it to configure a provider."));
+}
+
+static void _set_controls_sensitive(dt_prefs_assistant_data_t *data,
+                                    const gboolean sensitive)
+{
+  if(data->settings_box) gtk_widget_set_sensitive(data->settings_box, sensitive);
+}
+
+static void _enable_toggled(GtkToggleButton *button, gpointer user_data)
+{
+  dt_prefs_assistant_data_t *data = (dt_prefs_assistant_data_t *)user_data;
+  if(data->populating) return;
+
+  const gboolean want = gtk_toggle_button_get_active(button);
+  if(want && !_show_activation_dialog(data))
+  {
+    dt_assistant_set_enabled(FALSE);
+    data->populating = TRUE;
+    gtk_toggle_button_set_active(button, FALSE);
+    data->populating = FALSE;
+    _set_controls_sensitive(data, FALSE);
+    _update_enable_note(data);
+    return;
+  }
+
+  if(want)
+  {
+    dt_assistant_accept_consent();
+    dt_assistant_set_enabled(TRUE);
+    dt_conf_set_bool(DT_ASSISTANT_CONF_SEND_IMAGE, FALSE);
+    if(data->send_image)
+    {
+      data->populating = TRUE;
+      gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->send_image), FALSE);
+      data->populating = FALSE;
+    }
+
+    const dt_assistant_provider_t provider = _selected_provider(data);
+    const char *preset = _selected_preset(data);
+    if(!_confirm_cloud_if_needed(data, provider, preset))
+    {
+      _restore_selection(data, DT_ASSISTANT_PROVIDER_OLLAMA, "");
+      data->last_provider = DT_ASSISTANT_PROVIDER_OLLAMA;
+      g_free(data->last_preset);
+      data->last_preset = g_strdup("");
+    }
+  }
+  else
+  {
+    dt_assistant_set_enabled(FALSE);
+    dt_conf_set_bool(DT_ASSISTANT_CONF_SEND_IMAGE, FALSE);
+    if(data->send_image)
+    {
+      data->populating = TRUE;
+      gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->send_image), FALSE);
+      data->populating = FALSE;
+    }
+  }
+
+  if(data->restart_required) *data->restart_required = TRUE;
+  _set_controls_sensitive(data, want);
+  if(want) _update_key_widgets(data);
+  _update_enable_note(data);
+}
+
+void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
+                        gboolean *restart_required)
 {
   dt_prefs_assistant_data_t *data = g_new0(dt_prefs_assistant_data_t, 1);
   data->dialog = dialog;
+  data->restart_required = restart_required;
 
   GtkWidget *main_box = dt_gui_vbox();
   g_object_set_data_full(G_OBJECT(main_box), "assistant-prefs", data,
                           _prefs_data_free);
+
+  data->enable
+    = gtk_check_button_new_with_label(_("enable ai assistant"));
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->enable),
+                               dt_assistant_is_enabled());
+  g_signal_connect(G_OBJECT(data->enable), "toggled",
+                   G_CALLBACK(_enable_toggled), data);
+  dt_gui_box_add(main_box, data->enable);
+
+  data->enable_note = gtk_label_new("");
+  gtk_label_set_line_wrap(GTK_LABEL(data->enable_note), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(data->enable_note), 80);
+  gtk_label_set_xalign(GTK_LABEL(data->enable_note), 0.0f);
+  dt_gui_box_add(main_box, data->enable_note);
+
+  GtkWidget *settings_box = dt_gui_vbox();
+  data->settings_box = settings_box;
+  dt_gui_box_add(main_box, settings_box);
+
   GtkWidget *grid = gtk_grid_new();
   gtk_grid_set_row_spacing(GTK_GRID(grid), DT_PIXEL_APPLY_DPI(4));
   gtk_grid_set_column_spacing(GTK_GRID(grid), DT_PIXEL_APPLY_DPI(8));
-  dt_gui_box_add(main_box, grid);
+  dt_gui_box_add(settings_box, grid);
 
   int row = 0;
   GtkWidget *section = gtk_label_new(_("AI assistant"));
@@ -864,6 +1286,17 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack)
   gtk_label_set_line_wrap(GTK_LABEL(data->provider_note), TRUE);
   gtk_label_set_xalign(GTK_LABEL(data->provider_note), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), data->provider_note, 1, row++, 2, 1);
+
+  data->preset_label = gtk_label_new(_("preset"));
+  gtk_widget_set_halign(data->preset_label, GTK_ALIGN_START);
+  data->preset = dt_bauhaus_combobox_new(NULL);
+  for(int i = 0; i < dt_assistant_preset_count(); i++)
+    dt_bauhaus_combobox_add(data->preset,
+                            _(dt_assistant_preset_label_from_index(i)));
+  gtk_widget_set_no_show_all(data->preset_label, TRUE);
+  gtk_widget_set_no_show_all(data->preset, TRUE);
+  gtk_grid_attach(GTK_GRID(grid), data->preset_label, 0, row, 1, 1);
+  gtk_grid_attach(GTK_GRID(grid), data->preset, 1, row++, 2, 1);
 
   GtkWidget *endpoint_label = gtk_label_new(_("endpoint"));
   gtk_widget_set_halign(endpoint_label, GTK_ALIGN_START);
@@ -1111,7 +1544,8 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack)
   GtkWidget *privacy
     = gtk_label_new(_("By default no image is sent. If 'send preview image' is "
                       "enabled, a 1280 px JPEG of the current render without "
-                      "metadata is sent to the selected provider. A "
+                      "metadata is sent to the selected provider. It may contain "
+                      "faces, people, documents, screens or location clues. A "
                       "vision-capable model is required; otherwise the request "
                       "falls back to text-only."));
   gtk_label_set_line_wrap(GTK_LABEL(privacy), TRUE);
@@ -1123,64 +1557,34 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack)
   const dt_assistant_provider_t provider
     = dt_assistant_provider_from_string(saved_provider);
   dt_bauhaus_combobox_set(data->provider, _provider_combo_index(provider));
-  gtk_entry_set_placeholder_text(
-    _model_entry(data),
-    provider == DT_ASSISTANT_PROVIDER_OLLAMA ? _("e.g. llama3.1:8b")
-                                             : _("detect or type a model"));
 
-  char *default_endpoint = NULL;
-  char *default_model = NULL;
-  dt_assistant_provider_defaults(provider, &default_endpoint, &default_model);
-  char *saved_endpoint = _provider_setting(provider, "endpoint");
-  char *saved_model = _provider_setting(provider, "model");
-  if(provider == DT_ASSISTANT_PROVIDER_CUSTOM)
-  {
-    if(!saved_endpoint || !saved_endpoint[0])
-    {
-      g_free(saved_endpoint);
-      saved_endpoint = dt_conf_get_string(DT_ASSISTANT_CONF_ENDPOINT);
-    }
-    if(!saved_model || !saved_model[0])
-    {
-      g_free(saved_model);
-      saved_model = dt_conf_get_string(DT_ASSISTANT_CONF_MODEL);
-    }
-  }
-
+  const gboolean uses_preset = _provider_uses_preset(provider);
+  const char *stored_preset
+    = dt_conf_get_string_const(DT_ASSISTANT_CONF_PRESET);
+  const char *preset
+    = uses_preset
+        ? dt_assistant_preset_from_legacy_provider(
+            stored_preset && stored_preset[0] ? stored_preset
+                                              : _selected_preset(data))
+        : "";
   data->populating = TRUE;
-  gtk_entry_set_text(GTK_ENTRY(data->endpoint),
-                     saved_endpoint && saved_endpoint[0] ? saved_endpoint
-                                                         : default_endpoint);
-  gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(data->model));
-  gtk_entry_set_text(_model_entry(data),
-                     saved_model && saved_model[0] ? saved_model : default_model);
-  data->populating = FALSE;
-  g_free(default_endpoint);
-  g_free(default_model);
-
-  if(provider == DT_ASSISTANT_PROVIDER_OLLAMA)
+  if(uses_preset)
   {
-    if(saved_model && saved_model[0])
-    {
-      char *message
-        = g_strdup_printf(_("Configured model: '%s'. Click detect to verify it is installed."),
-                          saved_model);
-      gtk_label_set_text(GTK_LABEL(data->model_status), message);
-      g_free(message);
-    }
-    else
-      gtk_label_set_text(GTK_LABEL(data->model_status),
-                         _("Click detect to list installed Ollama models."));
+    dt_bauhaus_combobox_set(data->preset, _preset_combo_index(preset));
+    dt_conf_set_string(DT_ASSISTANT_CONF_PRESET, preset);
   }
-  else
-    gtk_label_set_text(GTK_LABEL(data->model_status),
-                       _("Click detect to list models, or type a model."));
+  data->populating = FALSE;
+  gtk_widget_set_visible(data->preset_label, uses_preset);
+  gtk_widget_set_visible(data->preset, uses_preset);
 
-  g_free(saved_endpoint);
-  g_free(saved_model);
+  _load_endpoint_model(data, provider, preset);
+  data->last_provider = provider;
+  data->last_preset = g_strdup(preset);
 
   g_signal_connect(data->provider, "value-changed",
                    G_CALLBACK(_provider_changed), data);
+  g_signal_connect(data->preset, "value-changed",
+                   G_CALLBACK(_preset_changed), data);
   g_signal_connect(data->endpoint, "changed",
                    G_CALLBACK(_endpoint_changed), data);
   g_signal_connect(_model_entry(data), "changed",
@@ -1199,6 +1603,8 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack)
                            provider == DT_ASSISTANT_PROVIDER_OLLAMA);
   _update_provider_note(data);
   _update_key_widgets(data);
+  _set_controls_sensitive(data, dt_assistant_is_enabled());
+  _update_enable_note(data);
 
   GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),

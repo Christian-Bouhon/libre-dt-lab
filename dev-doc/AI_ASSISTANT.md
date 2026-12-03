@@ -8,6 +8,36 @@ The assistant can adjust modules that are already active, and can **activate
 allowed modules** that are available but inactive. The photographer reviews the
 proposal and applies or ignores it.
 
+## Enabling and consent
+
+The assistant is **disabled by default**. `plugins/assistant/enabled` is false,
+the panel is not attached to darkroom or lighttable, and every request path
+checks `dt_assistant_is_enabled()` before doing anything.
+
+Enable it in *Preferences > Assistant*. The checkbox opens a modal risk screen
+that explains:
+
+- cloud calls are billed by the provider on the user's account;
+- a lighttable batch processes up to 1,000 images (10 by default), and
+  auto-refine can use a second request per image;
+- by default only text and numbers are sent, but the optional preview image may
+  contain faces, people, documents, screens or location clues;
+- the request goes directly to the provider, not to the developer, and API keys
+  stay in the system credential store.
+
+The user must tick an acknowledgement before the enable button becomes
+sensitive. Accepting writes `plugins/assistant/consent_version` and forces
+`plugins/assistant/send_image` to false. A restart is required because the panel
+is built at startup. Disabling clears `consent_version` and
+`cloud_consent_version`, stops any running request or batch, and hides the panel
+until the next restart.
+
+The first time a cloud preset or a cloud provider is selected, a second warning
+is shown. It is gated by `plugins/assistant/cloud_consent_version`; cancelling
+it restores the previous provider (or Ollama). Cloud requests are also blocked
+at `dt_assistant_config_is_ready()` if this consent is missing, so editing
+`darktablerc` by hand cannot bypass the screen.
+
 ## Privacy
 
 By default, **no image is sent**. The model receives text and numbers only:
@@ -31,8 +61,8 @@ When the rejection clearly means the model cannot accept images (as opposed to
 a payload-size limit), the **send preview image** option is unchecked and saved
 off, so the following images and requests use text only.
 
-Ollama runs locally by default. Use a local Ollama model for a fully offline
-setup.
+Ollama and local OpenAI-compatible servers run locally. Use a local model for a
+fully offline setup.
 
 ## Setup
 
@@ -74,26 +104,32 @@ The setting applies to all following photos until unchecked.
 
 ### API providers (cloud, optional)
 
-Provider list:
-- **DeepSeek**, **OpenAI**, **OpenRouter**, **Groq**, **Mistral**, **xAI Grok**,
-  **Together AI**, **Fireworks AI**, **Perplexity**;
+The assistant has four adapters:
+- **Ollama** (native local API);
+- **OpenAI-compatible** (one adapter, with service presets);
 - **Google Gemini** (native API);
-- **Anthropic Claude** (native Messages API + JSON tool use);
-- **Local server** (LM Studio, vLLM, llama.cpp server);
-- **Custom API**.
+- **Anthropic Claude** (native Messages API + JSON tool use).
 
-For each provider:
-1. choose the provider;
+The OpenAI-compatible adapter uses presets for **OpenAI**, **DeepSeek**,
+**OpenRouter**, **Groq**, **Mistral**, **xAI Grok**, **Together AI**,
+**Fireworks AI**, **Perplexity**, **local server** (LM Studio, vLLM, llama.cpp
+server) and **custom API**. A preset fills the endpoint and default model; both
+remain editable.
+
+For the selected provider or preset:
+1. choose the provider, then the preset for an OpenAI-compatible service;
 2. the endpoint and default model are starting points;
 3. paste the API key and click **store**;
 4. click **detect** to list the models currently available for that key;
 5. choose a model, then click **verify configuration**.
 
-Each provider has its own endpoint, model and key. Switching provider no longer
-overwrites another provider's settings.
+Each preset has its own endpoint, model and key slot, so switching between
+OpenAI, DeepSeek and the others preserves the previous settings. Former
+one-provider-per-service values are read as presets without losing their
+endpoint, model or key.
 
 API keys are stored only in the system secure store (GNOME Keyring/libsecret,
-KWallet, macOS Keychain or Windows Credential Manager), one slot per provider.
+KWallet, macOS Keychain or Windows Credential Manager), one slot per preset.
 There is no plaintext fallback. If no keyring backend is available or unlocked,
 the key is kept for the current session only and must be re-entered after a
 restart. The Assistant tab shows the storage state. Configure the backend in

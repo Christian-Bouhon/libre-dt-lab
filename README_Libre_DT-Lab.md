@@ -83,6 +83,37 @@ the chosen one, expands it and switches to its module group. The selector is
 synchronized with the quick-access preset panel and stored in the workflow
 setting.
 
+### AI assistant (experimental, opt-in)
+A darkroom assistant that proposes **slider adjustments** for the image you are
+editing. You review each proposal, then use **Analyze**, **Apply** and **Revert**.
+Edits are non-destructive, and suggestions can be inaccurate: results depend
+heavily on the model you choose.
+
+- **Disabled by default.** The panel is hidden in darkroom and lighttable until
+  you enable it in *Preferences > Assistant*. Enabling it requires accepting a
+  risk screen covering cloud costs and the photos that can leave your machine;
+  a restart is then required. Disabling it hides the panel and withdraws the
+  consent.
+- **Four API adapters:** Ollama, OpenAI-compatible, Google Gemini and Anthropic
+  Claude. The OpenAI-compatible adapter covers OpenAI, DeepSeek, OpenRouter,
+  Groq, Mistral, xAI, Together AI, Fireworks AI, Perplexity, local servers
+  (LM Studio, vLLM, llama.cpp) and a custom endpoint through presets.
+- **Local first:** Ollama or a local OpenAI-compatible server works offline,
+  with no account and no API key. Cloud providers are optional and use your own
+  API key. A second warning appears the first time you select a cloud preset.
+- **What is sent to a cloud provider:** text and numbers only (camera and lens
+  data, current slider values, simple image statistics and your request), never
+  file names, GPS coordinates, serial numbers or the original file. An optional
+  **preview image** (1280 px JPEG, no metadata) is **off by default** and is
+  reset off each time the assistant is enabled. It may contain faces, people,
+  documents, screens or location clues.
+- Keys are stored only in your system's secure store (GNOME Keyring, KWallet,
+  macOS Keychain or Windows Credential Manager), one slot per preset. The
+  developer receives nothing: there is no server and no telemetry.
+
+Setup and details: [dev-doc/AI_ASSISTANT.md](dev-doc/AI_ASSISTANT.md). Privacy:
+see the [privacy policy](docs/privacy-policy.md).
+
 ### Detachable modules
 Module headers can show a **detach button** (enable via *preferences → darkroom →
 modules → "show detach button in module headers"*), which moves the entire module
@@ -148,6 +179,9 @@ Think of it as a workbench where new ideas can be tested and refined freely, wit
 My recent developments are available here for anyone who wishes to use them, study them, or draw inspiration from them.
 Feedback and contributions are very welcome, this is a lab, not a cathedral. 🔬
 
+Libre DT-Lab is an independent fork. It is **not affiliated with, endorsed by or
+sponsored by** the darktable project.
+
 
 ---
 
@@ -156,12 +190,22 @@ Feedback and contributions are very welcome, this is a lab, not a cathedral. �
 - This is **experimental software**, use with caution
 - Database schema may differ from official darktable, **use a separate library**
 - The `.lab.xmp` sidecar format is specific to Libre DT-Lab
+- The **AI assistant is experimental and disabled by default**. Its suggestions can be wrong; review them before applying
+- If you enable a **cloud AI provider**, your request data is sent to that provider (see [AI assistant](#ai-assistant-experimental-opt-in) and the [privacy policy](docs/privacy-policy.md))
 
 ---
 
 ## License
 
 GNU General Public License v3.0, see [LICENSE](LICENSE) for details.
+
+Third-party components and their licences are listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## Privacy
+
+No telemetry, no analytics, no user accounts. See the
+[privacy policy](docs/privacy-policy.md) ([français](docs/privacy-policy.fr.md)).
 
 ---
 
@@ -172,6 +216,11 @@ GNU General Public License v3.0, see [LICENSE](LICENSE) for details.
 - Hanno Schwalm, darktable RCD cardinal-eps, Markesteijn precision and CPU/OpenCL parity fixes
 - [WileCoyote, original local contrast proof-of-concept](https://discuss.pixls.us/t/experiments-with-a-scene-referred-local-contrast-module-proof-of-concept/55402)
 - [XYZ sigmoid curve (GIMP 3 plug-in), inspiration for the 3DCF X/Z chroma contrast](https://discuss.pixls.us/t/python-plug-in-for-gimp3-xyz-sigmoid-curve/60096)
-- Christian Bouhon, Libre DT-Lab fork, Tone & Texture module, basecurve enhancements
+- Academy of Motion Picture Arts and Sciences (A.M.P.A.S.), ACES 2.0 reference code (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md))
+- [BakingLab](https://github.com/TheRealMJP/BakingLab) by MJP, `RRTAndODTFit` by Stephen Hill (MIT)
+- Krzysztof Narkowicz, [ACES filmic tone mapping curve](https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/) (2016)
+- Jed Smith, [OpenDRT](https://github.com/jedypod/open-display-transform) and [gamut-compress](https://github.com/jedypod/gamut-compress), inspiration for the vector norm and gamut compression
+- Andrea Volpato, [Spektrafilm](https://github.com/andreavolpato/spektrafilm), inspiration for the spectral gamut management
+- Christian Bouhon, Libre DT-Lab fork, Tone & Texture module, basecurve enhancements, AI assistant
 
 *Greetings from Luberon, Provence* 🌿

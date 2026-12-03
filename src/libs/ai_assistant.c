@@ -235,6 +235,8 @@ const char *description(dt_lib_module_t *self)
 
 dt_view_type_flags_t views(dt_lib_module_t *self)
 {
+  (void)self;
+  if(!dt_assistant_is_enabled()) return 0;
   return DT_VIEW_DARKROOM | DT_VIEW_LIGHTTABLE;
 }
 
@@ -253,9 +255,12 @@ int position(const dt_lib_module_t *self)
   return dt_view_get_current() == DT_VIEW_DARKROOM ? 895 : 0;
 }
 
-static const char *_provider_label(const dt_assistant_provider_t provider)
+static const char *_provider_label(const dt_assistant_config_t *config)
 {
-  return _(dt_assistant_provider_label(provider));
+  if(config->provider == DT_ASSISTANT_PROVIDER_OPENAI && config->preset
+     && config->preset[0])
+    return _(dt_assistant_preset_label(config->preset));
+  return _(dt_assistant_provider_label(config->provider));
 }
 
 static void _result_free(dt_assistant_result_t *result)
@@ -369,7 +374,7 @@ static char *_config_summary(void)
     summary = g_strdup_printf(_("Assistant not configured: %s"),
                               reason ? reason : _("check preferences"));
   else
-    summary = g_strdup_printf("%s · %s", _provider_label(config.provider),
+    summary = g_strdup_printf("%s · %s", _provider_label(&config),
                               config.model);
 
   g_free(reason);
@@ -1511,8 +1516,7 @@ static gpointer _worker_thread(gpointer data)
   worker->user_prompt = NULL;
   char *preview = NULL;
 
-  if(worker->config.send_image
-     && dt_assistant_provider_supports_vision(worker->config.provider))
+  if(worker->config.send_image && worker->config.vision)
   {
     char *preview_error = NULL;
     preview = dt_assistant_preview_build(worker->imgid,
@@ -1981,6 +1985,12 @@ static void _start_request_now(dt_lib_ai_assistant_t *d,
 {
   if(d->busy || d->pending) return;
 
+  if(!dt_assistant_is_enabled())
+  {
+    _set_status(d, _("the ai assistant is disabled."));
+    return;
+  }
+
   if(!darktable.develop || !dt_is_valid_imgid(darktable.develop->image_storage.id))
   {
     _set_status(d, _("Open an image in the darkroom."));
@@ -2169,6 +2179,12 @@ static void _apply_clicked(GtkButton *button, gpointer user_data)
   (void)button;
   dt_lib_module_t *self = (dt_lib_module_t *)user_data;
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
+
+  if(!dt_assistant_is_enabled())
+  {
+    _set_status(d, _("the ai assistant is disabled."));
+    return;
+  }
 
   if(!d->plan || _selected_changes(d) == 0) return;
 
@@ -2463,8 +2479,7 @@ static gpointer _batch_thread(gpointer data)
     char *stats = context ? dt_assistant_stats_build(
                             imgid, batch->exposure_bias, NULL) : NULL;
     char *preview = NULL;
-    if(batch->send_image
-       && dt_assistant_provider_supports_vision(config->provider))
+    if(batch->send_image && config->vision)
       preview = dt_assistant_preview_build(imgid, DT_ASSISTANT_PREVIEW_DIM, NULL);
 
     char *first_user_prompt = NULL;
@@ -2596,8 +2611,7 @@ static gpointer _batch_thread(gpointer data)
       char *rstats = rcontext ? dt_assistant_stats_build(
                               imgid, batch->exposure_bias, NULL) : NULL;
       char *rpreview = NULL;
-      if(batch->send_image
-         && dt_assistant_provider_supports_vision(config->provider))
+      if(batch->send_image && config->vision)
         rpreview = dt_assistant_preview_build(imgid, DT_ASSISTANT_PREVIEW_DIM,
                                               NULL);
 
@@ -2720,6 +2734,11 @@ static void _batch_clicked(GtkButton *button, gpointer user_data)
   (void)button;
   dt_lib_module_t *self = (dt_lib_module_t *)user_data;
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
+  if(!dt_assistant_is_enabled())
+  {
+    _set_status(d, _("the ai assistant is disabled."));
+    return;
+  }
   if(d->batch || d->busy || d->pending) return;
   if(dt_view_get_current() != DT_VIEW_LIGHTTABLE) return;
 
@@ -2888,8 +2907,7 @@ static void _history_changed_callback(gpointer instance, gpointer user_data)
 static void _update_send_image_widget(dt_lib_ai_assistant_t *d)
 {
   dt_assistant_config_t config = dt_assistant_config_load();
-  const gboolean vision
-    = dt_assistant_provider_supports_vision(config.provider);
+  const gboolean vision = config.vision;
   d->send_image_available = vision;
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->send_image),
                                config.send_image);
@@ -2995,6 +3013,22 @@ static void _send_image_prefs_changed(gpointer instance, dt_lib_module_t *self)
 {
   (void)instance;
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
+  if(!d) return;
+
+  if(!dt_assistant_is_enabled())
+  {
+    if(d->batch) g_atomic_int_set(&d->batch->cancel, 1);
+    if(d->auto_3dcf_running) _auto_3dcf_cancel(d);
+    if(d->auto_agx_running) _auto_agx_cancel(d);
+    _abandon_pending(d);
+    GtkWidget *panel = self->expander ? self->expander : self->widget;
+    if(panel) gtk_widget_hide(panel);
+    return;
+  }
+
+  GtkWidget *panel = self->expander ? self->expander : self->widget;
+  if(panel) gtk_widget_show(panel);
+
   _update_send_image_widget(d);
   _update_3dcf_widgets(d);
   _update_agx_widgets(d);
@@ -3002,6 +3036,8 @@ static void _send_image_prefs_changed(gpointer instance, dt_lib_module_t *self)
 
 void gui_init(dt_lib_module_t *self)
 {
+  if(!dt_assistant_is_enabled()) return;
+
   dt_lib_ai_assistant_t *d = g_new0(dt_lib_ai_assistant_t, 1);
   self->data = d;
   _history_clear(d);

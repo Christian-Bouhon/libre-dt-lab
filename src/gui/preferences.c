@@ -677,7 +677,7 @@ static void _dt_gui_preferences_show(const char *page)
 #ifdef HAVE_AI
   init_tab_ai(_preferences_dialog, stack);
 #endif
-  init_tab_assistant(_preferences_dialog, stack);
+  init_tab_assistant(_preferences_dialog, stack, &restart_required);
 #ifdef USE_LUA
   init_tab_lua(_preferences_dialog, stack);
 #endif
