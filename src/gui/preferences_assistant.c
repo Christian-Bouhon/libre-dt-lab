@@ -1552,6 +1552,12 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
   gtk_label_set_xalign(GTK_LABEL(privacy), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), privacy, 0, row++, 3, 1);
 
+  GtkWidget *privacy_link = gtk_link_button_new_with_label(
+    "https://github.com/Christian-Bouhon/libre-dt-lab/blob/main/docs/privacy-policy.md",
+    _("privacy policy"));
+  gtk_widget_set_halign(privacy_link, GTK_ALIGN_START);
+  gtk_grid_attach(GTK_GRID(grid), privacy_link, 0, row++, 3, 1);
+
   const char *saved_provider
     = dt_conf_get_string_const(DT_ASSISTANT_CONF_PROVIDER);
   const dt_assistant_provider_t provider

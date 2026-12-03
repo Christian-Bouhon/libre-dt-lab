@@ -45080,6 +45080,10 @@ msgstr "La configuration est incomplète."
 msgid "AI assistant"
 msgstr "Assistant IA"
 
+#: src/gui/preferences_assistant.c
+msgid "privacy policy"
+msgstr "politique de confidentialité"
+
 #: src/gui/preferences_assistant.c:706
 msgid "API provider"
 msgstr "Fournisseur d’API"

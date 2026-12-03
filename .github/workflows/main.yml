@@ -534,6 +534,8 @@ jobs:
 
             Also, new versions can make changes to the database schema, so it's best to run them with a separate library.
 
+            Corresponding source for these binaries: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.ref_name }} (submodules pinned in `.gitmodules`). License: GPL-3.0. Third-party notices: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/THIRD-PARTY-NOTICES.md
+
              The `*-x86_64.AppImage` package is compatible with distribution releases that have glibc version 2.35 or higher. For example, if we consider some popular distributions, Ubuntu 22.04, Debian 12, Fedora 36 and newer releases are compatible. The `*-aarch64.AppImage` package requires glibc 2.39 or higher (e.g. Ubuntu 24.04, Debian 13, Fedora 40 and newer).
 
              The Windows package `*-win64.exe` requires at least Windows 10. The `*-woa64.exe` package requires at least "Windows 11 for ARM devices".

@@ -89,5 +89,11 @@ install(DIRECTORY "lua-scripts" DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/libre-d
   PATTERN "lua-scripts/.git/*" EXCLUDE
   PATTERN "lua-scripts/.git" EXCLUDE
   PATTERN "lua-scripts/.gitignore" EXCLUDE
+  # GPL-2.0-only scripts: keep them out of the GPL-3.0 binary distribution
+  PATTERN "LabelsToTags.lua" EXCLUDE
+  PATTERN "autostyle.lua" EXCLUDE
+  PATTERN "transfer_hierarchy.lua" EXCLUDE
+  PATTERN "rate_group.lua" EXCLUDE
+  PATTERN "rename-tags.lua" EXCLUDE
 )
 endif(USE_LUA)

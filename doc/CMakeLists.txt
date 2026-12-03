@@ -4,7 +4,7 @@
 # For the end user, in fact, the files in this directory are of little or no relevance.
 # So we've limited the installation files to just the authors and license information.
 #
-set(DOC_FILES ../AUTHORS ../LICENSE)
+set(DOC_FILES ../AUTHORS ../LICENSE ../THIRD-PARTY-NOTICES.md)
 
 if ((NOT WIN32) OR BUILD_MSYS2_INSTALL)
   install(FILES ${DOC_FILES} DESTINATION ${CMAKE_INSTALL_DOCDIR} COMPONENT DTDocuments)

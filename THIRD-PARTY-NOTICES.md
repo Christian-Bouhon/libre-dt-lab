@@ -97,11 +97,12 @@ Licences below were read from the upstream repositories' licence files.
 Source code for the LGPL components is available from the links above and from
 this repository's submodules.
 
-Note on lua-scripts: a few scripts (for example `contrib/rate_group.lua`,
-`contrib/rename-tags.lua`, `contrib/fujifilm_ratings.lua`) are GPL-2.0 or
-GPL-2.0-or-later. Before shipping the lua-scripts collection in a binary
-distribution, check that the scripts you include are compatible with GPL-3.0
-(GPL-2.0-only is not).
+The GPL-2.0-only scripts (`contrib/LabelsToTags.lua`, `contrib/autostyle.lua`,
+`contrib/transfer_hierarchy.lua`, `contrib/rate_group.lua` and
+`contrib/rename-tags.lua`) are excluded from the install rule in
+`src/external/CMakeLists.txt`, so binary distributions do not combine them
+with the GPL-3.0 application. They remain in the source tree as separate
+works, alongside the GPL-2.0-or-later scripts.
 
 ## 4. Algorithms, references and inspirations
 
@@ -133,7 +134,26 @@ repository is an independent implementation.
 * **Hanno Schwalm** — RCD cardinal-eps, Markesteijn precision and CPU/OpenCL
   parity fixes (darktable contributor).
 
-## 5. AI providers (optional services, not bundled)
+## 5. AI models (optional downloads, not bundled)
+
+The neural models are not shipped with Libre DT-Lab: the user downloads them
+on demand from the model repository. They are separate works under their own
+licences. Each downloaded `.dtmodel` carries its `config.json` model card with
+the licence, author and source; new packages also carry a `LICENSE.txt` and a
+`NOTICE.txt`. The full licence texts are kept in
+<https://github.com/Christian-Bouhon/darktable-ai>.
+
+| Model | Task | Licence | Source |
+|---|---|---|---|
+| `denoise-nind` | denoise | GPL-3.0 | <https://github.com/trougnouf/nind-denoise> |
+| `rawdenoise-nind` | raw denoise | GPL-3.0 | <https://github.com/trougnouf/rawnind_jddc> |
+| `denoise-nafnet` | denoise | MIT | <https://github.com/megvii-research/NAFNet> |
+| `mask-object-segnext-b2hq` | object mask | MIT | <https://github.com/uncbiag/SegNext> |
+| `mask-object-sam21-tiny/small/base-plus` | object mask | Apache-2.0 | <https://github.com/facebookresearch/sam2> |
+| `upscale-bsrgan` | upscale | Apache-2.0 | <https://github.com/cszn/BSRGAN> |
+| `upscale-realplksr` | upscale | MIT | <https://github.com/dslisleedh/PLKSR> |
+
+## 6. AI providers (optional services, not bundled)
 
 The AI assistant can connect, with a key you supply, to services operated by
 third parties (for example Ollama, OpenAI, Anthropic, Google, DeepSeek,
@@ -143,7 +163,7 @@ provider software or key is distributed with Libre DT-Lab. Use of those
 services is governed by each provider's own terms. See the AI assistant section
 of the [privacy policy](docs/privacy-policy.md).
 
-## 6. Trademarks
+## 7. Trademarks
 
 darktable and the names of the third parties above belong to their respective
 owners. Libre DT-Lab is an independent fork and is not affiliated with,
