@@ -142,9 +142,11 @@ Pre-built stable packages are available in the [latest release](https://github.c
 
 ### Linux AppImage
 ```bash
-chmod +x libre-dt-lab-*-x86_64.AppImage
-./libre-dt-lab-*-x86_64.AppImage
+chmod +x libre-dt-lab-*-x86-64.AppImage
+./libre-dt-lab-*-x86-64.AppImage
 ```
+
+For ARM64, use `libre-dt-lab-*-aarch64.AppImage`.
 
 ### Windows
 Download `libre-dt-lab-*-win64.exe` for the Inno Setup installer, or
