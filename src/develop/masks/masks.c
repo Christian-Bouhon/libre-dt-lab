@@ -668,9 +668,10 @@ static const dt_masks_property_info_t _masks_properties[DT_MASKS_PROPERTY_LAST]
 
 const dt_masks_property_info_t *dt_masks_property_info(const dt_masks_property_t prop)
 {
-  if(prop < 0 || prop >= DT_MASKS_PROPERTY_LAST)
+  const int idx = (int)prop;
+  if(idx < 0 || idx >= DT_MASKS_PROPERTY_LAST)
     return &_masks_properties[DT_MASKS_PROPERTY_OPACITY];
-  return &_masks_properties[prop];
+  return &_masks_properties[idx];
 }
 
 static int _masks_legacy_params_v1_to_v2(const dt_develop_t *dev, void *params)

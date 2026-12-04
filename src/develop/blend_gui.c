@@ -3415,13 +3415,14 @@ static void _module_mask_properties_popup(dt_iop_module_t *module,
     for(int prop = DT_MASKS_PROPERTY_SIZE;
         prop <= DT_MASKS_PROPERTY_COMPRESSION; prop++)
     {
-      const dt_masks_property_info_t *info = dt_masks_property_info(prop);
+      const dt_masks_property_info_t *info
+        = dt_masks_property_info((dt_masks_property_t)prop);
       if(info->boolean) continue;
 
       float sum = 0;
       int count = 0;
       float min = info->min, max = info->max;
-      _mask_property_modify(form, prop, 0.0f, 0.0f,
+      _mask_property_modify(form, (dt_masks_property_t)prop, 0.0f, 0.0f,
                             &sum, &count, &min, &max);
       if(count == 0) continue;
 

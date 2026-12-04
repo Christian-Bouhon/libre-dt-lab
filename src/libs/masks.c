@@ -2361,7 +2361,8 @@ void gui_init(dt_lib_module_t *self)
 
   for(int i = 0; i < DT_MASKS_PROPERTY_LAST; i++)
   {
-    const dt_masks_property_info_t *info = dt_masks_property_info(i);
+    const dt_masks_property_info_t *info
+      = dt_masks_property_info((dt_masks_property_t)i);
     GtkWidget *w;
     if(info->boolean)
     {
