@@ -9,9 +9,11 @@
   the mask or blend controls keeps the preview on.
 - The mask preview also turns itself on when a shape is drawn, so the existing
   mask is visible while adding to or erasing from it.
-- Right-click a shape name to duplicate the shape or set its opacity with a
-  live slider. Duplicates keep the geometry and combine operator, and an AI
-  object mask is duplicated as a whole.
+- Right-click a shape name to duplicate it or open a properties popover with
+  opacity and, when the shape supports them, size, feather, rotation,
+  curvature and compression sliders. These edit the same properties as the
+  mask manager and the mouse shortcuts. Duplicates keep the geometry and
+  combine operator, and an AI object mask is duplicated as a whole.
 - While a mask shape is being drawn, the mask is previewed as a red overlay on
   the color image. The "display mask" button still switches to the yellow mask
   view. Selecting a shape row shows the mask in red and highlights that shape's
