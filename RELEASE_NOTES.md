@@ -7,6 +7,11 @@
 - The mask preview now switches itself off when a module setting is changed,
   so the effect of the adjustment is visible instead of the overlay. Changing
   the mask or blend controls keeps the preview on.
+- The mask preview also turns itself on when a shape is drawn, so the existing
+  mask is visible while adding to or erasing from it.
+- Right-click a shape name to duplicate the shape or set its opacity with a
+  live slider. Duplicates keep the geometry and combine operator, and an AI
+  object mask is duplicated as a whole.
 
 ## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
 
