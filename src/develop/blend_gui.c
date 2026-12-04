@@ -2963,6 +2963,11 @@ static void _update_module_masks_list(dt_iop_module_t *module)
   bd->masks_list_updating = FALSE;
 }
 
+void dt_iop_gui_update_mask_list(dt_iop_module_t *module)
+{
+  _update_module_masks_list(module);
+}
+
 // Reflect the isolated shape in the list: its row toggle is checked (accent).
 // dev->mask_form_selected_id is the single source of truth.
 static void _module_masks_sync_selection(dt_iop_module_t *module)

@@ -2122,6 +2122,22 @@ void dt_masks_form_remove(dt_iop_module_t *module,
   if(form_removed) dt_dev_add_masks_history_item(darktable.develop, module, TRUE);
 }
 
+// a shape's opacity can be changed from the canvas or the mask manager, which
+// both go through dt_masks_form_change_opacity(). refresh the owning module's
+// shape list so its opacity suffix follows.
+static void _update_mask_list_for_group(const dt_mask_id_t group_id)
+{
+  for(GList *modules = darktable.develop->iop; modules; modules = g_list_next(modules))
+  {
+    dt_iop_module_t *module = modules->data;
+    if(module->blend_params && module->blend_params->mask_id == group_id)
+    {
+      dt_iop_gui_update_mask_list(module);
+      break;
+    }
+  }
+}
+
 float dt_masks_form_change_opacity(dt_masks_form_t *form,
                                    const dt_mask_id_t parentid,
                                    const float amount)
@@ -2146,6 +2162,7 @@ float dt_masks_form_change_opacity(dt_masks_form_t *form,
         fpt->opacity = opacity;
         dt_toast_log(_("opacity: %.0f%%"), opacity * 100);
         dt_dev_add_masks_history_item(darktable.develop, NULL, TRUE);
+        _update_mask_list_for_group(parentid);
       }
       return opacity;
     }
