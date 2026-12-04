@@ -2761,6 +2761,8 @@ static void _module_mask_op_clicked(GtkButton *button, dt_iop_module_t *module);
 static void _module_mask_op_selected(GtkMenuItem *item, dt_iop_module_t *module);
 static void _module_mask_move(GtkButton *button, dt_iop_module_t *module);
 static void _module_mask_duplicate(GtkMenuItem *item, dt_iop_module_t *module);
+static void _module_mask_opacity_popup(dt_iop_module_t *module,
+                                       const dt_mask_id_t id);
 
 // cairo glyph for a classic per-shape combine operator
 static DTGTKCairoPaintIconFunc _module_mask_op_paint(const dt_masks_state_t op)
@@ -2894,9 +2896,21 @@ static void _update_module_masks_list(dt_iop_module_t *module)
     g_object_set_data(G_OBJECT(inv), "formid", GINT_TO_POINTER((int)pt->formid));
     g_signal_connect(inv, "toggled", G_CALLBACK(_module_mask_invert_toggled), module);
 
-    // name: click isolates this shape (only it is drawn), checked = accent
-    GtkWidget *sel
-      = gtk_toggle_button_new_with_label(form->name[0] ? form->name : _("shape"));
+    // name: click isolates this shape (only it is drawn), checked = accent.
+    // Append the per-shape opacity when it is not 100%, as the masks manager does.
+    char label[192];
+    if(form->name[0])
+    {
+      if(pt->opacity < 0.999f)
+        snprintf(label, sizeof(label), "%s %d%%",
+                 form->name, (int)(pt->opacity * 100.0f + 0.5f));
+      else
+        g_strlcpy(label, form->name, sizeof(label));
+    }
+    else
+      g_strlcpy(label, _("shape"), sizeof(label));
+
+    GtkWidget *sel = gtk_toggle_button_new_with_label(label);
     gtk_button_set_relief(GTK_BUTTON(sel), GTK_RELIEF_NONE);
     gtk_widget_set_tooltip_text(sel, _("show and edit only this shape"));
     GtkWidget *lbl = gtk_bin_get_child(GTK_BIN(sel));
@@ -3139,6 +3153,135 @@ static void _module_mask_duplicate(GtkMenuItem *item, dt_iop_module_t *module)
     dt_control_queue_redraw_center();
 }
 
+typedef struct
+{
+  dt_iop_module_t *module;
+  dt_mask_id_t id;
+  GtkWidget *slider;
+} _mask_opacity_ctx_t;
+
+static void _module_mask_opacity_apply(dt_iop_module_t *module,
+                                       const dt_mask_id_t id,
+                                       const float percent)
+{
+  if(!module || !module->blend_params) return;
+
+  dt_masks_form_t *grp
+    = dt_masks_get_from_id(darktable.develop, module->blend_params->mask_id);
+  if(!grp || !(grp->type & DT_MASKS_GROUP)) return;
+
+  for(GList *p = grp->points; p; p = g_list_next(p))
+  {
+    dt_masks_point_group_t *pt = p->data;
+    if(pt->formid == id)
+    {
+      const float opacity = CLAMP(percent / 100.0f, 0.05f, 1.0f);
+      if(opacity != pt->opacity)
+      {
+        pt->opacity = opacity;
+        dt_dev_add_masks_history_item(darktable.develop, module, TRUE);
+        _update_module_masks_list(module);
+        dt_control_queue_redraw_center();
+      }
+      break;
+    }
+  }
+}
+
+static void _module_mask_opacity_changed(GtkWidget *slider, gpointer user_data)
+{
+  const _mask_opacity_ctx_t *ctx = user_data;
+  _module_mask_opacity_apply(ctx->module, ctx->id,
+                             dt_bauhaus_slider_get(slider));
+}
+
+static void _module_mask_opacity_reset(GtkButton *button, gpointer user_data)
+{
+  const _mask_opacity_ctx_t *ctx = user_data;
+  dt_bauhaus_slider_set(ctx->slider, 100.0f);
+  _module_mask_opacity_apply(ctx->module, ctx->id, 100.0f);
+}
+
+// a small popover anchored to the shape list, so it survives the list rebuild
+// that each opacity change triggers
+static void _module_mask_opacity_popup(dt_iop_module_t *module,
+                                       const dt_mask_id_t id)
+{
+  dt_iop_gui_blend_data_t *bd = module->blend_data;
+  if(!bd || !bd->masks_list || !module->blend_params) return;
+
+  dt_masks_form_t *grp
+    = dt_masks_get_from_id(darktable.develop, module->blend_params->mask_id);
+  if(!grp || !(grp->type & DT_MASKS_GROUP)) return;
+
+  float opacity = 1.0f;
+  gboolean found = FALSE;
+  for(GList *p = grp->points; p; p = g_list_next(p))
+  {
+    const dt_masks_point_group_t *pt = p->data;
+    if(pt->formid == id)
+    {
+      opacity = pt->opacity;
+      found = TRUE;
+      break;
+    }
+  }
+  if(!found) return;
+
+  GtkWidget *old = g_object_get_data(G_OBJECT(bd->masks_list),
+                                     "mask_opacity_popup");
+  if(old)
+  {
+    g_object_set_data(G_OBJECT(bd->masks_list), "mask_opacity_popup", NULL);
+    gtk_widget_destroy(old);
+  }
+
+  GtkWidget *pop = gtk_popover_new(GTK_WIDGET(bd->masks_list));
+  gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_TOP);
+
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  gtk_container_set_border_width(GTK_CONTAINER(box), 8);
+
+  GtkWidget *label = gtk_label_new(_("opacity (%)"));
+  gtk_widget_set_halign(label, GTK_ALIGN_START);
+
+  GtkWidget *slider = dt_bauhaus_slider_new_with_range(module, 5.0, 100.0,
+                                                       1.0, opacity * 100.0f, 0);
+  gtk_widget_set_size_request(slider, 180, -1);
+
+  GtkWidget *reset = gtk_button_new_with_label(_("100%"));
+  gtk_widget_set_halign(reset, GTK_ALIGN_END);
+
+  gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(box), slider, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(box), reset, FALSE, FALSE, 0);
+  gtk_container_add(GTK_CONTAINER(pop), box);
+
+  _mask_opacity_ctx_t *ctx = calloc(1, sizeof(_mask_opacity_ctx_t));
+  ctx->module = module;
+  ctx->id = id;
+  ctx->slider = slider;
+  g_object_set_data_full(G_OBJECT(pop), "ctx", ctx, free);
+
+  g_signal_connect(slider, "value-changed",
+                   G_CALLBACK(_module_mask_opacity_changed), ctx);
+  g_signal_connect(reset, "clicked",
+                   G_CALLBACK(_module_mask_opacity_reset), ctx);
+
+  g_object_set_data(G_OBJECT(bd->masks_list), "mask_opacity_popup", pop);
+
+  gtk_widget_show_all(pop);
+  gtk_popover_popup(GTK_POPOVER(pop));
+}
+
+static void _module_mask_opacity_clicked(GtkMenuItem *item,
+                                         dt_iop_module_t *module)
+{
+  const dt_mask_id_t id
+    = (dt_mask_id_t)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), "formid"));
+  _module_mask_opacity_popup(module, id);
+}
+
 // double-click a shape name to rename it, right-click for the shape actions
 static gboolean _module_mask_name_pressed(GtkWidget *widget, GdkEventButton *event,
                                           dt_iop_module_t *module)
@@ -3163,6 +3306,12 @@ static gboolean _module_mask_name_pressed(GtkWidget *widget, GdkEventButton *eve
     g_signal_connect(dup, "activate",
                      G_CALLBACK(_module_mask_duplicate), module);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), dup);
+
+    GtkWidget *opac = gtk_menu_item_new_with_label(_("shape opacity..."));
+    g_object_set_data(G_OBJECT(opac), "formid", GINT_TO_POINTER((int)id));
+    g_signal_connect(opac, "activate",
+                     G_CALLBACK(_module_mask_opacity_clicked), module);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), opac);
 
     gtk_widget_show_all(menu);
     gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)event);
