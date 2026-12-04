@@ -1340,6 +1340,8 @@ static int _object_events_button_pressed(dt_iop_module_t *module,
     {
       dt_masks_set_edit_mode(module, DT_MASKS_EDIT_FULL);
       dt_masks_iop_update(module);
+      // show the mask that was just created
+      dt_iop_gui_blend_mask_preview_on(module);
     }
     else
     {

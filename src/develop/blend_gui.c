@@ -1637,6 +1637,13 @@ static void _blendop_masks_start_shape(dt_iop_module_t *self,
     darktable.develop->form_gui->creation_continuous_module = self;
   }
 
+  // show the mask while drawing, once there is one to see. an empty mask has
+  // nothing to preview yet; the first saved shape turns it on below.
+  dt_masks_form_t *grp
+    = dt_masks_get_from_id(darktable.develop, self->blend_params->mask_id);
+  if(grp && (grp->type & DT_MASKS_GROUP) && grp->points)
+    dt_iop_gui_blend_mask_preview_on(self);
+
   dt_control_queue_redraw_center();
 }
 
@@ -2753,6 +2760,7 @@ static gboolean _module_mask_name_pressed(GtkWidget *widget, GdkEventButton *eve
 static void _module_mask_op_clicked(GtkButton *button, dt_iop_module_t *module);
 static void _module_mask_op_selected(GtkMenuItem *item, dt_iop_module_t *module);
 static void _module_mask_move(GtkButton *button, dt_iop_module_t *module);
+static void _module_mask_duplicate(GtkMenuItem *item, dt_iop_module_t *module);
 
 // cairo glyph for a classic per-shape combine operator
 static DTGTKCairoPaintIconFunc _module_mask_op_paint(const dt_masks_state_t op)
@@ -3120,17 +3128,49 @@ static void _module_mask_rename_response(GtkDialog *dlg, gint response,
   gtk_widget_destroy(GTK_WIDGET(dlg));
 }
 
-// double-click a shape name to rename it
+static void _module_mask_duplicate(GtkMenuItem *item, dt_iop_module_t *module)
+{
+  const dt_mask_id_t id
+    = (dt_mask_id_t)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), "formid"));
+
+  if(dt_masks_form_duplicate_in_group(module, id) == NO_MASKID)
+    dt_control_log(_("could not duplicate this shape"));
+  else
+    dt_control_queue_redraw_center();
+}
+
+// double-click a shape name to rename it, right-click for the shape actions
 static gboolean _module_mask_name_pressed(GtkWidget *widget, GdkEventButton *event,
                                           dt_iop_module_t *module)
 {
-  if(event->type != GDK_2BUTTON_PRESS || event->button != GDK_BUTTON_PRIMARY)
-    return FALSE;
-
   const dt_mask_id_t id
     = (dt_mask_id_t)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "formid"));
   dt_masks_form_t *form = dt_masks_get_from_id(darktable.develop, id);
-  if(!form) return TRUE;
+  if(!form) return FALSE;
+
+  if(event->type == GDK_BUTTON_PRESS
+     && event->button == GDK_BUTTON_SECONDARY)
+  {
+    GtkWidget *menu = gtk_menu_new();
+
+    const gboolean can_duplicate =
+      (form->type & DT_MASKS_GROUP)
+      || (form->functions && form->functions->duplicate_points);
+
+    GtkWidget *dup = gtk_menu_item_new_with_label(_("duplicate shape"));
+    gtk_widget_set_sensitive(dup, can_duplicate);
+    g_object_set_data(G_OBJECT(dup), "formid", GINT_TO_POINTER((int)id));
+    g_signal_connect(dup, "activate",
+                     G_CALLBACK(_module_mask_duplicate), module);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), dup);
+
+    gtk_widget_show_all(menu);
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)event);
+    return TRUE;
+  }
+
+  if(event->type != GDK_2BUTTON_PRESS || event->button != GDK_BUTTON_PRIMARY)
+    return FALSE;
 
   GtkWidget *dlg = gtk_dialog_new_with_buttons(
     _("rename mask shape"),
@@ -4064,6 +4104,39 @@ void dt_iop_gui_update_blending(dt_iop_module_t *module)
   gtk_widget_set_visible(GTK_WIDGET(bd->masks_modes_box), !module->hide_enable_button);
 
   DT_LEAVE_GUI_UPDATE();
+}
+
+// reveal the mask while a shape is being drawn, so the user sees what is
+// added to or erased from. An existing channel/mask preview is left alone.
+void dt_iop_gui_blend_mask_preview_on(dt_iop_module_t *module)
+{
+  if(!module || !module->blend_data || !module->enabled) return;
+  dt_iop_gui_blend_data_t *bd = module->blend_data;
+
+  // cancel a pending hover-preview restore so it cannot switch the mask off
+  // right after the drawing starts
+  dt_pthread_mutex_lock(&bd->lock);
+  if(bd->timeout_handle)
+  {
+    g_source_remove(bd->timeout_handle);
+    bd->timeout_handle = 0;
+  }
+  bd->save_for_leave = DT_DEV_PIXELPIPE_DISPLAY_NONE;
+  dt_pthread_mutex_unlock(&bd->lock);
+
+  if(module->request_mask_display != DT_DEV_PIXELPIPE_DISPLAY_NONE)
+    return;
+
+  module->request_mask_display = DT_DEV_PIXELPIPE_DISPLAY_MASK;
+
+  DT_ENTER_GUI_UPDATE();
+  if(bd->showmask)
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->showmask), TRUE);
+  if(module->mask_indicator)
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(module->mask_indicator), TRUE);
+  DT_LEAVE_GUI_UPDATE();
+
+  dt_iop_refresh_center(module);
 }
 
 // drop every mask/channel preview of this module. Called when the user edits

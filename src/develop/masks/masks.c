@@ -432,6 +432,7 @@ void dt_masks_gui_form_save_creation(dt_develop_t *dev,
     grpt->formid = form->formid;
     grpt->parentid = grp->formid;
     grpt->state = DT_MASKS_STATE_SHOW | DT_MASKS_STATE_USE;
+    const gboolean was_empty = (grp->points == NULL);
     if(grp->points)
     {
       if(gui && (gui->creation_op & DT_MASKS_STATE_OP))
@@ -448,6 +449,9 @@ void dt_masks_gui_form_save_creation(dt_develop_t *dev,
     // we update module gui
     if(gui) dt_masks_iop_update(module);
     //dt_dev_add_history_item(dev, module, TRUE);
+    // the first shape on an empty mask had nothing to preview while drawing:
+    // show the result now
+    if(was_empty) dt_iop_gui_blend_mask_preview_on(module);
   }
   // show the form if needed
   if(gui) dev->form_gui->formid = form->formid;
@@ -479,6 +483,115 @@ int dt_masks_form_duplicate(dt_develop_t *dev, const dt_mask_id_t formid)
 
   // and we return its id
   return fdest->formid;
+}
+
+// duplicate a form and its points without touching the history, so that
+// duplicating a group of shapes (an AI object mask, for instance) leaves a
+// single history entry. returns NULL when a leaf has no duplicate support.
+static dt_masks_form_t *_duplicate_form(dt_develop_t *dev, dt_masks_form_t *base)
+{
+  if(!base) return NULL;
+
+  const gboolean is_group = (base->type & DT_MASKS_GROUP) != 0;
+  if(!is_group
+     && (!base->functions || !base->functions->duplicate_points))
+    return NULL;
+
+  dt_masks_form_t *dest = dt_masks_create(base->type);
+  if(!dest) return NULL;
+  _check_id(dest);
+
+  dest->source[0] = base->source[0];
+  dest->source[1] = base->source[1];
+  dest->source[2] = base->source[2];
+  dest->version = base->version;
+  snprintf(dest->name, sizeof(dest->name), _("copy of `%s'"), base->name);
+
+  if(is_group)
+  {
+    // groups are copied by hand: the group callback would duplicate each
+    // child through dt_masks_form_duplicate(), adding one history item per
+    // child
+    for(GList *pts = base->points; pts; pts = g_list_next(pts))
+    {
+      const dt_masks_point_group_t *pt = pts->data;
+      dt_masks_form_t *child = dt_masks_get_from_id(dev, pt->formid);
+      dt_masks_form_t *child_copy = _duplicate_form(dev, child);
+      if(!child_copy) continue;
+
+      dt_masks_point_group_t *npt = malloc(sizeof(dt_masks_point_group_t));
+      npt->formid = child_copy->formid;
+      npt->parentid = dest->formid;
+      npt->state = pt->state;
+      npt->opacity = pt->opacity;
+      dest->points = g_list_append(dest->points, npt);
+    }
+  }
+  else
+  {
+    base->functions->duplicate_points(dev, base, dest);
+  }
+
+  if(is_group && base->points && !dest->points)
+  {
+    // nothing could be copied (unsupported children): don't leave an empty
+    // group behind
+    dt_masks_free_form(dest);
+    return NULL;
+  }
+
+  dev->forms = g_list_append(dev->forms, dest);
+  return dest;
+}
+
+dt_mask_id_t dt_masks_form_duplicate_in_group(dt_iop_module_t *module,
+                                              const dt_mask_id_t formid)
+{
+  if(!module) return NO_MASKID;
+
+  dt_develop_t *dev = darktable.develop;
+  dt_masks_form_t *grp
+    = dt_masks_get_from_id(dev, module->blend_params->mask_id);
+  if(!grp || !(grp->type & DT_MASKS_GROUP)) return NO_MASKID;
+
+  dt_masks_form_t *src = dt_masks_get_from_id(dev, formid);
+  if(!src) return NO_MASKID;
+
+  dt_masks_point_group_t *src_pt = NULL;
+  GList *src_link = NULL;
+  for(GList *p = grp->points; p; p = g_list_next(p))
+  {
+    dt_masks_point_group_t *pt = p->data;
+    if(pt->formid == formid)
+    {
+      src_pt = pt;
+      src_link = p;
+      break;
+    }
+  }
+  if(!src_pt) return NO_MASKID;
+
+  dt_masks_form_t *dst = _duplicate_form(dev, src);
+  if(!dst) return NO_MASKID;
+
+  dt_masks_point_group_t *npt = malloc(sizeof(dt_masks_point_group_t));
+  npt->formid = dst->formid;
+  npt->parentid = grp->formid;
+  npt->state = src_pt->state;
+  npt->opacity = src_pt->opacity;
+  // the base shape carries no operator; without one the copy would become a
+  // new base and replace the mask instead of combining with it
+  if(!(npt->state & DT_MASKS_STATE_OP))
+    npt->state |= (dst->type == DT_MASKS_BRUSH) ? DT_MASKS_STATE_SUM
+                                                : DT_MASKS_STATE_UNION;
+
+  grp->points = g_list_insert_before(grp->points, src_link->next, npt);
+
+  darktable.develop->mask_form_selected_id = dst->formid;
+  dt_dev_add_masks_history_item(dev, module, TRUE);
+  dt_masks_iop_update(module);
+
+  return dst->formid;
 }
 
 int dt_masks_get_points_border(dt_develop_t *dev,

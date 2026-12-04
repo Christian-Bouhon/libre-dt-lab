@@ -691,6 +691,8 @@ void dt_masks_form_move(dt_masks_form_t *grp,
                         const gboolean up);
 int dt_masks_form_duplicate(dt_develop_t *dev,
                             const dt_mask_id_t formid);
+dt_mask_id_t dt_masks_form_duplicate_in_group(dt_iop_module_t *module,
+                                              const dt_mask_id_t formid);
 /* returns a duplicate tof form, including the formid */
 dt_masks_form_t *dt_masks_dup_masks_form(const dt_masks_form_t *form);
 /* duplicate the list of forms, replace item in the list with form with the same formid */
