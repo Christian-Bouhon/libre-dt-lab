@@ -651,6 +651,28 @@ int dt_masks_version(void)
   return DEVELOP_MASKS_VERSION;
 }
 
+// metadata shared by the mask manager's property sliders and the module
+// panel's shape properties popover
+static const dt_masks_property_info_t _masks_properties[DT_MASKS_PROPERTY_LAST]
+  = { [ DT_MASKS_PROPERTY_OPACITY] = {N_("opacity"), "%", 0, 1, FALSE, FALSE },
+      [ DT_MASKS_PROPERTY_SIZE] = { N_("size"), "%", 0.0001, 1, TRUE, FALSE },
+      [ DT_MASKS_PROPERTY_HARDNESS] = { N_("hardness"), "%", 0.0001, 1, TRUE, FALSE },
+      [ DT_MASKS_PROPERTY_FEATHER] = { N_("feather"), "%", 0.0001, 1, TRUE, FALSE },
+      [ DT_MASKS_PROPERTY_ROTATION] = { N_("rotation"), "°", 0, 360, FALSE, FALSE },
+      [ DT_MASKS_PROPERTY_CURVATURE] = { N_("curvature"), "%", -1, 1, FALSE, FALSE },
+      [ DT_MASKS_PROPERTY_COMPRESSION] = { N_("compression"), "%", 0.0001, 1, TRUE, FALSE },
+      [ DT_MASKS_PROPERTY_CLEANUP] = { N_("cleanup"), "", 0, 100, FALSE, FALSE },
+      [ DT_MASKS_PROPERTY_SMOOTHING] = { N_("smoothing"), "", 0, 1.3, FALSE, FALSE },
+      [ DT_MASKS_PROPERTY_REFINE] = { N_("refine mask boundary"), "", 0, 1, FALSE, TRUE },
+    };
+
+const dt_masks_property_info_t *dt_masks_property_info(const dt_masks_property_t prop)
+{
+  if(prop < 0 || prop >= DT_MASKS_PROPERTY_LAST)
+    return &_masks_properties[DT_MASKS_PROPERTY_OPACITY];
+  return &_masks_properties[prop];
+}
+
 static int _masks_legacy_params_v1_to_v2(const dt_develop_t *dev, void *params)
 {
   /*

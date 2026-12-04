@@ -82,6 +82,18 @@ typedef enum dt_masks_property_t
   DT_MASKS_PROPERTY_LAST
 } dt_masks_property_t;
 
+/** metadata for a mask property slider */
+typedef struct dt_masks_property_info_t
+{
+  const char *name;
+  const char *format;
+  float min, max;
+  gboolean relative;
+  gboolean boolean;
+} dt_masks_property_info_t;
+
+const dt_masks_property_info_t *dt_masks_property_info(dt_masks_property_t prop);
+
 typedef enum dt_masks_points_states_t
 {
   DT_MASKS_POINT_STATE_NORMAL = 1,
