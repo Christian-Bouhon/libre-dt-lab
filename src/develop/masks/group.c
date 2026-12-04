@@ -248,16 +248,30 @@ void dt_group_events_post_expose(cairo_t *cr,
                                  dt_masks_form_t *form,
                                  dt_masks_form_gui_t *gui)
 {
+  // no specific shape selected but the elements are shown: highlight them all.
+  // A selected group (AI object mask) is flattened into its children, so all
+  // of them must be highlighted too.
+  const gboolean highlight_all =
+    gui->isolate_group
+    || (darktable.develop->mask_form_selected_id == 0
+        && gui->edit_mode != DT_MASKS_EDIT_OFF);
+  gui->draw_all_rows = highlight_all;
+
   int pos = 0;
   for(GList *fpts = form->points; fpts; fpts = g_list_next(fpts))
   {
     dt_masks_point_group_t *fpt = fpts->data;
     dt_masks_form_t *sel = dt_masks_get_from_id(darktable.develop, fpt->formid);
     if(!sel) return;
+    gui->draw_selected_row =
+      (fpt->formid == darktable.develop->mask_form_selected_id);
     if(sel->functions)
       sel->functions->post_expose(cr, zoom_scale, gui, pos, g_list_length(sel->points));
+    gui->draw_selected_row = FALSE;
     pos++;
   }
+
+  gui->draw_all_rows = FALSE;
 }
 
 static void _inverse_mask(const dt_iop_module_t *const module,

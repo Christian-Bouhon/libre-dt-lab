@@ -1545,6 +1545,9 @@ void dt_masks_clear_form_gui(const dt_develop_t *dev)
     dev->form_gui->feather_dragging = dev->form_gui->point_dragging = -1;
   dev->form_gui->creation_closing_form = dev->form_gui->creation = FALSE;
   dev->form_gui->creation_op = DT_MASKS_STATE_NONE;
+  dev->form_gui->draw_selected_row = FALSE;
+  dev->form_gui->draw_all_rows = FALSE;
+  dev->form_gui->isolate_group = FALSE;
   dev->form_gui->pressure_sensitivity = DT_MASKS_PRESSURE_OFF;
   dev->form_gui->creation_module = NULL;
   dev->form_gui->point_edited = -1;
@@ -3095,9 +3098,19 @@ void dt_masks_line_stroke(cairo_t *cr,
   dashed_restricted[1] /= zoom_scale;
 
   const gboolean restricted = _masks_is_restricted_mode();
+  const gboolean row_selected =
+    darktable.develop->form_gui
+    && darktable.develop->form_gui->draw_selected_row;
+  const gboolean all_rows =
+    darktable.develop->form_gui
+    && darktable.develop->form_gui->draw_all_rows;
+  const gboolean highlight = (row_selected || all_rows) && !border && !source;
+  const gboolean emphasize = selected || (row_selected && !all_rows);
 
   // first the background draw, darker
-  if(restricted && !border)
+  if(highlight)
+    cairo_set_source_rgba(cr, 0.4, 0.0, 0.0, 0.8);
+  else if(restricted && !border)
     dt_draw_set_color_overlay(cr, FALSE, 0.1);
   else
     dt_draw_set_color_overlay(cr, FALSE, selected ? 0.8 : 0.5);
@@ -3107,16 +3120,21 @@ void dt_masks_line_stroke(cairo_t *cr,
   const double lwidth = (dt_iop_canvas_not_sensitive(darktable.develop) ? 0.5 : 1.0) / zoom_scale;
   const double line_width =
     ((border ? size_border : (source ? size_source : size_mask))
-     * (selected ? factor_selected : 1.0)) * lwidth;
+     * (emphasize ? factor_selected : 1.0)) * lwidth;
 
   cairo_set_line_width(cr, line_width);
 
   cairo_stroke_preserve(cr);
 
   // second the foreground draw, lighter (same size as darker if selected)
-  cairo_set_line_width(cr, (line_width / (selected && !border ? 1.0 : 2.0)));
+  cairo_set_line_width(cr, (line_width / (emphasize && !border ? 1.0 : 2.0)));
 
-  if(restricted && !border)
+  if(highlight)
+  {
+    cairo_set_source_rgba(cr, 1.0, 0.0, 0.0, 0.9);
+    cairo_set_dash(cr, dashed, 0, 0);
+  }
+  else if(restricted && !border)
   {
     cairo_set_dash(cr, dashed_restricted, len, 4);
     dt_draw_set_color_overlay(cr, TRUE, 1.0);

@@ -261,6 +261,23 @@ static void _mask_display(const float *const restrict in,
   }
 }
 
+// soft preview used while drawing a mask: keep the color image and lay a
+// translucent red overlay over the masked area
+static void _mask_display_draw(const float *const restrict in,
+                               uint8_t *const restrict out,
+                               const size_t buffsize,
+                               const float alpha)
+{
+  // red, "unused" element aids vectorization
+  const dt_aligned_pixel_t mask_color = { 1.0f, 0.0f, 0.0f };
+  DT_OMP_FOR_SIMD(aligned(in, out: 64) aligned(mask_color: 16))
+  for(size_t j = 0; j < buffsize; j += 4)
+  {
+    const dt_aligned_pixel_t pixel = { in[j + 0], in[j + 1], in[j + 2], in[j + 3] };
+    _write_pixel(pixel, out + j, mask_color, in[j + 3] * alpha);
+  }
+}
+
 DT_OMP_DECLARE_SIMD(aligned(in, out: 64) uniform(buffsize))
 static void _copy_output(const float *const restrict in,
                          uint8_t *const restrict out,
@@ -317,6 +334,11 @@ void process(dt_iop_module_t *self,
   else if(mask_display & DT_DEV_PIXELPIPE_DISPLAY_MASK)
   {
     _mask_display((const float *const restrict)i, (uint8_t *const restrict)o, buffsize, 1.0f);
+  }
+  else if(mask_display & DT_DEV_PIXELPIPE_DISPLAY_MASK_DRAW)
+  {
+    _mask_display_draw((const float *const restrict)i,
+                       (uint8_t *const restrict)o, buffsize, 0.35f);
   }
   else
   {

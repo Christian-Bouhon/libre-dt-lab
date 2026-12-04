@@ -90,7 +90,10 @@ typedef enum dt_dev_pixelpipe_display_mask_t
                                                // without processing
                                                // by later iops
   DT_DEV_PIXELPIPE_DISPLAY_ANY = 0xff << 2,
-  DT_DEV_PIXELPIPE_DISPLAY_STICKY = 1 << 16
+  DT_DEV_PIXELPIPE_DISPLAY_STICKY = 1 << 16,
+  // soft preview used while drawing a mask: red overlay on the color image,
+  // as opposed to the yellow mask display on a monochrome image
+  DT_DEV_PIXELPIPE_DISPLAY_MASK_DRAW = 1 << 17
 } dt_dev_pixelpipe_display_mask_t;
 
 // params to be used to collect histogram

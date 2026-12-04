@@ -751,7 +751,9 @@ void dt_develop_blend_process(dt_iop_module_t *self,
 
   // register if _this_ module should expose mask or display channel
   if(request_mask_display
-     & (DT_DEV_PIXELPIPE_DISPLAY_MASK | DT_DEV_PIXELPIPE_DISPLAY_CHANNEL))
+     & (DT_DEV_PIXELPIPE_DISPLAY_MASK
+        | DT_DEV_PIXELPIPE_DISPLAY_CHANNEL
+        | DT_DEV_PIXELPIPE_DISPLAY_MASK_DRAW))
   {
     piece->pipe->mask_display = request_mask_display;
   }
@@ -1314,7 +1316,9 @@ gboolean dt_develop_blend_process_cl(dt_iop_module_t *self,
 
   // register if _this_ module should expose mask or display channel
   if(request_mask_display
-     & (DT_DEV_PIXELPIPE_DISPLAY_MASK | DT_DEV_PIXELPIPE_DISPLAY_CHANNEL))
+     & (DT_DEV_PIXELPIPE_DISPLAY_MASK
+        | DT_DEV_PIXELPIPE_DISPLAY_CHANNEL
+        | DT_DEV_PIXELPIPE_DISPLAY_MASK_DRAW))
   {
     piece->pipe->mask_display = request_mask_display;
   }

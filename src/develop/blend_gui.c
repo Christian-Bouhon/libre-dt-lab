@@ -1367,7 +1367,8 @@ static gboolean _blendop_blendif_showmask_clicked(GtkToggleButton *button,
     module->request_mask_display &=
       ~(DT_DEV_PIXELPIPE_DISPLAY_MASK
         | DT_DEV_PIXELPIPE_DISPLAY_CHANNEL
-        | DT_DEV_PIXELPIPE_DISPLAY_ANY);
+        | DT_DEV_PIXELPIPE_DISPLAY_ANY
+        | DT_DEV_PIXELPIPE_DISPLAY_MASK_DRAW);
 
     if(dt_modifier_is(event->state, GDK_CONTROL_MASK | GDK_SHIFT_MASK))
       module->request_mask_display |=
@@ -1382,7 +1383,9 @@ static gboolean _blendop_blendif_showmask_clicked(GtkToggleButton *button,
 
     gtk_toggle_button_set_active
       (button,
-       module->request_mask_display != DT_DEV_PIXELPIPE_DISPLAY_NONE);
+       (module->request_mask_display
+        & (DT_DEV_PIXELPIPE_DISPLAY_MASK
+           | DT_DEV_PIXELPIPE_DISPLAY_CHANNEL)) != 0);
 
     if(module->off) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(module->off), TRUE);
 
@@ -1392,7 +1395,9 @@ static gboolean _blendop_blendif_showmask_clicked(GtkToggleButton *button,
     if(module->mask_indicator)
       gtk_toggle_button_set_active
         (GTK_TOGGLE_BUTTON(module->mask_indicator),
-         module->request_mask_display != DT_DEV_PIXELPIPE_DISPLAY_NONE);
+         (module->request_mask_display
+          & (DT_DEV_PIXELPIPE_DISPLAY_MASK
+             | DT_DEV_PIXELPIPE_DISPLAY_CHANNEL)) != 0);
 
     DT_LEAVE_GUI_UPDATE();
 
@@ -1713,6 +1718,7 @@ static gboolean _blendop_masks_add_eraser(GtkWidget *widget,
 }
 
 static void _module_masks_sync_selection(dt_iop_module_t *module);
+static void _blend_mask_preview_off_if_draw(dt_iop_module_t *module);
 
 static gboolean _blendop_masks_show_and_edit(GtkWidget *widget,
                                              GdkEventButton *event,
@@ -1771,6 +1777,14 @@ static gboolean _blendop_masks_show_and_edit(GtkWidget *widget,
     gtk_toggle_button_set_active
       (GTK_TOGGLE_BUTTON(bd->masks_edit), bd->masks_shown != DT_MASKS_EDIT_OFF);
     dt_masks_set_edit_mode(self, bd->masks_shown);
+
+    // showing the mask elements also reveals the mask itself in the soft red
+    // preview, unless an explicit mask/channel display is already on
+    if(bd->masks_shown != DT_MASKS_EDIT_OFF
+       && grp && (grp->type & DT_MASKS_GROUP) && grp->points)
+      dt_iop_gui_blend_mask_preview_on(self);
+    else
+      _blend_mask_preview_off_if_draw(self);
 
     // set all add shape buttons to inactive
     for(int n = 0; n < DEVELOP_MASKS_NB_SHAPES; n++)
@@ -3007,6 +3021,10 @@ static void _module_mask_isolate(dt_iop_module_t *module, const dt_mask_id_t id)
 
   dt_masks_clear_form_gui(dev);
 
+  dt_masks_form_t *selected = id ? dt_masks_get_from_id(dev, id) : NULL;
+  dev->form_gui->isolate_group =
+    selected && (selected->type & DT_MASKS_GROUP);
+
   if(id)
   {
     dt_masks_form_t *grp = dt_masks_create(DT_MASKS_GROUP);
@@ -3032,6 +3050,11 @@ static void _module_mask_isolate(dt_iop_module_t *module, const dt_mask_id_t id)
   }
 
   dev->mask_form_selected_id = id;
+
+  if(id)
+    dt_iop_gui_blend_mask_preview_on(module);
+  else
+    _blend_mask_preview_off_if_draw(module);
 
   // the "show and edit mask elements" toggle (arrow + dotted path) stays off
   // while a single shape is isolated, as in the manager
@@ -4281,14 +4304,9 @@ void dt_iop_gui_blend_mask_preview_on(dt_iop_module_t *module)
   if(module->request_mask_display != DT_DEV_PIXELPIPE_DISPLAY_NONE)
     return;
 
-  module->request_mask_display = DT_DEV_PIXELPIPE_DISPLAY_MASK;
-
-  DT_ENTER_GUI_UPDATE();
-  if(bd->showmask)
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd->showmask), TRUE);
-  if(module->mask_indicator)
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(module->mask_indicator), TRUE);
-  DT_LEAVE_GUI_UPDATE();
+  // soft red overlay on the color image. This is not the explicit "show mask"
+  // mode, so the showmask button and header indicator stay off.
+  module->request_mask_display = DT_DEV_PIXELPIPE_DISPLAY_MASK_DRAW;
 
   dt_iop_refresh_center(module);
 }
@@ -4323,6 +4341,14 @@ void dt_iop_gui_blend_mask_preview_off(dt_iop_module_t *module)
   DT_LEAVE_GUI_UPDATE();
 
   dt_iop_refresh_center(module);
+}
+
+// turn off only the soft draw preview, leaving an explicit mask/channel view
+static void _blend_mask_preview_off_if_draw(dt_iop_module_t *module)
+{
+  if(module
+     && module->request_mask_display == DT_DEV_PIXELPIPE_DISPLAY_MASK_DRAW)
+    dt_iop_gui_blend_mask_preview_off(module);
 }
 
 void dt_iop_gui_blending_lose_focus(dt_iop_module_t *module)

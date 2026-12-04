@@ -453,6 +453,15 @@ typedef struct dt_masks_form_gui_t
   int group_selected;
 
   guint show_all_feathers;
+  // set while drawing the shape selected in the module's mask list, so its
+  // outline can be highlighted
+  gboolean draw_selected_row;
+  // set while all mask elements are shown (eye toggle), so every outline can
+  // be highlighted
+  gboolean draw_all_rows;
+  // set when the selected row is a group (e.g. an AI object mask), whose
+  // children are flattened for drawing and must all be highlighted
+  gboolean isolate_group;
 
   gboolean creation;
   gboolean creation_continuous;
