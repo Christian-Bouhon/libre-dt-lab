@@ -12,6 +12,10 @@
 - Right-click a shape name to duplicate the shape or set its opacity with a
   live slider. Duplicates keep the geometry and combine operator, and an AI
   object mask is duplicated as a whole.
+- While a mask shape is being drawn, the mask is previewed as a red overlay on
+  the color image. The "display mask" button still switches to the yellow mask
+  view. Selecting a shape row shows the mask in red and highlights that shape's
+  outline in red. With the mask elements shown, every outline is highlighted.
 
 ## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
 
