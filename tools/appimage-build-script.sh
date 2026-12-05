@@ -79,12 +79,42 @@ if [ -d "$ORT_LIB_DIR" ]; then
 fi
 
 # Since linuxdeploy is itself an AppImage, we don't rely on it being installed
-# on the build system, but download it every time we run this script. If that
-# doesn't suit you (for example, you want to build an AppImage without an
-# Internet connection), you can edit this script accordingly, and call
-# linuxdeploy and its plugin from where you put them.
-wget -c --no-verbose "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$ARCH.AppImage"
-wget -c --no-verbose "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh"
+# on the build system. Download a pinned release and verify its checksum so a
+# rebuild of the same commit uses the same tools. Bump the tag and commit
+# deliberately, then update the checksums.
+LINUXDEPLOY_TAG="${LINUXDEPLOY_TAG:-1-alpha-20251107-1}"
+LINUXDEPLOY_GTK_COMMIT="${LINUXDEPLOY_GTK_COMMIT:-7a3fbc31a9e5075073ff8790f26effbac5f84453}"
+
+case "$ARCH" in
+  x86_64)
+    LINUXDEPLOY_SHA256="c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d"
+    ;;
+  aarch64)
+    LINUXDEPLOY_SHA256="620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff"
+    ;;
+  *)
+    echo "Error: unsupported architecture: $ARCH" >&2
+    exit 1
+    ;;
+esac
+LINUXDEPLOY_GTK_SHA256="b0f4cbc684a0103a9651f0955b635eaea0096b3a66c0f5a2c2aa337960375171"
+
+if ! [ -x "$(command -v wget)" ]; then
+  echo 'Error: wget is not installed.' >&2
+  exit 1
+fi
+
+wget -c --no-verbose "https://github.com/linuxdeploy/linuxdeploy/releases/download/${LINUXDEPLOY_TAG}/linuxdeploy-${ARCH}.AppImage"
+wget -c --no-verbose "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/${LINUXDEPLOY_GTK_COMMIT}/linuxdeploy-plugin-gtk.sh"
+
+if ! echo "${LINUXDEPLOY_SHA256}  linuxdeploy-${ARCH}.AppImage" | sha256sum -c -; then
+  echo "Error: linuxdeploy checksum mismatch" >&2
+  exit 1
+fi
+if ! echo "${LINUXDEPLOY_GTK_SHA256}  linuxdeploy-plugin-gtk.sh" | sha256sum -c -; then
+  echo "Error: linuxdeploy GTK plugin checksum mismatch" >&2
+  exit 1
+fi
 
 chmod +x linuxdeploy-$ARCH.AppImage linuxdeploy-plugin-gtk.sh
 

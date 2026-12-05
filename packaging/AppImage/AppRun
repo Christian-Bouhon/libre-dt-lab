@@ -12,7 +12,18 @@
 
 HERE="$(dirname "$(readlink -f "${0}")")"
 
+# Keep an explicit backend request: the linuxdeploy GTK hook forces
+# GDK_BACKEND=x11, and native Wayland color management is not validated yet.
+_dt_gdk_backend="${GDK_BACKEND:-}"
+
 source "$HERE"/apprun-hooks/"linuxdeploy-plugin-gtk.sh"
+
+if [ -n "${_dt_gdk_backend}" ]; then
+  export GDK_BACKEND="${_dt_gdk_backend}"
+else
+  export GDK_BACKEND=x11
+fi
+unset _dt_gdk_backend
 
 export CAMLIBS=$HERE/usr/lib/libgphoto2/`ls -1 --group-directories-first $HERE/usr/lib/libgphoto2|head -1`
 

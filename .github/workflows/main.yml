@@ -1,5 +1,11 @@
 name: Main PKG
 
+# Build base contract: x86_64 uses Ubuntu 22.04 (glibc 2.35) and aarch64
+# uses Ubuntu 24.04 (glibc 2.39). Keep the matrix, the glibc floors in
+# tools/portable-package-build-script.sh and the release notes in sync.
+# GitHub will retire these runner labels eventually; move the build to a
+# pinned container before that.
+
 on:
   #schedule:
   #  - cron: "0 0 * * *"
@@ -45,6 +51,19 @@ jobs:
       DEBIAN_FRONTEND: noninteractive
       NEEDRESTART_SUSPEND: "1"
     steps:
+      - name: Check build base
+        run: |
+          . /etc/os-release
+          echo "build base: ${PRETTY_NAME}"
+          case "${{ matrix.os }}" in
+            ubuntu-22.04) expected=22.04 ;;
+            ubuntu-24.04-arm) expected=24.04 ;;
+            *) echo "::error::unexpected build runner"; exit 1 ;;
+          esac
+          if [ "${VERSION_ID}" != "${expected}" ]; then
+            echo "::error::expected Ubuntu ${expected}, got ${VERSION_ID}"
+            exit 1
+          fi
       - name: Install compiler ${{ matrix.compiler.compiler }}
         run: |
           sudo apt-get -o Acquire::Retries=5 update
@@ -173,12 +192,14 @@ jobs:
           cmake --build build
           sudo cmake --install build
           cd ..
-      - name: Checkout darktable master branch
+      - name: Checkout the workflow commit
         run: |
           # Note that we can't make a shallow clone to reduce clone traffic and time, as we have to
           # fetch the entire history to correctly generate the version for the AppImage filename
-          git clone -b ${{ github.ref_name }} https://github.com/${{ github.repository }} src
+          git clone https://github.com/${{ github.repository }} src
           pushd src
+          git fetch --tags
+          git checkout --detach "${{ github.sha }}"
           git submodule init
           git config submodule.src/tests/integration.update none
           git submodule update
@@ -195,6 +216,27 @@ jobs:
           # Reuse the AppDir just built above to produce self-contained packages
           cd src
           SKIP_BUILD=1 bash tools/portable-package-build-script.sh
+      - name: Smoke test portable packages
+        run: |
+          set -euo pipefail
+          cd src
+
+          deb="$(ls dist/*.deb | head -n 1)"
+          rpm="$(ls dist/*.rpm | head -n 1)"
+
+          sudo dpkg -i "$deb"
+          version="$(libre-dt-lab --version 2>&1 || true)"
+          echo "$version" | grep -q "libre-dt-lab"
+          sudo dpkg --purge libre-dt-lab
+
+          # The runner is Ubuntu, so its rpm database has no glibc entry to
+          # satisfy the explicit requirement; validate the metadata first and
+          # install without dependency resolution.
+          rpm -qpR "$rpm" | grep -q "glibc >="
+          sudo rpm -i --nodeps "$rpm"
+          version="$(libre-dt-lab --version 2>&1 || true)"
+          echo "$version" | grep -q "libre-dt-lab"
+          sudo rpm -e libre-dt-lab
       - name: Upload portable packages
         uses: actions/upload-artifact@v4
         with:
@@ -331,12 +373,14 @@ jobs:
           cd ..
       - run: git config --global core.autocrlf input
         shell: bash
-      - name: Checkout darktable master branch
+      - name: Checkout the workflow commit
         run: |
           # Note that we can't make a shallow clone to reduce clone traffic and time, as we have to
           # fetch the entire history to correctly generate the version for the installation package filename
-          git clone -b ${{ github.ref_name }} https://github.com/${{ github.repository }} src
+          git clone https://github.com/${{ github.repository }} src
           pushd src
+          git fetch --tags
+          git checkout --detach "${{ github.sha }}"
           git submodule init
           git config submodule.src/tests/integration.update none
           git submodule update
@@ -410,13 +454,14 @@ jobs:
       GENERATOR: ${{ matrix.generator }}
       TARGET: ${{ matrix.target }}
     steps:
-      - name: Checkout darktable master branch
+      - name: Checkout the workflow commit
         run: |
           # Note that we can't make a shallow clone to reduce clone traffic and time, as we have to
           # fetch the entire history to correctly generate the version for the disk image filename
-          git clone -b ${{ github.ref_name }} https://github.com/${{ github.repository }} src
+          git clone https://github.com/${{ github.repository }} src
           pushd src
           git fetch --tags
+          git checkout --detach "${{ github.sha }}"
           git submodule init
           git config submodule.src/tests/integration.update none
           git submodule update

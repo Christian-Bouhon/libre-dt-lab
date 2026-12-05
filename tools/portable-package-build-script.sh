@@ -33,9 +33,11 @@ fi
 # 2) Version and architecture.
 VERSION="$(sh tools/get_git_version_string.sh)"
 ARCH="$(uname -m)"
+# glibc floor of the AppDir: x86_64 is built on Ubuntu 22.04 (2.35) and
+# aarch64 on Ubuntu 24.04 (2.39). Keep in sync with .github/workflows/main.yml.
 case "$ARCH" in
-  x86_64)  DEBARCH=amd64; RPMARCH=x86_64 ;;
-  aarch64) DEBARCH=arm64; RPMARCH=aarch64 ;;
+  x86_64)  DEBARCH=amd64; RPMARCH=x86_64; GLIBC_MIN=2.35 ;;
+  aarch64) DEBARCH=arm64; RPMARCH=aarch64; GLIBC_MIN=2.39 ;;
   *) echo "Error: unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 # rpm Versions may not contain '-'
@@ -105,7 +107,7 @@ Version: ${DEB_VERSION}
 Section: graphics
 Priority: optional
 Architecture: ${DEBARCH}
-Depends: libc6 (>= 2.35), libstdc++6, libgcc-s1
+Depends: libc6 (>= ${GLIBC_MIN}), libstdc++6, libgcc-s1
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: Christian Bouhon <christian.bouhon@outlook.be>
 Homepage: https://github.com/Christian-Bouhon/libre-dt-lab
@@ -131,6 +133,7 @@ License:        GPL-3.0-or-later
 Group:          Applications/Graphics
 URL:            https://github.com/Christian-Bouhon/libre-dt-lab
 AutoReqProv:    no
+Requires:       glibc >= ${GLIBC_MIN}
 
 %description
 Libre DT-Lab is an experimental fork of darktable. This self-contained build
