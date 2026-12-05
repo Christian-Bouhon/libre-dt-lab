@@ -18,6 +18,9 @@
   the color image. The "display mask" button still switches to the yellow mask
   view. Selecting a shape row shows the mask in red and highlights that shape's
   outline in red. With the mask elements shown, every outline is highlighted.
+- Presets can now tell raw images with a color filter array from sRaw and
+  linear DNG files such as DxO PureRAW output, so a lens-correction preset no
+  longer applies to an already demosaiced file.
 
 ## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
 
