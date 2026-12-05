@@ -168,6 +168,31 @@ reasoned about is not finished. If you touch code behind an `#ifdef`, build
 with that feature both on and off. The disabled path is where broken stubs
 hide.
 
+## Platform and packaging
+
+The fork is autonomous: do not merge darktable upstream. Port a change
+selectively when it is needed, and cite the upstream commit in the commit
+message.
+
+X11 is the reference for display color management. Wayland is prepared in
+levels: native Wayland with correct SDR color first, screen-profile and
+wide-gamut presentation later. Do not claim wide-gamut or HDR support on
+Wayland before the presenter exists and has been validated on a compositor.
+
+Keep platform code in `src/gui/gtk.c` and `src/common/colorspaces.c`, or in a
+dedicated presenter layer. Modules, views and the pixelpipe must not branch on
+the display backend.
+
+The AppImage, .deb and .rpm artifacts bundle GTK3 and their libraries, so GTK3
+source vendoring is not needed while they can. Packaging tools are pinned in
+`tools/appimage-build-script.sh`; bump a pin deliberately and update its
+checksum. The build base and the glibc floor live in
+`.github/workflows/main.yml` and `tools/portable-package-build-script.sh`.
+
+GTK4 preparation is frozen: do not add new `#if GTK_CHECK_VERSION(4, 0, 0)`
+branches or convert working GTK3 code. Existing helpers stay; remove a dead
+branch only when editing the surrounding code.
+
 ## Testing
 
 Unit tests use cmocka and need `-DBUILD_TESTING=ON` plus `libcmocka-dev`:
