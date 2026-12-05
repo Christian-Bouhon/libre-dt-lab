@@ -345,9 +345,13 @@ gboolean dt_presets_module_can_autoapply(const gchar *operation)
 char *dt_presets_get_filter(const dt_image_t *image)
 {
   const gboolean is_raw = dt_image_is_rawprepare_supported(image);
+  const gboolean is_cfa = dt_image_is_raw(image);
   const gboolean has_matrix = dt_image_is_matrix_correction_supported(image);
 
-  const gint raw = is_raw ? FOR_RAW : FOR_LDR;
+  // match the legacy "any raw" bit or the specific raw kind
+  const gint raw = is_cfa ? (FOR_RAW | FOR_RAW_CFA)
+                  : is_raw ? (FOR_RAW | FOR_SRAW)
+                  : FOR_LDR;
   const gint mat = has_matrix ? FOR_MATRIX : 0xFFFF;
   const gint exl = dt_image_monochrome_flags(image) ? FOR_NOT_MONO : FOR_NOT_COLOR;
   const gint hdr = dt_image_is_hdr(image) ? FOR_HDR : 0xFFFF;
@@ -360,10 +364,10 @@ char *dt_presets_get_filter(const dt_image_t *image)
 
   return g_strdup_printf
     ("format = 0"
-     " OR ((format&%d == %d OR format&%d == %d)"
+     " OR ((format&%d != 0 OR format&%d == %d)"
      "     AND format&%d != 0"
      "     AND ~format&%d != 0)",
-     raw, raw,
+     raw,
      mat, mat,
      hdr,
      exl);

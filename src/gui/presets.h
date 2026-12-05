@@ -25,11 +25,15 @@
 typedef enum dt_gui_presets_format_flag_t
 {
   FOR_LDR       = 1 << 0,
+  // legacy: any raw image. Kept so that existing presets still match both
+  // CFA and sRaw/linear raw images.
   FOR_RAW       = 1 << 1,
   FOR_HDR       = 1 << 2,
   FOR_NOT_MONO  = 1 << 3,
   FOR_NOT_COLOR = 1 << 4,
-  FOR_MATRIX    = 1 << 5
+  FOR_MATRIX    = 1 << 5,
+  FOR_RAW_CFA   = 1 << 6,
+  FOR_SRAW      = 1 << 7
 } dt_gui_presets_format_flag_t;
 
 enum // Lib and iop presets
@@ -63,7 +67,7 @@ typedef struct dt_gui_presets_edit_dialog_t
   GtkWidget *dialog, *and_label;
   gchar *original_name;
   gint old_id;
-  GtkWidget *format_btn[5];
+  GtkWidget *format_btn[6];
 
   GCallback callback;
   gpointer data;

@@ -1953,8 +1953,10 @@ static gboolean _dev_auto_apply_presets(dt_develop_t *dev)
   //  set filters
 
   int iformat = 0;
-  if(is_raw)
-    iformat |= FOR_RAW;
+  if(dt_image_is_raw(image))
+    iformat |= FOR_RAW | FOR_RAW_CFA;
+  else if(is_raw)
+    iformat |= FOR_RAW | FOR_SRAW;
   else
     iformat |= FOR_LDR;
 

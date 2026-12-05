@@ -18204,6 +18204,10 @@ msgstr "Non RAW"
 msgid "raw"
 msgstr "RAW"
 
+#: ../src/gui/presets.c:59
+msgid "sRaw"
+msgstr "sRaw"
+
 #: ../src/gui/presets.c:59 ../src/libs/metadata_view.c:378
 msgid "HDR"
 msgstr "HDR"
@@ -18377,6 +18381,20 @@ msgstr "Format"
 msgid "select image types you want this preset to be available for"
 msgstr ""
 "Sélectionner les types d’images pour lesquels ce préréglage doit être proposé"
+
+#: ../src/gui/presets.c:768
+msgid ""
+"raw images with a color filter array (Bayer or X-Trans), including monochrome "
+"raw"
+msgstr ""
+"Images raw avec une matrice de filtres couleur (Bayer ou X-Trans), y compris "
+"les raw monochromes"
+
+#: ../src/gui/presets.c:771
+msgid ""
+"already demosaiced raw images: sRaw and linear DNG (for example DxO PureRAW)"
+msgstr ""
+"Images raw déjà dématricées : sRaw et DNG linéaires (par exemple DxO PureRAW)"
 
 #: ../src/gui/presets.c:762 ../src/libs/filtering.c:1257
 msgid "and"

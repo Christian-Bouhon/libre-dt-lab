@@ -55,10 +55,11 @@ const char *dt_gui_presets_aperture_value_str[]
         "f/8",   "f/11",  "f/16",  "f/22",  "f/32",  "f/45", "f/64",  "f/90", "f/128", "f/+" };
 
 // format string and corresponding flag stored into the database
-static const char *_gui_presets_format_value_str[5]
-    = { N_("non-raw"), N_("raw"), N_("HDR"), N_("monochrome"), N_("color") };
-static const int _gui_presets_format_flag[5] =
-  { FOR_LDR, FOR_RAW, FOR_HDR, FOR_NOT_MONO, FOR_NOT_COLOR };
+static const char *_gui_presets_format_value_str[6]
+    = { N_("non-raw"), N_("raw"), N_("sRaw"),
+        N_("HDR"), N_("monochrome"), N_("color") };
+static const int _gui_presets_format_flag[6] =
+  { FOR_LDR, FOR_RAW_CFA, FOR_SRAW, FOR_HDR, FOR_NOT_MONO, FOR_NOT_COLOR };
 
 void _insert_text_event(GtkEditable *editable,
                         const gchar *text,
@@ -367,9 +368,15 @@ static void _edit_preset_response(GtkDialog *dialog,
        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->filter)));
 
     int format = 0;
-    for(int k = 0; k < 5; k++)
+    for(int k = 0; k < 6; k++)
       format += gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[k]))
         * _gui_presets_format_flag[k];
+
+    // both raw kinds selected means any raw; set the legacy bit so that older
+    // versions and built-in presets keep matching both
+    if(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[1]))
+       && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[2])))
+      format |= FOR_RAW;
 
     format ^= DT_PRESETS_FOR_NOT;
 
@@ -528,24 +535,25 @@ static void _format_toggled(GtkToggleButton *button, gpointer data)
   GtkWidget *ok_button =
     gtk_dialog_get_widget_for_response((GtkDialog *)g->dialog, GTK_RESPONSE_OK);
 
-  // active if one of first group (raw, non-raw) selected and one on the
+  // active if one of first group (non-raw, raw, sRaw) selected and one on the
   // second group (hdr, color, monochrome).
 
   const gboolean raw_col =
     gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[0]))
-    || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[1]));
+    || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[1]))
+    || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[2]));
 
   const gboolean kind_col =
-    gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[2]))
-    || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[3]))
-    || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[4]));
+    gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[3]))
+    || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[4]))
+    || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(g->format_btn[5]));
 
   const gboolean ok_active = !g->iop || (raw_col && kind_col);
 
   // second column visible only if at least one item selected in first
   // column.
 
-  for(int k=2; k<5; k++)
+  for(int k=3; k<6; k++)
     gtk_widget_set_visible(g->format_btn[k], raw_col);
 
   // "and" label sensitive only if at least one item selected in first
@@ -748,25 +756,33 @@ static void _presets_show_edit_dialog(dt_gui_presets_edit_dialog_t *g,
     (label,
      _("select image types you want this preset to be available for"));
 
-  for(int i = 0; i < 5; i++)
+  for(int i = 0; i < 6; i++)
   {
     g->format_btn[i] =
       gtk_check_button_new_with_label(_(_gui_presets_format_value_str[i]));
     g_signal_connect(g->format_btn[i], "toggled", G_CALLBACK(_format_toggled), g);
   }
 
-  // raw / non-raw
+  gtk_widget_set_tooltip_text
+    (g->format_btn[1],
+     _("raw images with a color filter array (Bayer or X-Trans), including monochrome raw"));
+  gtk_widget_set_tooltip_text
+    (g->format_btn[2],
+     _("already demosaiced raw images: sRaw and linear DNG (for example DxO PureRAW)"));
+
+  // non-raw / raw / sRaw
   gtk_grid_attach(GTK_GRID(g->details), g->format_btn[0], 1, line + 0, 1, 1);
-  gtk_grid_attach(GTK_GRID(g->details), g->format_btn[1], 1, line + 2, 1, 1);
+  gtk_grid_attach(GTK_GRID(g->details), g->format_btn[1], 1, line + 1, 1, 1);
+  gtk_grid_attach(GTK_GRID(g->details), g->format_btn[2], 1, line + 2, 1, 1);
 
   g->and_label = gtk_label_new(_("and"));
   gtk_widget_set_halign(g->and_label, GTK_ALIGN_CENTER);
   gtk_grid_attach(GTK_GRID(g->details), g->and_label, 2, line + 1, 1, 1);
 
   // hdr/mono/color
-  gtk_grid_attach(GTK_GRID(g->details), g->format_btn[2], 4, line + 0, 1, 1);
-  gtk_grid_attach(GTK_GRID(g->details), g->format_btn[3], 4, line + 1, 1, 1);
-  gtk_grid_attach(GTK_GRID(g->details), g->format_btn[4], 4, line + 2, 1, 1);
+  gtk_grid_attach(GTK_GRID(g->details), g->format_btn[3], 4, line + 0, 1, 1);
+  gtk_grid_attach(GTK_GRID(g->details), g->format_btn[4], 4, line + 1, 1, 1);
+  gtk_grid_attach(GTK_GRID(g->details), g->format_btn[5], 4, line + 2, 1, 1);
 
   gtk_widget_set_no_show_all(GTK_WIDGET(g->details), TRUE);
 
@@ -839,8 +855,11 @@ static void _presets_show_edit_dialog(dt_gui_presets_edit_dialog_t *g,
                                  sqlite3_column_int(stmt, 13));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g->filter),
                                  sqlite3_column_int(stmt, 14));
-    const int format = (sqlite3_column_int(stmt, 15)) ^ DT_PRESETS_FOR_NOT;
-    for(k = 0; k < 5; k++)
+    int format = (sqlite3_column_int(stmt, 15)) ^ DT_PRESETS_FOR_NOT;
+    // an old preset only has the legacy "any raw" bit; show both raw kinds
+    if((format & FOR_RAW) && !(format & (FOR_RAW_CFA | FOR_SRAW)))
+      format |= FOR_RAW_CFA | FOR_SRAW;
+    for(k = 0; k < 6; k++)
       gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g->format_btn[k]),
                                    format & (_gui_presets_format_flag[k]));
 
@@ -868,7 +887,7 @@ static void _presets_show_edit_dialog(dt_gui_presets_edit_dialog_t *g,
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g->filter), FALSE);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g->autoinit), FALSE);
 
-    for(int k = 0; k < 5; k++)
+    for(int k = 0; k < 6; k++)
       gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g->format_btn[k]), TRUE);
   }
   sqlite3_finalize(stmt);
