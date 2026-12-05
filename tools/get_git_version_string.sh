@@ -1,10 +1,10 @@
 #!/bin/sh
 
 # Base version of the current development line, read from the VERSION file.
-# It lets a branch announce the next version before its tag exists: after the
-# libre-1.1.0 release, main bumps VERSION to 1.1.1 and reports
-# "1.1.1+<commits>~g<hash>" instead of "1.1.0+...". Builds made exactly on a
-# libre-* tag always use the tag version, so releases stay authoritative.
+# It lets a branch announce the next version before its tag exists: main bumps
+# VERSION after each release and reports "<base>+<commits>~g<hash>" instead of
+# the previous tag. Builds made exactly on a libre-* tag always use the tag
+# version, so releases stay authoritative.
 DT_SRC_DIR=$(dirname "$0")
 DT_SRC_DIR=$(cd "$DT_SRC_DIR/.." && pwd -P)
 BASE_VERSION=""
