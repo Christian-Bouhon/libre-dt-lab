@@ -215,9 +215,10 @@ cp Info.plist "$dtWorkingDir"/Contents/
 echo "APPL$dtAppName" >>"$dtWorkingDir"/Contents/PkgInfo
 cp Icons.icns "$dtResourcesDir"/
 
-# Set version information
-VERSION=$(git describe --tags --long --match '*[0-9.][0-9.][0-9]' 2>/dev/null | cut -d- -f2) || VERSION=$(git rev-parse --short HEAD)
-COMMITS=$(git describe --tags --long --match '*[0-9.][0-9.][0-9]' 2>/dev/null | cut -d- -f3) || COMMITS="0"
+# Set version information from the version string the binary reports, so the
+# bundle follows the VERSION base and not the last release tag.
+VERSION="${dt_version:-$(git describe --tags --long --match '*[0-9.][0-9.][0-9]' 2>/dev/null | cut -d- -f2)}"
+COMMITS="${dt_commit:-0}"
 sed -i '' 's|{VERSION}|'$VERSION'|' "$dtWorkingDir"/Contents/Info.plist
 sed -i '' 's|{COMMITS}|'$COMMITS'|' "$dtWorkingDir"/Contents/Info.plist
 

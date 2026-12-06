@@ -117,7 +117,14 @@ if [ $hdiutil_success -ne 1 ]; then
     echo "FATAL: 'hdiutil detach' FAILED!"
     exit 1
 fi
-VERSION=$(git describe --tags --match 'libre-*' 2>/dev/null | sed 's/^libre-//;s/-/+/;s/-/~/;s/rc/~rc/') || VERSION=$(git rev-parse --short HEAD)
+# Use the version string the binary reports, so the DMG follows the VERSION
+# base and not the last release tag.
+version_gen="${buildDir}/../bin/version_gen.c"
+if [ -f "$version_gen" ]; then
+    VERSION=$(grep darktable_package_version "$version_gen" | cut -d'"' -f2)
+else
+    VERSION=$(git describe --tags --match 'libre-*' 2>/dev/null | sed 's/^libre-//;s/-/+/;s/-/~/;s/rc/~rc/') || VERSION=$(git rev-parse --short HEAD)
+fi
 DMG="${PROGN}-${VERSION}-$(uname -m)"
 hdiutil convert "pack.temp.dmg" -format UDZO -imagekey zlib-level=9 -o "${DMG}"
 
