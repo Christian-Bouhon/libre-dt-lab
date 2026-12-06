@@ -24,8 +24,11 @@
 - 3DCF's highlight hue rotation now works in CIE xz instead of the RGB Abney
   approximation. Positive and negative settings keep their direction in every
   output color space, luminance is preserved exactly, and the rotation reaches
-  the advertised 23 degrees instead of 46. Edits that set this slider to a
-  nonzero value will render differently.
+  the advertised 23 degrees instead of 46. The effect now fades in with the
+  tone-mapped luminance, from moderate highlights to clipping, so it covers
+  the upper highlights instead of only the pixels just below white, and deep
+  shadows no longer rotate. Edits that set this slider to a nonzero value will
+  render differently.
 
 ## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
 
