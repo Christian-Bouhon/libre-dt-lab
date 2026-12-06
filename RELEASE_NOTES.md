@@ -29,6 +29,9 @@
   the upper highlights instead of only the pixels just below white, and deep
   shadows no longer rotate. Edits that set this slider to a nonzero value will
   render differently.
+- 3DCF's highlight detail recovery now runs on the GPU. The OpenCL path
+  rejected its own working images and silently fell back to the CPU, so
+  exports with detail recovery enabled were much slower than they should be.
 
 ## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
 
