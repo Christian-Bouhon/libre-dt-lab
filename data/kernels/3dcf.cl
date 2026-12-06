@@ -366,17 +366,18 @@ static inline void st_chroma_contrast_sigmoid(
 }
 
 /* Highlight hue rotation applied in CIE xz, around the white point and at
- * constant Y. Mirrors st_hl_hue_rotate_xz() in src/iop/3dcf.c. */
+ * constant Y. Mirrors st_hl_hue_rotate_xz() in src/iop/3dcf.c, including the
+ * luminance gate and the triangle-edge-only guard. */
 #define ST_HL_ROTATION_MAX 0.4f
+#define ST_HL_ROTATION_LO 0.55f
+#define ST_HL_ROTATION_HI 0.95f
 
 static inline void st_hl_hue_rotate_xz(
   float *x_tm, float *z_tm, const float y_tm,
-  const float y_abs, const float exposure_factor,
   const float white_x_ratio, const float white_z_ratio,
-  const float rotation, const float *spectral_boundary)
+  const float rotation)
 {
   if(rotation == 0.0f || y_tm <= 0.0f) return;
-  if(!spectral_boundary) return;
   if(!isfinite(*x_tm) || !isfinite(*z_tm)) return;
 
   const float sum = *x_tm + y_tm + *z_tm;
@@ -394,10 +395,12 @@ static inline void st_hl_hue_rotate_xz(
   const float chroma = sqrt(dx * dx + dz * dz);
   if(!(chroma > 1e-6f)) return;
 
-  const float y_exposed = y_abs * exposure_factor;
-  if(!(y_exposed > 1e-10f)) return;
-  const float compression = fmin(y_tm / y_exposed, 1.0f);
-  const float weight = sqrt(fmax(1.0f - compression, 0.0f));
+  const float t = fmin(fmax((y_tm - ST_HL_ROTATION_LO)
+                            / (ST_HL_ROTATION_HI - ST_HL_ROTATION_LO), 0.0f),
+                       1.0f);
+  const float weight = t * t * (3.0f - 2.0f * t);
+  if(weight <= 0.0f) return;
+
   const float angle = rotation * ST_HL_ROTATION_MAX * weight;
   const float ca = cos(angle);
   const float sa = sin(angle);
@@ -406,34 +409,19 @@ static inline void st_hl_hue_rotate_xz(
   float dx_rot = dx * ca - dz * sa;
   float dz_rot = dx * sa + dz * ca;
 
-  const float angle_deg = atan2(dz_rot, dx_rot) * (180.0f / M_PI_F);
-  float angle_wrapped = angle_deg;
-  if(angle_wrapped < 0.0f) angle_wrapped += 360.0f;
-  if(angle_wrapped >= 360.0f) angle_wrapped -= 360.0f;
-  const int bin = (int)angle_wrapped;
-  const int next = (bin + 1) % 360;
-  const float frac = angle_wrapped - (float)bin;
-  const float max_ref = spectral_boundary[bin]
-                      + frac * (spectral_boundary[next] - spectral_boundary[bin]);
-  if(!(max_ref > 0.0f)) return;
-
-  /* Continuous radial guard: an in-locus color keeps its chroma, an excursion
-   * is scaled back to the boundary at the rotated hue. The triangle edge
-   * x+z=1 is the absolute limit (y=0), so the cap also keeps the rotated
-   * chroma inside the triangle. */
+  /* Triangle-edge guard: the rotated chroma may not cross x+z=1, where y
+   * would reach zero. The cap is a no-op for in-gamut colors. */
   const float y_white = 1.0f - white_cie_x - white_cie_z;
   const float dir_sum = (dx_rot + dz_rot) / chroma;
-  float max_dist = max_ref;
   if(dir_sum > 0.0f)
   {
-    const float triangle_dist = 0.999f * y_white / dir_sum;
-    if(triangle_dist < max_dist) max_dist = triangle_dist;
-  }
-  if(chroma > max_dist)
-  {
-    const float scale = max_dist / chroma;
-    dx_rot *= scale;
-    dz_rot *= scale;
+    const float max_dist = 0.999f * y_white / dir_sum;
+    if(chroma > max_dist)
+    {
+      const float scale = max_dist / chroma;
+      dx_rot *= scale;
+      dz_rot *= scale;
+    }
   }
 
   const float x_new = white_cie_x + dx_rot;
@@ -582,9 +570,8 @@ static inline float3 st_pipeline_eval(float3 rgb_in, const dt_st_cl_params_t *p)
   if(!p->monochrome)
   {
     st_hl_hue_rotate_xz(&x_tm, &z_tm, y_tm,
-                        y_abs, p->exposure_factor,
                         p->white_chroma_x, p->white_chroma_z,
-                        p->hl_rotation, p->spectral_boundary);
+                        p->hl_rotation);
   }
 
   /* Step 6: spectral gamut roll-off */

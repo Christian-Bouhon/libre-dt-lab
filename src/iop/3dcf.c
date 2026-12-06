@@ -1641,23 +1641,33 @@ static inline void st_chroma_contrast_sigmoid(
 }
 
 /* Highlight hue rotation applied in CIE xz, around the white point and at
-   constant Y. The rotation angle follows the SSTS compression ratio, as the
-   old RGB Abney approximation did, but rotating the chromaticity vector keeps
-   the hue shift independent of the output color space and preserves Y exactly.
-   The rotated radius is clamped to the spectral boundary and to the y=0 edge
-   of the CIE triangle, so an excursion is compressed instead of rejecting the
-   rotation. Without a boundary there is nothing to clamp against, so no
-   rotation is applied at all. */
+   constant Y. Rotating the chromaticity vector keeps the hue shift
+   independent of the output color space and preserves Y exactly.
+
+   The rotation fades in with the tone-mapped luminance, from
+   ST_HL_ROTATION_LO to ST_HL_ROTATION_HI, so it starts in moderate
+   highlights and reaches full strength at clipping. The smoothstep has zero
+   slope at both ends, so the onset and the plateau show no visible contour.
+   A weight tied to the compression ratio cannot do this: y_tm / y_exposed is
+   clamped at 1 over the whole midtone range, so the rotation stayed at zero
+   until scene white and then ramped inside the last few percent of the
+   output range. It also peaked in the toe, where the tone curve lifts the
+   scene value, and rotated deep shadows.
+
+   The rotated radius is capped at the y=0 edge of the CIE triangle, and only
+   there: a chroma that leaves the spectral locus is left to the soft
+   st_spectral_gamut() roll-off that follows, so the two stages do not stack
+   two knees. */
 #define ST_HL_ROTATION_MAX 0.4f
+#define ST_HL_ROTATION_LO 0.55f
+#define ST_HL_ROTATION_HI 0.95f
 
 static inline void st_hl_hue_rotate_xz(
   float *x_tm, float *z_tm, const float y_tm,
-  const float y_abs, const float exposure_factor,
   const float white_x_ratio, const float white_z_ratio,
-  const float rotation, const float *spectral_boundary)
+  const float rotation)
 {
   if(rotation == 0.0f || y_tm <= 0.0f) return;
-  if(!spectral_boundary) return;
   if(!isfinite(*x_tm) || !isfinite(*z_tm)) return;
 
   const float sum = *x_tm + y_tm + *z_tm;
@@ -1675,10 +1685,12 @@ static inline void st_hl_hue_rotate_xz(
   const float chroma = sqrtf(dx * dx + dz * dz);
   if(!(chroma > 1e-6f)) return;
 
-  const float y_exposed = y_abs * exposure_factor;
-  if(!(y_exposed > 1e-10f)) return;
-  const float compression = fminf(y_tm / y_exposed, 1.0f);
-  const float weight = sqrtf(fmaxf(1.0f - compression, 0.0f));
+  const float t = fminf(fmaxf((y_tm - ST_HL_ROTATION_LO)
+                              / (ST_HL_ROTATION_HI - ST_HL_ROTATION_LO), 0.0f),
+                        1.0f);
+  const float weight = t * t * (3.0f - 2.0f * t);
+  if(weight <= 0.0f) return;
+
   const float angle = rotation * ST_HL_ROTATION_MAX * weight;
   const float ca = cosf(angle);
   const float sa = sinf(angle);
@@ -1687,34 +1699,19 @@ static inline void st_hl_hue_rotate_xz(
   float dx_rot = dx * ca - dz * sa;
   float dz_rot = dx * sa + dz * ca;
 
-  const float angle_deg = atan2f(dz_rot, dx_rot) * (180.0f / (float)M_PI);
-  float angle_wrapped = angle_deg;
-  if(angle_wrapped < 0.0f) angle_wrapped += 360.0f;
-  if(angle_wrapped >= 360.0f) angle_wrapped -= 360.0f;
-  const int bin = (int)angle_wrapped;
-  const int next = (bin + 1) % 360;
-  const float frac = angle_wrapped - (float)bin;
-  const float max_ref = spectral_boundary[bin]
-                      + frac * (spectral_boundary[next] - spectral_boundary[bin]);
-  if(!(max_ref > 0.0f)) return;
-
-  /* Continuous radial guard: an in-locus color keeps its chroma, an excursion
-     is scaled back to the boundary at the rotated hue. The triangle edge
-     x+z=1 is the absolute limit (y=0), so the cap also keeps the rotated
-     chroma inside the triangle. */
+  /* Triangle-edge guard: the rotated chroma may not cross x+z=1, where y
+     would reach zero. The cap is a no-op for in-gamut colors. */
   const float y_white = 1.0f - white_cie_x - white_cie_z;
   const float dir_sum = (dx_rot + dz_rot) / chroma;
-  float max_dist = max_ref;
   if(dir_sum > 0.0f)
   {
-    const float triangle_dist = 0.999f * y_white / dir_sum;
-    if(triangle_dist < max_dist) max_dist = triangle_dist;
-  }
-  if(chroma > max_dist)
-  {
-    const float scale = max_dist / chroma;
-    dx_rot *= scale;
-    dz_rot *= scale;
+    const float max_dist = 0.999f * y_white / dir_sum;
+    if(chroma > max_dist)
+    {
+      const float scale = max_dist / chroma;
+      dx_rot *= scale;
+      dz_rot *= scale;
+    }
   }
 
   const float x_new = white_cie_x + dx_rot;
@@ -1895,9 +1892,8 @@ void dt_st_pipeline_eval(const float rgb_in[3], float rgb_out[3],
   if(!ctx->monochrome)
   {
     st_hl_hue_rotate_xz(&x_tm, &z_tm, y_tm,
-                        y_abs, ctx->exposure_factor,
                         ctx->white_chroma_x, ctx->white_chroma_z,
-                        ctx->hl_rotation, ctx->spectral_boundary);
+                        ctx->hl_rotation);
   }
 
   /* Step 6: Spectral gamut — film-like chromaticity roll-off in CIE xy */
@@ -4541,11 +4537,11 @@ void gui_init(dt_iop_module_t *self)
   dt_bauhaus_slider_set_format(g->hl_hue_shift, " %");
   dt_bauhaus_slider_set_digits(g->hl_hue_shift, 0);
   gtk_widget_set_tooltip_text(g->hl_hue_shift,
-    _("highlight hue rotation in CIE xz, tied to the SSTS compression ratio. \n"
+    _("highlight hue rotation in CIE xz, tied to the tone-mapped luminance. \n"
       "Positive rotates toward cool (blue), negative toward warm (salmon). \n"
-      "Ramps up with the square root of the tone-curve compression, so the effect \n"
-      "is strongest on clipped highlights and fades out where the output follows \n"
-      "the input. Independent of highlight roll-off."));
+      "Fades in smoothly from moderate highlights to clipping, so shadows and \n"
+      "midtones stay untouched and clipped highlights get the full angle. \n"
+      "Independent of highlight roll-off."));
 
   /* Apply the initial show/hide for the lock-dependent chroma widgets. */
   _chroma_set_visibility(self, g->chroma_linked);
