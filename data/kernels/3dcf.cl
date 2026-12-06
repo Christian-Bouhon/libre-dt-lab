@@ -365,6 +365,87 @@ static inline void st_chroma_contrast_sigmoid(
   }
 }
 
+/* Highlight hue rotation applied in CIE xz, around the white point and at
+ * constant Y. Mirrors st_hl_hue_rotate_xz() in src/iop/3dcf.c. */
+#define ST_HL_ROTATION_MAX 0.4f
+
+static inline void st_hl_hue_rotate_xz(
+  float *x_tm, float *z_tm, const float y_tm,
+  const float y_abs, const float exposure_factor,
+  const float white_x_ratio, const float white_z_ratio,
+  const float rotation, const float *spectral_boundary)
+{
+  if(rotation == 0.0f || y_tm <= 0.0f) return;
+  if(!spectral_boundary) return;
+  if(!isfinite(*x_tm) || !isfinite(*z_tm)) return;
+
+  const float sum = *x_tm + y_tm + *z_tm;
+  if(sum <= 0.0f) return;
+  const float cie_x = *x_tm / sum;
+  const float cie_z = *z_tm / sum;
+
+  const float wy = 1.0f;
+  const float wsum = white_x_ratio + wy + white_z_ratio;
+  const float white_cie_x = white_x_ratio / wsum;
+  const float white_cie_z = white_z_ratio / wsum;
+
+  const float dx = cie_x - white_cie_x;
+  const float dz = cie_z - white_cie_z;
+  const float chroma = sqrt(dx * dx + dz * dz);
+  if(!(chroma > 1e-6f)) return;
+
+  const float y_exposed = y_abs * exposure_factor;
+  if(!(y_exposed > 1e-10f)) return;
+  const float compression = fmin(y_tm / y_exposed, 1.0f);
+  const float weight = sqrt(fmax(1.0f - compression, 0.0f));
+  const float angle = rotation * ST_HL_ROTATION_MAX * weight;
+  const float ca = cos(angle);
+  const float sa = sin(angle);
+  if(!isfinite(ca) || !isfinite(sa)) return;
+
+  float dx_rot = dx * ca - dz * sa;
+  float dz_rot = dx * sa + dz * ca;
+
+  const float angle_deg = atan2(dz_rot, dx_rot) * (180.0f / M_PI_F);
+  float angle_wrapped = angle_deg;
+  if(angle_wrapped < 0.0f) angle_wrapped += 360.0f;
+  if(angle_wrapped >= 360.0f) angle_wrapped -= 360.0f;
+  const int bin = (int)angle_wrapped;
+  const int next = (bin + 1) % 360;
+  const float frac = angle_wrapped - (float)bin;
+  const float max_ref = spectral_boundary[bin]
+                      + frac * (spectral_boundary[next] - spectral_boundary[bin]);
+  if(!(max_ref > 0.0f)) return;
+
+  /* Continuous radial guard: an in-locus color keeps its chroma, an excursion
+   * is scaled back to the boundary at the rotated hue. The triangle edge
+   * x+z=1 is the absolute limit (y=0), so the cap also keeps the rotated
+   * chroma inside the triangle. */
+  const float y_white = 1.0f - white_cie_x - white_cie_z;
+  const float dir_sum = (dx_rot + dz_rot) / chroma;
+  float max_dist = max_ref;
+  if(dir_sum > 0.0f)
+  {
+    const float triangle_dist = 0.999f * y_white / dir_sum;
+    if(triangle_dist < max_dist) max_dist = triangle_dist;
+  }
+  if(chroma > max_dist)
+  {
+    const float scale = max_dist / chroma;
+    dx_rot *= scale;
+    dz_rot *= scale;
+  }
+
+  const float x_new = white_cie_x + dx_rot;
+  const float z_new = white_cie_z + dz_rot;
+  const float y_new = 1.0f - x_new - z_new;
+  if(!(y_new > 0.0f)) return;
+
+  const float scale_y = y_tm / y_new;
+  *x_tm = x_new * scale_y;
+  *z_tm = z_new * scale_y;
+}
+
 static inline void st_spectral_gamut(float *x_tm, float *z_tm, const float y_tm,
                                      const float white_x_ratio, const float white_z_ratio,
                                      const float knee, const float steepness,
@@ -497,6 +578,15 @@ static inline float3 st_pipeline_eval(float3 rgb_in, const dt_st_cl_params_t *p)
                               p->chroma_z_r05,
                               p->spectral_boundary);
 
+  /* Step 5c: highlight hue rotation in CIE xz */
+  if(!p->monochrome)
+  {
+    st_hl_hue_rotate_xz(&x_tm, &z_tm, y_tm,
+                        y_abs, p->exposure_factor,
+                        p->white_chroma_x, p->white_chroma_z,
+                        p->hl_rotation, p->spectral_boundary);
+  }
+
   /* Step 6: spectral gamut roll-off */
   st_spectral_gamut(&x_tm, &z_tm, y_tm,
                     p->white_chroma_x, p->white_chroma_z,
@@ -547,51 +637,6 @@ static inline float3 st_pipeline_eval(float3 rgb_in, const dt_st_cl_params_t *p)
   /* Step 8: Film-print highlight desaturation toward white */
   {
     const float y_exposed = y_abs * p->exposure_factor;
-    float hl_weight = 0.0f;
-
-    /* Abney hue rotation tied to SSTS compression ratio: weight ramps up
-       as soon as compression begins (progressive onset, midtones still 0
-       since pow(0, .5) = 0) to 1 at full compression; hl_hue_shift controls
-       only the angle (max 0.4 rad). */
-    if(p->hl_rotation != 0.0f && y_abs > 1e-10f)
-    {
-      const float compression = fmin(y_tm / (y_abs * p->exposure_factor), 1.0f);
-      const float comp_factor = 1.0f - compression;
-      hl_weight = pow(comp_factor, 0.5f);
-      const float max_angle = 0.8f; //CB
-      const float angle = p->hl_rotation * max_angle * hl_weight;
-      const float ca = cos(angle);
-      const float sa = sin(angle);
-      if(isfinite(ca) && isfinite(sa))
-      {
-        const float lc0 = p->luma_coeff[0], lc1 = p->luma_coeff[1], lc2 = p->luma_coeff[2];
-        const float y = lc0 * rgb.x + lc1 * rgb.y + lc2 * rgb.z;
-        const float u = rgb.x - y;
-        const float v = rgb.z - y;
-        const float ur = u * ca - v * sa;
-        const float vr = u * sa + v * ca;
-
-        /* Chroma clamp: scale uv to keep rotated RGB in [0,1] */
-        {
-          float t = 1.0f;
-          if(ur > 0.0f) t = fmin(t, (1.0f - y) / ur);
-          if(ur < 0.0f) t = fmin(t, -y / ur);
-          if(vr > 0.0f) t = fmin(t, (1.0f - y) / vr);
-          if(vr < 0.0f) t = fmin(t, -y / vr);
-          if(lc1 != 0.0f)
-          {
-            const float g_d = -(lc0 * ur + lc2 * vr) / lc1;
-            if(g_d > 0.0f) t = fmin(t, (1.0f - y) / g_d);
-            if(g_d < 0.0f) t = fmin(t, -y / g_d);
-          }
-          t = fmax(t, 0.0f);
-          rgb.x = y + t * ur;
-          rgb.z = y + t * vr;
-          if(lc1 != 0.0f)
-            rgb.y = y - (lc0 / lc1) * t * ur - (lc2 / lc1) * t * vr;
-        }
-      }
-    }
 
     const float w = st_desat_weight(y_exposed, p->hl_desat, p->hl_desat_threshold);
     if(w > 0.0f && isfinite(w))

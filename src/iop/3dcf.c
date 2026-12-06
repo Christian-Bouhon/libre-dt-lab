@@ -1640,6 +1640,93 @@ static inline void st_chroma_contrast_sigmoid(
   }
 }
 
+/* Highlight hue rotation applied in CIE xz, around the white point and at
+   constant Y. The rotation angle follows the SSTS compression ratio, as the
+   old RGB Abney approximation did, but rotating the chromaticity vector keeps
+   the hue shift independent of the output color space and preserves Y exactly.
+   The rotated radius is clamped to the spectral boundary and to the y=0 edge
+   of the CIE triangle, so an excursion is compressed instead of rejecting the
+   rotation. Without a boundary there is nothing to clamp against, so no
+   rotation is applied at all. */
+#define ST_HL_ROTATION_MAX 0.4f
+
+static inline void st_hl_hue_rotate_xz(
+  float *x_tm, float *z_tm, const float y_tm,
+  const float y_abs, const float exposure_factor,
+  const float white_x_ratio, const float white_z_ratio,
+  const float rotation, const float *spectral_boundary)
+{
+  if(rotation == 0.0f || y_tm <= 0.0f) return;
+  if(!spectral_boundary) return;
+  if(!isfinite(*x_tm) || !isfinite(*z_tm)) return;
+
+  const float sum = *x_tm + y_tm + *z_tm;
+  if(sum <= 0.0f) return;
+  const float cie_x = *x_tm / sum;
+  const float cie_z = *z_tm / sum;
+
+  const float wy = 1.0f;
+  const float wsum = white_x_ratio + wy + white_z_ratio;
+  const float white_cie_x = white_x_ratio / wsum;
+  const float white_cie_z = white_z_ratio / wsum;
+
+  const float dx = cie_x - white_cie_x;
+  const float dz = cie_z - white_cie_z;
+  const float chroma = sqrtf(dx * dx + dz * dz);
+  if(!(chroma > 1e-6f)) return;
+
+  const float y_exposed = y_abs * exposure_factor;
+  if(!(y_exposed > 1e-10f)) return;
+  const float compression = fminf(y_tm / y_exposed, 1.0f);
+  const float weight = sqrtf(fmaxf(1.0f - compression, 0.0f));
+  const float angle = rotation * ST_HL_ROTATION_MAX * weight;
+  const float ca = cosf(angle);
+  const float sa = sinf(angle);
+  if(!isfinite(ca) || !isfinite(sa)) return;
+
+  float dx_rot = dx * ca - dz * sa;
+  float dz_rot = dx * sa + dz * ca;
+
+  const float angle_deg = atan2f(dz_rot, dx_rot) * (180.0f / (float)M_PI);
+  float angle_wrapped = angle_deg;
+  if(angle_wrapped < 0.0f) angle_wrapped += 360.0f;
+  if(angle_wrapped >= 360.0f) angle_wrapped -= 360.0f;
+  const int bin = (int)angle_wrapped;
+  const int next = (bin + 1) % 360;
+  const float frac = angle_wrapped - (float)bin;
+  const float max_ref = spectral_boundary[bin]
+                      + frac * (spectral_boundary[next] - spectral_boundary[bin]);
+  if(!(max_ref > 0.0f)) return;
+
+  /* Continuous radial guard: an in-locus color keeps its chroma, an excursion
+     is scaled back to the boundary at the rotated hue. The triangle edge
+     x+z=1 is the absolute limit (y=0), so the cap also keeps the rotated
+     chroma inside the triangle. */
+  const float y_white = 1.0f - white_cie_x - white_cie_z;
+  const float dir_sum = (dx_rot + dz_rot) / chroma;
+  float max_dist = max_ref;
+  if(dir_sum > 0.0f)
+  {
+    const float triangle_dist = 0.999f * y_white / dir_sum;
+    if(triangle_dist < max_dist) max_dist = triangle_dist;
+  }
+  if(chroma > max_dist)
+  {
+    const float scale = max_dist / chroma;
+    dx_rot *= scale;
+    dz_rot *= scale;
+  }
+
+  const float x_new = white_cie_x + dx_rot;
+  const float z_new = white_cie_z + dz_rot;
+  const float y_new = 1.0f - x_new - z_new;
+  if(!(y_new > 0.0f)) return;
+
+  const float scale_y = y_tm / y_new;
+  *x_tm = x_new * scale_y;
+  *z_tm = z_new * scale_y;
+}
+
 static inline void st_spectral_gamut(
   float *x_tm, float *z_tm, float y_tm,
   const float white_x_ratio, const float white_z_ratio,
@@ -1747,6 +1834,7 @@ static inline void st_spectral_gamut(
    4. Mid-tone gamma adjustment
    5. Chromaticity ratio scaling: x = ratio * Y
    5b. Chroma contrast: independent sigmoid on CIE-xz offset from white (X/Z only)
+   5c. Highlight hue rotation: CIE-xz rotation around white (skipped by monochrome)
    6. Spectral gamut: film-like chromaticity roll-off in CIE xy
    7. XYZ -> output RGB via output matrix
    8. Highlight desaturation (blend toward achromatic luma)
@@ -1801,6 +1889,16 @@ void dt_st_pipeline_eval(const float rgb_in[3], float rgb_out[3],
                               ctx->chroma_z_sig0, ctx->chroma_z_inv_range,
                               ctx->chroma_z_r05,
                               ctx->spectral_boundary);
+
+  /* Step 5c: Highlight hue rotation — CIE-xz rotation around the white point,
+     skipped by the monochrome look which discards chroma afterwards. */
+  if(!ctx->monochrome)
+  {
+    st_hl_hue_rotate_xz(&x_tm, &z_tm, y_tm,
+                        y_abs, ctx->exposure_factor,
+                        ctx->white_chroma_x, ctx->white_chroma_z,
+                        ctx->hl_rotation, ctx->spectral_boundary);
+  }
 
   /* Step 6: Spectral gamut — film-like chromaticity roll-off in CIE xy */
   st_spectral_gamut(&x_tm, &z_tm, y_tm,
@@ -1861,54 +1959,7 @@ void dt_st_pipeline_eval(const float rgb_in[3], float rgb_out[3],
 
   /* Step 8: Film-print highlight desaturation toward white */
   {
-    /* Abney hue rotation tied to SSTS compression ratio. weight = pow(comp_factor, 0.5)
-       ramps up as soon as compression begins (progressive onset, midtones still 0
-       since pow(0, .5) = 0) up to 1 at full compression (clipped highlights):
-       midtones/shadows are never touched while the rotation stays clearly visible
-       on highlights. hl_hue_shift controls only the rotation angle:
-       angle = hl_hue_shift * max_angle * weight
-       (max_angle = 0.4 rad). */
     const float y_exposed = y_abs * ctx->exposure_factor;
-    float hl_weight = 0.0f;
-    if(ctx->hl_rotation != 0.0f && y_abs > 1e-10f)
-    {
-      const float compression = fminf(y_tm / (y_abs * ctx->exposure_factor), 1.0f);
-      const float comp_factor = 1.0f - compression;
-      hl_weight = powf(comp_factor, 0.5f);
-      const float max_angle = 0.8f; //CB
-      const float angle = ctx->hl_rotation * max_angle * hl_weight;
-      const float ca = cosf(angle);
-      const float sa = sinf(angle);
-      if(isfinite(ca) && isfinite(sa))
-      {
-        const float *lc = ctx->luma_coeff;
-        const float y = lc[0] * rgb[0] + lc[1] * rgb[1] + lc[2] * rgb[2];
-        float u = rgb[0] - y;
-        float v = rgb[2] - y;
-        const float ur = u * ca - v * sa;
-        const float vr = u * sa + v * ca;
-
-        /* Chroma clamp: scale uv to keep rotated RGB in [0,1] */
-        {
-          float t = 1.0f;
-          if(ur > 0.0f) t = fminf(t, (1.0f - y) / ur);
-          if(ur < 0.0f) t = fminf(t, -y / ur);
-          if(vr > 0.0f) t = fminf(t, (1.0f - y) / vr);
-          if(vr < 0.0f) t = fminf(t, -y / vr);
-          if(lc[1] != 0.0f)
-          {
-            const float g_d = -(lc[0] * ur + lc[2] * vr) / lc[1];
-            if(g_d > 0.0f) t = fminf(t, (1.0f - y) / g_d);
-            if(g_d < 0.0f) t = fminf(t, -y / g_d);
-          }
-          t = fmaxf(t, 0.0f);
-          rgb[0] = y + t * ur;
-          rgb[2] = y + t * vr;
-          if(lc[1] != 0.0f)
-            rgb[1] = y - (lc[0] / lc[1]) * t * ur - (lc[2] / lc[1]) * t * vr;
-        }
-      }
-    }
 
     const float w = st_desat_weight(y_exposed, ctx->hl_desat, ctx->hl_desat_threshold);
     if(w > 0.0f && isfinite(w))
@@ -4484,17 +4535,17 @@ void gui_init(dt_iop_module_t *self)
       "warm (red) X and cool (blue) Z filter responses, brightening green tones \n"
       "while darkening red and blue. 0 % = off (neutral panchromatic grey)."));
 
-  /* Abney rotation, kept at the very bottom of the color section. */
+  /* Highlight hue rotation, kept at the very bottom of the color section. */
   g->hl_hue_shift = dt_bauhaus_slider_from_params(self, "hl_hue_shift");
   dt_bauhaus_slider_set_factor(g->hl_hue_shift, 100.0f);
   dt_bauhaus_slider_set_format(g->hl_hue_shift, " %");
   dt_bauhaus_slider_set_digits(g->hl_hue_shift, 0);
   gtk_widget_set_tooltip_text(g->hl_hue_shift,
-    _("Abney rotation in highlights, tied to the SSTS compression ratio. \n"
+    _("highlight hue rotation in CIE xz, tied to the SSTS compression ratio. \n"
       "Positive rotates toward cool (blue), negative toward warm (salmon). \n"
-      "Ramps up progressively as highlights compress (power 0.6), up to ~23 deg \n"
-      "on clipped highlights; midtones and shadows stay untouched. \n"
-      "Independent of highlight roll-off."));
+      "Ramps up with the square root of the tone-curve compression, so the effect \n"
+      "is strongest on clipped highlights and fades out where the output follows \n"
+      "the input. Independent of highlight roll-off."));
 
   /* Apply the initial show/hide for the lock-dependent chroma widgets. */
   _chroma_set_visibility(self, g->chroma_linked);
