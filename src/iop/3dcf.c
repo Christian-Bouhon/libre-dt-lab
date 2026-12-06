@@ -325,13 +325,17 @@ typedef struct dt_iop_3dcf_gui_data_t
   GtkWidget *hl_detail_recovery;
   GtkWidget *gamut_knee;
   GtkWidget *gamut_steepness;
-  dt_gui_collapsible_section_t advanced_section;
   GtkWidget *color_space;
   GtkWidget *color_look;
   GtkWidget *look_opacity;
   gboolean chroma_linked;
   gboolean chroma_syncing;
+  /* Set once gui_update() has restored/reset the tab, so the switch-page
+     signals emitted while the notebook is first shown do not overwrite the
+     remembered page before it has been read. */
+  gboolean tabs_ready;
   GtkDrawingArea *graph;
+  GtkNotebook *notebook;
   GtkAllocation allocation;
   PangoRectangle ink;
   GtkStyleContext *context;
@@ -3491,6 +3495,27 @@ void gui_update(dt_iop_module_t *self)
     g->picked_grey_y_last_applied = 0.0f;
     /* The X/Z lock is a GUI preference, kept across image changes. */
     dt_iop_color_picker_reset(self, TRUE);
+    if(g->notebook)
+    {
+      /* First gui_update() after gui_init(): restore the tab saved for this
+         image. Later calls mean the photo changed, so start on tone. */
+      if(g->last_imgid == NO_IMGID)
+      {
+        int page = dt_conf_get_int("plugins/darkroom/3dcf/gui_page");
+        const int saved_imgid = dt_conf_get_int("plugins/darkroom/3dcf/gui_page_imgid");
+        if(saved_imgid != (int)current_imgid || page < 0
+           || page >= gtk_notebook_get_n_pages(g->notebook))
+          page = 0;
+        gtk_notebook_set_current_page(g->notebook, page);
+      }
+      else
+        gtk_notebook_set_current_page(g->notebook, 0);
+
+      dt_conf_set_int("plugins/darkroom/3dcf/gui_page",
+                      gtk_notebook_get_current_page(g->notebook));
+      dt_conf_set_int("plugins/darkroom/3dcf/gui_page_imgid", (int)current_imgid);
+      g->tabs_ready = TRUE;
+    }
     g->last_imgid = current_imgid;
   }
 
@@ -4286,6 +4311,21 @@ static void _chroma_reset_clicked(GtkWidget *quad, dt_iop_module_t *self)
   dt_dev_add_history_item(darktable.develop, self, TRUE);
 }
 
+/* Remember the active tab with the image it belongs to. gui_update() restores
+   it only for the same image and resets it when the displayed photo changes,
+   so every new photo starts on the tone tab. */
+static void _tab_changed(GtkNotebook *notebook, GtkWidget *page, guint page_num,
+                         dt_iop_module_t *self)
+{
+  (void)notebook;
+  (void)page;
+  dt_iop_3dcf_gui_data_t *g = self->gui_data;
+  if(!g || !g->tabs_ready) return;
+  const dt_imgid_t imgid = self->dev ? self->dev->image_storage.id : NO_IMGID;
+  dt_conf_set_int("plugins/darkroom/3dcf/gui_page", (int)page_num);
+  dt_conf_set_int("plugins/darkroom/3dcf/gui_page_imgid", (int)imgid);
+}
+
 void gui_init(dt_iop_module_t *self)
 {
   dt_iop_3dcf_gui_data_t *g = IOP_GUI_ALLOC(3dcf);
@@ -4307,8 +4347,13 @@ void gui_init(dt_iop_module_t *self)
     _("3DC Film curve: scene luminance (X) vs display output (Y)"));
   gtk_box_pack_start(GTK_BOX(main_vbox), GTK_WIDGET(g->graph), TRUE, TRUE, 0);
 
-  /* === TONE section === */
-  dt_gui_box_add(GTK_BOX(main_vbox), dt_ui_section_label_new(C_("section", "tone")));
+  /* === Tabs === */
+  static dt_action_def_t notebook_def = { };
+  g->notebook = dt_ui_notebook_new(&notebook_def);
+  dt_gui_box_add(main_vbox, GTK_WIDGET(g->notebook));
+
+  /* Page: tone */
+  self->widget = dt_ui_notebook_page(g->notebook, N_("tone"), NULL);
 
   /* Preset combobox and live picker, in the SAME widget: the scene
      measurements (exposure, peak_luminance, pivot) are identical whatever
@@ -4341,7 +4386,7 @@ void gui_init(dt_iop_module_t *self)
       "Useful on wide dynamic range scenes, where the automatic estimate\n"
       "can be pulled off by large bright or dark areas."));
   g_signal_connect(G_OBJECT(g->auto_mode_combo), "value-changed", G_CALLBACK(_auto_mode_changed), self);
-  dt_gui_box_add(main_vbox, g->auto_mode_combo);
+  dt_gui_box_add(self->widget, g->auto_mode_combo);
 
   g->input_exposure = dt_bauhaus_slider_from_params(self, "input_exposure");
   dt_bauhaus_slider_set_format(g->input_exposure, _(" EV"));
@@ -4413,8 +4458,8 @@ void gui_init(dt_iop_module_t *self)
       "Moving to the right (+100%) brightens the image, \n"
       "moving to the left (-100%) darkens it."));
 
-  /* === COLOR section === */
-  dt_gui_box_add(GTK_BOX(main_vbox), dt_ui_section_label_new(C_("section", "color")));
+  /* Page: colors */
+  self->widget = dt_ui_notebook_page(g->notebook, N_("colors"), NULL);
 
   g->color_look = dt_bauhaus_combobox_from_params(self, "color_look");
   gtk_widget_set_tooltip_text(g->color_look, _("Apply a color style to the image."));
@@ -4502,7 +4547,7 @@ void gui_init(dt_iop_module_t *self)
   dt_bauhaus_widget_set_quad(g->chroma_balance, self, dtgtk_cairo_paint_reset,
                              FALSE, _chroma_reset_clicked,
                              _("Reset the X/Z chroma sliders (contrast and pivot) to their default values."));
-  dt_gui_box_add(main_vbox, g->chroma_balance);
+  dt_gui_box_add(self->widget, g->chroma_balance);
 
   g->chroma_z_contrast = dt_bauhaus_slider_from_params(self, "chroma_z_contrast");
   /* Display as a percentage of the axis' chroma range (see chroma_x_contrast). */
@@ -4540,7 +4585,8 @@ void gui_init(dt_iop_module_t *self)
       "warm (red) X and cool (blue) Z filter responses, brightening green tones \n"
       "while darkening red and blue. 0 % = off (neutral panchromatic grey)."));
 
-  /* Highlight hue rotation, kept at the very bottom of the color section. */
+  /* Highlight controls, at the end of the colors tab with no section label:
+     hue rotation, then the roll-off and its threshold. */
   g->hl_hue_shift = dt_bauhaus_slider_from_params(self, "hl_hue_shift");
   dt_bauhaus_slider_set_factor(g->hl_hue_shift, 100.0f);
   dt_bauhaus_slider_set_format(g->hl_hue_shift, " %");
@@ -4551,21 +4597,6 @@ void gui_init(dt_iop_module_t *self)
       "Fades in smoothly from moderate highlights to clipping, so shadows and \n"
       "midtones stay untouched and clipped highlights get the full angle. \n"
       "Independent of highlight roll-off."));
-
-  /* Apply the initial show/hide for the lock-dependent chroma widgets. */
-  _chroma_set_visibility(self, g->chroma_linked);
-
-  /* === Advanced section === */
-  dt_gui_new_collapsible_section(&g->advanced_section,
-                                 "plugins/darkroom/3dcf/expand_advanced",
-                                 _("advanced"),
-                                 GTK_BOX(main_vbox),
-                                 DT_ACTION(self));
-
-  self->widget = GTK_WIDGET(g->advanced_section.container);
-
-  /* highlights sub-group */
-  dt_gui_box_add(GTK_BOX(self->widget), dt_ui_section_label_new(C_("section", "highlights")));
 
   g->hl_desaturation = dt_bauhaus_slider_from_params(self, "hl_desaturation");
   dt_bauhaus_slider_set_factor(g->hl_desaturation, 100.0f);
@@ -4582,6 +4613,14 @@ void gui_init(dt_iop_module_t *self)
   gtk_widget_set_tooltip_text(g->hl_desat_threshold,
     _("Luminance threshold at which highlight desaturation begins. \n"
       "Lower values desaturate earlier (more protection), higher values preserve saturation longer."));
+
+  /* Apply the initial show/hide for the lock-dependent chroma widgets. */
+  _chroma_set_visibility(self, g->chroma_linked);
+
+  /* Page: advanced */
+  self->widget = dt_ui_notebook_page(g->notebook, N_("advanced"), NULL);
+
+  dt_gui_box_add(GTK_BOX(self->widget), dt_ui_section_label_new(_("detail recovery")));
 
   g->hl_detail_recovery = dt_bauhaus_slider_from_params(self, "hl_detail_recovery");
   dt_bauhaus_slider_set_factor(g->hl_detail_recovery, 100.0f);
@@ -4622,6 +4661,14 @@ void gui_init(dt_iop_module_t *self)
   self->so->gui_post_expose = gui_post_expose;
   dt_preview_data_alloc(&g->pd, self);
   g->pd.components = 3;
+
+  /* Show the tone page until gui_update() restores the saved one. The image
+     is not known yet here (gui_init also runs at plugin load), so the restore
+     is done in gui_update() on its first call for the image. */
+  gtk_notebook_set_current_page(g->notebook, 0);
+  g_signal_connect(G_OBJECT(g->notebook), "switch-page",
+                   G_CALLBACK(_tab_changed), self);
+  dt_action_define_iop(self, NULL, N_("page"), GTK_WIDGET(g->notebook), &notebook_def);
 
   self->widget = main_vbox;
 }

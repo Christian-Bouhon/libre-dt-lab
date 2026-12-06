@@ -4375,6 +4375,20 @@
     <longdescription>height of 3DC Film graph in pixels</longdescription>
   </dtconfig>
   <dtconfig>
+    <name>plugins/darkroom/3dcf/gui_page</name>
+    <type>int</type>
+    <default>0</default>
+    <shortdescription>active 3DC Film tab</shortdescription>
+    <longdescription>index of the last active tab in the 3DC Film module</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/darkroom/3dcf/gui_page_imgid</name>
+    <type>int</type>
+    <default>-1</default>
+    <shortdescription>image the 3DC Film tab was last used on</shortdescription>
+    <longdescription>image id the remembered 3DC Film tab refers to, so a new photo starts on the first tab</longdescription>
+  </dtconfig>
+  <dtconfig>
     <name>plugins/darkroom/agx/expand_curve_advanced</name>
     <type>bool</type>
     <default>false</default>
