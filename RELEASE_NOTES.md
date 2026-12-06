@@ -32,6 +32,10 @@
 - 3DCF's highlight detail recovery now runs on the GPU. The OpenCL path
   rejected its own working images and silently fell back to the CPU, so
   exports with detail recovery enabled were much slower than they should be.
+- The 3DCF module is now split into three tabs, tone, colors and advanced,
+  instead of one long panel. The highlight hue rotation, highlight roll-off
+  and desaturation threshold sit at the end of the colors tab. The active tab
+  is remembered for the current photo and resets to tone for a new one.
 
 ## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
 
