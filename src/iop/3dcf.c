@@ -4547,7 +4547,7 @@ void gui_init(dt_iop_module_t *self)
   dt_bauhaus_slider_set_digits(g->hl_hue_shift, 0);
   gtk_widget_set_tooltip_text(g->hl_hue_shift,
     _("highlight hue rotation in CIE xz, tied to the tone-mapped luminance. \n"
-      "Positive rotates toward cool (blue), negative toward warm (salmon). \n"
+      "Positive rotates toward magenta (cooler), negative toward yellow (warmer). \n"
       "Fades in smoothly from moderate highlights to clipping, so shadows and \n"
       "midtones stay untouched and clipped highlights get the full angle. \n"
       "Independent of highlight roll-off."));
