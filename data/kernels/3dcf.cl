@@ -744,7 +744,7 @@ static inline float3 st_pipeline_eval(float3 rgb_in, const dt_st_cl_params_t *p)
 __kernel void kernel_3dcf_extract_lum(
     read_only image2d_t input,
     write_only image2d_t output_sanitized,
-    __global float *dev_lum,
+    write_only image2d_t dev_lum,
     const int width,
     const int height,
     const dt_st_cl_params_t p)
@@ -759,7 +759,7 @@ __kernel void kernel_3dcf_extract_lum(
   const float3 rgb = select(fmax(pixel.xyz, 0.0f), (float3)(0.0f), !isfinite(pixel.xyz));
 
   const float lum = (p.luma_coeff[0] * rgb.x + p.luma_coeff[1] * rgb.y + p.luma_coeff[2] * rgb.z) * p.exposure_factor;
-  dev_lum[y * width + x] = lum;
+  write_imagef(dev_lum, pos, (float4)(lum, 0.0f, 0.0f, 0.0f));
 
   write_imagef(output_sanitized, pos, (float4)(rgb.x * p.exposure_factor, rgb.y * p.exposure_factor, rgb.z * p.exposure_factor, pixel.w));
 }
@@ -770,7 +770,7 @@ __kernel void kernel_3dcf(
     const int width,
     const int height,
     const dt_st_cl_params_t p,
-    __global float *dev_base)
+    read_only image2d_t dev_base)
 {
   const int x = get_global_id(0);
   const int y = get_global_id(1);
@@ -786,7 +786,7 @@ __kernel void kernel_3dcf(
 
   /* Save original luminance for detail recovery (before safety net modifies rgb_in) */
   float lum_orig = 0.0f;
-  if(p.hl_detail_recovery > 0.0f && dev_base != NULL)
+  if(p.hl_detail_recovery > 0.0f)
     lum_orig = (p.luma_coeff[0] * rgb_in.x + p.luma_coeff[1] * rgb_in.y + p.luma_coeff[2] * rgb_in.z) * p.exposure_factor;
 
   /* Pre-pipeline safety net: sigmoid rolloff toward luma-gray.
@@ -826,10 +826,9 @@ __kernel void kernel_3dcf(
   }
 
   /* HL detail recovery: re-inject guided-filter detail with gain compensation */
-  if(p.hl_detail_recovery > 0.0f && dev_base != NULL)
+  if(p.hl_detail_recovery > 0.0f)
   {
-    const int pos_lin = y * width + x;
-    const float base = dev_base[pos_lin];
+    const float base = read_imagef(dev_base, sampleri, pos).x;
     float detail = lum_orig - base;
     {
       const float t = fmin(p.hl_detail_recovery, 1.0f);

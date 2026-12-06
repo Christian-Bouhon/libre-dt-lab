@@ -3080,7 +3080,10 @@ int process_cl(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
 
   cl_int err = CL_SUCCESS;
 
-  /* HL detail recovery: extract luminance, run guided filter on GPU */
+  /* HL detail recovery: extract luminance, run guided filter on GPU.
+     dev_lum and dev_base are single-channel images, not buffers: the guided
+     filter consumes and produces image2d objects, and the two 3dcf kernels
+     read/write them as image2d as well. */
   cl_mem dev_lum = NULL;
   cl_mem dev_base = NULL;
   cl_mem dev_in_sanitized = NULL;
@@ -3116,10 +3119,16 @@ int process_cl(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
     if(err != CL_SUCCESS) goto error;
   }
 
+  /* kernel_3dcf declares dev_base as an image2d; when detail recovery is off
+     it never reads it, so the input image is passed as a valid placeholder
+     instead of allocating a full-size base for nothing. A NULL cl_mem is not
+     a valid image argument. */
+  const cl_mem dev_base_arg = dev_base ? dev_base : dev_in;
+
   err = dt_opencl_enqueue_kernel_2d_args(
     devid, gd->kernel_3dcf, width, height,
     CLARG(dev_in), CLARG(dev_out), CLARG(width), CLARG(height), CLARG(clp),
-    CLARG(dev_base));
+    CLARG(dev_base_arg));
   if(err != CL_SUCCESS) goto error;
 
   /* Hover service: cache the module *input* pixel (RGBA) for the crosshair
