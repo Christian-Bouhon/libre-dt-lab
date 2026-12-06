@@ -21,6 +21,11 @@
 - Presets can now tell raw images with a color filter array from sRaw and
   linear DNG files such as DxO PureRAW output, so a lens-correction preset no
   longer applies to an already demosaiced file.
+- 3DCF's highlight hue rotation now works in CIE xz instead of the RGB Abney
+  approximation. Positive and negative settings keep their direction in every
+  output color space, luminance is preserved exactly, and the rotation reaches
+  the advertised 23 degrees instead of 46. Edits that set this slider to a
+  nonzero value will render differently.
 
 ## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
 
