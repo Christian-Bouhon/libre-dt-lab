@@ -428,7 +428,7 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
   }
 
   float3 star = (float3)(0.0f);
-  if(do_stars) star = _ob_bilinear(star_buf, nw, nh, u1, v1).xyz;
+  if(do_stars) star = _ob_bilinear(star_buf, ww, wh, u1, v1).xyz;
 
   float3 ghost = (float3)(0.0f);
   if(do_flare)
