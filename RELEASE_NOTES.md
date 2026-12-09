@@ -1,5 +1,9 @@
 ## Libre DT-Lab 1.2.0 — mask eraser and preview comfort
 
+- Added the optical bloom & glow module, a scene-referred RGB creative
+  effect with soft highlight extraction, multi-scale diffusion, anisotropic
+  glow, halo tint and halation, diffraction stars and one to three lens
+  ghosts.
 - Added an eraser to the drawn-mask panel. It paints a brush combined with
   "difference", removing the painted area from the mask built by the shapes
   above it; reorder it with the existing up/down controls. The button is

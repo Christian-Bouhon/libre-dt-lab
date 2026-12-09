@@ -336,6 +336,7 @@ src/iop/mask_manager.c
 src/iop/monochrome.c
 src/iop/negadoctor.c
 src/iop/nlmeans.c
+src/iop/opticalbloom.c
 src/iop/overexposed.c
 src/iop/overlay.c
 src/iop/primaries.c

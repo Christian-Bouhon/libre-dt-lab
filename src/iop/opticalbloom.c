@@ -1,0 +1,1836 @@
+/*
+    This file is part of darktable,
+    Copyright (C) 2010-2026 darktable developers.
+    Libre DT-lab Edition (C) 2026, Designed and developed by Christian Bouhon,
+    with the assistance of artificial intelligence tools for code optimization
+    and OpenCL porting.
+
+
+    darktable is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    darktable is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with darktable.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#include "bauhaus/bauhaus.h"
+#include "common/darktable.h"
+#include "common/gaussian.h"
+#include "common/imagebuf.h"
+#include "common/iop_profile.h"
+#include "common/math.h"
+#include "control/control.h"
+#include "develop/blend.h"
+#include "develop/develop.h"
+#include "develop/imageop.h"
+#include "develop/imageop_gui.h"
+#include "develop/tiling.h"
+#include "gui/gtk.h"
+#include "gui/presets.h"
+#include "iop/iop_api.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+DT_MODULE_INTROSPECTION(1, dt_iop_opticalbloom_params_t)
+
+typedef enum dt_iop_opticalbloom_effect_t
+{
+  DT_OPTICALBLOOM_EFFECT_NONE = 0,   // $DESCRIPTION: "none"
+  DT_OPTICALBLOOM_EFFECT_STARS = 1,  // $DESCRIPTION: "diffraction stars"
+  DT_OPTICALBLOOM_EFFECT_FLARE = 2,  // $DESCRIPTION: "lens flare"
+} dt_iop_opticalbloom_effect_t;
+
+typedef enum dt_iop_opticalbloom_stars_t
+{
+  DT_OPTICALBLOOM_STARS_4 = 0, // $DESCRIPTION: "4 branches"
+  DT_OPTICALBLOOM_STARS_6 = 1, // $DESCRIPTION: "6 branches"
+  DT_OPTICALBLOOM_STARS_8 = 2, // $DESCRIPTION: "8 branches"
+} dt_iop_opticalbloom_stars_t;
+
+typedef enum dt_iop_opticalbloom_aperture_t
+{
+  DT_OPTICALBLOOM_APERTURE_CIRCLE = 0, // $DESCRIPTION: "circle"
+  DT_OPTICALBLOOM_APERTURE_5 = 1,      // $DESCRIPTION: "5 blades"
+  DT_OPTICALBLOOM_APERTURE_6 = 2,      // $DESCRIPTION: "6 blades"
+  DT_OPTICALBLOOM_APERTURE_7 = 3,      // $DESCRIPTION: "7 blades"
+  DT_OPTICALBLOOM_APERTURE_8 = 4,      // $DESCRIPTION: "8 blades"
+  DT_OPTICALBLOOM_APERTURE_9 = 5,      // $DESCRIPTION: "9 blades"
+} dt_iop_opticalbloom_aperture_t;
+
+typedef struct dt_iop_opticalbloom_params_t
+{
+  float threshold;       // $MIN: -8.0 $MAX: 8.0 $DEFAULT: 2.0 $STEP: 0.1 $DESCRIPTION: "threshold (EV)"
+  float knee;            // $MIN: 0.0 $MAX: 3.0 $DEFAULT: 1.0 $STEP: 0.05 $DESCRIPTION: "soft knee (EV)"
+  float radius;          // $MIN: 0.0 $MAX: 25.0 $DEFAULT: 2.0 $STEP: 0.1 $DESCRIPTION: "diffusion scale"
+  float balance;         // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.5 $DESCRIPTION: "near/far balance"
+  float anisotropy;      // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "anisotropy"
+  float angle;           // $MIN: -90.0 $MAX: 90.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "angle"
+  float strength;        // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 0.5 $STEP: 0.01 $DESCRIPTION: "strength"
+  float scatter;         // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "scatter"
+  float tint;            // $MIN: -1.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "tint"
+  float saturation;      // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 1.0 $DESCRIPTION: "saturation"
+  float halation;        // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "halation"
+  dt_iop_opticalbloom_effect_t effect; // $DEFAULT: DT_OPTICALBLOOM_EFFECT_NONE $DESCRIPTION: "effect"
+  dt_iop_opticalbloom_stars_t stars;   // $DEFAULT: DT_OPTICALBLOOM_STARS_4 $DESCRIPTION: "branches"
+  float star_strength;   // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.25 $DESCRIPTION: "star strength"
+  float star_length;     // $MIN: 0.0 $MAX: 20.0 $DEFAULT: 3.0 $DESCRIPTION: "star length"
+  float star_angle;      // $MIN: -90.0 $MAX: 90.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "star angle"
+  float flare_strength;  // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.05 $STEP: 0.001 $DESCRIPTION: "flare strength"
+  int flare_ghosts;      // $MIN: 1 $MAX: 5 $DEFAULT: 2 $DESCRIPTION: "ghosts"
+  float flare_ring;      // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.5 $DESCRIPTION: "ring"
+  float flare_distance;  // $MIN: -1.5 $MAX: 1.5 $DEFAULT: 0.5 $STEP: 0.01 $DESCRIPTION: "flare distance"
+  float flare_spread;    // $MIN: 1.2 $MAX: 2.5 $DEFAULT: 1.3 $STEP: 0.01 $DESCRIPTION: "ghost spacing"
+  float flare_angle;     // $MIN: -180.0 $MAX: 180.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "flare angle"
+  float flare_size;      // $MIN: 0.0 $MAX: 20.0 $DEFAULT: 2.0 $DESCRIPTION: "flare size"
+  float flare_softness;  // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.8 $DESCRIPTION: "edge softness"
+  dt_iop_opticalbloom_aperture_t flare_aperture; // $DEFAULT: DT_OPTICALBLOOM_APERTURE_7 $DESCRIPTION: "aperture shape"
+  float flare_tint;      // $MIN: -1.0 $MAX: 1.0 $DEFAULT: 0.4 $DESCRIPTION: "fringe"
+  float flare_saturation; // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 1.0 $DESCRIPTION: "ghost chroma"
+} dt_iop_opticalbloom_params_t;
+
+typedef struct dt_iop_opticalbloom_data_t
+{
+  dt_iop_opticalbloom_params_t params;
+} dt_iop_opticalbloom_data_t;
+
+/* the preview pipe computes the flare sources over the whole image and keeps
+   them normalized so that the full pipe can reuse them at any zoom */
+#define OPTICALBLOOM_CACHED_SOURCES 12
+typedef struct _opticalbloom_cached_source_t
+{
+  float x, y;      // normalized image coordinates, 0..1
+  float color[3];
+} _opticalbloom_cached_source_t;
+
+typedef struct dt_iop_opticalbloom_gui_data_t
+{
+  GtkWidget *threshold;
+  GtkWidget *knee;
+  GtkWidget *radius;
+  GtkWidget *balance;
+  GtkWidget *anisotropy;
+  GtkWidget *angle;
+  GtkWidget *strength;
+  GtkWidget *tint;
+  GtkWidget *saturation;
+  GtkWidget *halation;
+  GtkWidget *effect;
+  GtkWidget *stars;
+  GtkWidget *star_strength;
+  GtkWidget *star_length;
+  GtkWidget *star_angle;
+  GtkWidget *flare_strength;
+  GtkWidget *flare_ghosts;
+  GtkWidget *flare_ring;
+  GtkWidget *flare_distance;
+  GtkWidget *flare_size;
+  GtkWidget *flare_softness;
+  GtkWidget *flare_spread;
+  GtkWidget *flare_angle;
+  GtkWidget *flare_aperture;
+  GtkWidget *flare_tint;
+  GtkWidget *flare_saturation;
+  GtkWidget *scatter;
+  dt_gui_collapsible_section_t advanced_expander;
+  dt_hash_t flare_hash;
+  int flare_ns;
+  gboolean flare_cache_updated;
+  _opticalbloom_cached_source_t flare_src[OPTICALBLOOM_CACHED_SOURCES];
+} dt_iop_opticalbloom_gui_data_t;
+
+const char *name()
+{
+  return _("optical bloom & glow");
+}
+
+const char *aliases()
+{
+  return _("bloom|glow|halation|diffusion|orton");
+}
+
+const char **description(dt_iop_module_t *self)
+{
+  return dt_iop_set_description(self,
+                                _("simulate optical bloom, glow and halation from bright scene-referred highlights"),
+                                _("creative"),
+                                _("linear, RGB, scene-referred"),
+                                _("linear, RGB"),
+                                _("linear, RGB, scene-referred"));
+}
+
+int flags()
+{
+  return IOP_FLAGS_INCLUDE_IN_STYLES | IOP_FLAGS_SUPPORTS_BLENDING
+         | IOP_FLAGS_ALLOW_TILING;
+}
+
+int default_group()
+{
+  return IOP_GROUP_EFFECTS | IOP_GROUP_EFFECT;
+}
+
+dt_iop_colorspace_type_t default_colorspace(dt_iop_module_t *self,
+                                            dt_dev_pixelpipe_t *pipe,
+                                            dt_dev_pixelpipe_iop_t *piece)
+{
+  return IOP_CS_RGB;
+}
+
+void init(dt_iop_module_t *self)
+{
+  dt_iop_default_init(self);
+}
+
+void cleanup(dt_iop_module_t *self)
+{
+  dt_iop_default_cleanup(self);
+}
+
+static void _preset_defaults(dt_iop_opticalbloom_params_t *p)
+{
+  memset(p, 0, sizeof(*p));
+  p->threshold = 2.0f;
+  p->knee = 1.0f;
+  p->radius = 2.0f;
+  p->balance = 0.5f;
+  p->anisotropy = 0.0f;
+  p->angle = 0.0f;
+  p->strength = 0.5f;
+  p->scatter = 0.0f;
+  p->tint = 0.0f;
+  p->saturation = 1.0f;
+  p->halation = 0.0f;
+  p->effect = DT_OPTICALBLOOM_EFFECT_NONE;
+  p->stars = DT_OPTICALBLOOM_STARS_4;
+  p->star_strength = 0.25f;
+  p->star_length = 3.0f;
+  p->star_angle = 0.0f;
+  p->flare_strength = 0.05f;
+  p->flare_ghosts = 2;
+  p->flare_ring = 0.5f;
+  p->flare_distance = 0.5f;
+  p->flare_size = 2.0f;
+  p->flare_softness = 0.8f;
+  p->flare_spread = 1.3f;
+  p->flare_angle = 0.0f;
+  p->flare_aperture = DT_OPTICALBLOOM_APERTURE_7;
+  p->flare_tint = 0.4f;
+  p->flare_saturation = 1.0f;
+}
+
+void init_presets(dt_iop_module_so_t *self)
+{
+  dt_iop_opticalbloom_params_t p;
+
+  _preset_defaults(&p);
+  p.knee = 1.5f;
+  p.radius = 1.5f;
+  p.strength = 0.35f;
+  dt_gui_presets_add_generic(_("subtle glow"), self->op, self->version(),
+                             &p, sizeof(p), TRUE, DEVELOP_BLEND_CS_RGB_SCENE);
+
+  _preset_defaults(&p);
+  p.threshold = 1.0f;
+  p.radius = 1.0f;
+  p.balance = 0.7f;
+  p.strength = 0.6f;
+  p.scatter = 0.2f;
+  p.tint = 0.2f;
+  p.saturation = 1.2f;
+  p.halation = 0.6f;
+  dt_gui_presets_add_generic(_("warm halation"), self->op, self->version(),
+                             &p, sizeof(p), TRUE, DEVELOP_BLEND_CS_RGB_SCENE);
+
+  _preset_defaults(&p);
+  p.radius = 1.5f;
+  p.balance = 0.8f;
+  p.anisotropy = 0.8f;
+  p.strength = 0.5f;
+  p.tint = -0.3f;
+  p.saturation = 1.1f;
+  dt_gui_presets_add_generic(_("anamorphic streak"), self->op, self->version(),
+                             &p, sizeof(p), TRUE, DEVELOP_BLEND_CS_RGB_SCENE);
+
+  _preset_defaults(&p);
+  p.threshold = 1.0f;
+  p.radius = 1.0f;
+  p.strength = 0.3f;
+  p.effect = DT_OPTICALBLOOM_EFFECT_STARS;
+  p.stars = DT_OPTICALBLOOM_STARS_6;
+  p.star_strength = 0.5f;
+  p.star_length = 5.0f;
+  dt_gui_presets_add_generic(_("diffraction star 6"), self->op, self->version(),
+                             &p, sizeof(p), TRUE, DEVELOP_BLEND_CS_RGB_SCENE);
+}
+
+void init_pipe(dt_iop_module_t *self,
+               dt_dev_pixelpipe_t *pipe,
+               dt_dev_pixelpipe_iop_t *piece)
+{
+  piece->data = calloc(1, sizeof(dt_iop_opticalbloom_data_t));
+  if(!piece->data) return;
+
+  dt_iop_opticalbloom_data_t *d = piece->data;
+  memcpy(&d->params, self->default_params, sizeof(dt_iop_opticalbloom_params_t));
+}
+
+void cleanup_pipe(dt_iop_module_t *self,
+                  dt_dev_pixelpipe_t *pipe,
+                  dt_dev_pixelpipe_iop_t *piece)
+{
+  free(piece->data);
+  piece->data = NULL;
+}
+
+void commit_params(dt_iop_module_t *self,
+                   dt_iop_params_t *p1,
+                   dt_dev_pixelpipe_t *pipe,
+                   dt_dev_pixelpipe_iop_t *piece)
+{
+  const dt_iop_opticalbloom_params_t *p = (const dt_iop_opticalbloom_params_t *)p1;
+  dt_iop_opticalbloom_data_t *d = piece->data;
+
+  memcpy(&d->params, p, sizeof(dt_iop_opticalbloom_params_t));
+
+  // ghosts are placed about the image center from sources found anywhere in
+  // the buffer, which no local tile overlap can cover
+  if(p->effect == DT_OPTICALBLOOM_EFFECT_FLARE && p->flare_strength > 0.0f)
+    piece->process_tiling_ready = FALSE;
+}
+
+static inline float _soft_knee(const float y, const float t0, const float t1)
+{
+  if(y <= t0) return 0.0f;
+  if(t1 <= t0 || y >= t1) return 1.0f;
+
+  const float x = (y - t0) / (t1 - t0);
+  return x * x * (3.0f - 2.0f * x);
+}
+
+static inline float _highlight_weight(const float *const in,
+                                      const float lum[3],
+                                      const float t0,
+                                      const float t1)
+{
+  const float y = lum[0] * in[0] + lum[1] * in[1] + lum[2] * in[2];
+  return _soft_knee(y, t0, t1);
+}
+
+/* average the weighted highlights of each 2x2 block into the half-resolution
+   glow buffer; do not keep a full-resolution copy of the extracted light */
+static void _extract_and_downsample(const float *const in,
+                                    const int in_width,
+                                    const int in_height,
+                                    const float lum[3],
+                                    const float t0,
+                                    const float t1,
+                                    float *const out,
+                                    const int out_width,
+                                    const int out_height)
+{
+  DT_OMP_FOR()
+  for(int py = 0; py < out_height; py++)
+  {
+    const int y0 = 2 * py;
+    const int y1 = MIN(y0 + 2, in_height);
+
+    for(int px = 0; px < out_width; px++)
+    {
+      const int x0 = 2 * px;
+      const int x1 = MIN(x0 + 2, in_width);
+
+      float sum[3] = { 0.0f, 0.0f, 0.0f };
+      int n = 0;
+
+      for(int y = y0; y < y1; y++)
+      {
+        const float *const row = in + (size_t)y * in_width * 4;
+        for(int x = x0; x < x1; x++)
+        {
+          const float *const src = row + (size_t)x * 4;
+          const float w = _highlight_weight(src, lum, t0, t1);
+          for(int c = 0; c < 3; c++)
+            sum[c] += fmaxf(src[c], 0.0f) * w;
+          n++;
+        }
+      }
+
+      const float inv = n > 0 ? 1.0f / (float)n : 0.0f;
+      float *const dst = out + ((size_t)py * out_width + px) * 4;
+      for(int c = 0; c < 3; c++) dst[c] = sum[c] * inv;
+      dst[3] = 1.0f;
+    }
+  }
+}
+
+static void _downsample_2x2(const float *const in,
+                            const int in_width,
+                            const int in_height,
+                            float *const out,
+                            const int out_width,
+                            const int out_height)
+{
+  DT_OMP_FOR()
+  for(int py = 0; py < out_height; py++)
+  {
+    const int y0 = 2 * py;
+    const int y1 = MIN(y0 + 2, in_height);
+
+    for(int px = 0; px < out_width; px++)
+    {
+      const int x0 = 2 * px;
+      const int x1 = MIN(x0 + 2, in_width);
+
+      float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+      int n = 0;
+
+      for(int y = y0; y < y1; y++)
+      {
+        const float *const row = in + ((size_t)y * in_width + x0) * 4;
+        for(int x = x0; x < x1; x++)
+        {
+          const float *const src = row + (size_t)(x - x0) * 4;
+          for(int c = 0; c < 4; c++) sum[c] += src[c];
+          n++;
+        }
+      }
+
+      const float inv = n > 0 ? 1.0f / (float)n : 0.0f;
+      float *const dst = out + ((size_t)py * out_width + px) * 4;
+      for(int c = 0; c < 4; c++) dst[c] = sum[c] * inv;
+    }
+  }
+}
+
+static gboolean _blur_4c(float *const buf,
+                         const int width,
+                         const int height,
+                         const float sigma)
+{
+  if(sigma < 0.1f) return TRUE;
+
+  const dt_aligned_pixel_t max = { 1.0e9f, 1.0e9f, 1.0e9f, 1.0e9f };
+  const dt_aligned_pixel_t min = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+  dt_gaussian_t *g = dt_gaussian_init(width, height, 4, max, min, sigma,
+                                      DT_IOP_GAUSSIAN_ZERO);
+  if(!g) return FALSE;
+
+  dt_gaussian_blur_4c(g, buf, buf);
+  dt_gaussian_free(g);
+  return TRUE;
+}
+
+static inline void _sample_bilinear_4c(const float *const buf,
+                                       const int width,
+                                       const int height,
+                                       const float x,
+                                       const float y,
+                                       float out[4])
+{
+  const float cx = fminf(fmaxf(x, 0.0f), (float)(width - 1));
+  const float cy = fminf(fmaxf(y, 0.0f), (float)(height - 1));
+
+  const int x0 = (int)cx;
+  const int y0 = (int)cy;
+  const int x1 = MIN(x0 + 1, width - 1);
+  const int y1 = MIN(y0 + 1, height - 1);
+
+  const float fx = cx - (float)x0;
+  const float fy = cy - (float)y0;
+
+  const float *const p00 = buf + ((size_t)y0 * width + x0) * 4;
+  const float *const p01 = buf + ((size_t)y0 * width + x1) * 4;
+  const float *const p10 = buf + ((size_t)y1 * width + x0) * 4;
+  const float *const p11 = buf + ((size_t)y1 * width + x1) * 4;
+
+  for(int c = 0; c < 4; c++)
+  {
+    const float top = p00[c] + fx * (p01[c] - p00[c]);
+    const float bottom = p10[c] + fx * (p11[c] - p10[c]);
+    out[c] = top + fy * (bottom - top);
+  }
+}
+
+/* one-dimensional convolution along an arbitrary direction. sampling is
+   local, so the tile overlap only needs the kernel support. used with a
+   gaussian kernel for the anisotropic diffusion and with an exponential
+   kernel for the diffraction spikes */
+static void _convolve_1d_4c_kernel(const float *const in,
+                                   float *const out,
+                                   const int width,
+                                   const int height,
+                                   const float *const kernel,
+                                   const int taps,
+                                   const float step,
+                                   const float dx,
+                                   const float dy)
+{
+  const int center = taps / 2;
+
+  DT_OMP_FOR()
+  for(int y = 0; y < height; y++)
+  {
+    for(int x = 0; x < width; x++)
+    {
+      float acc[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+      for(int k = 0; k < taps; k++)
+      {
+        const float t = (float)(k - center) * step;
+        float s[4];
+        _sample_bilinear_4c(in, width, height,
+                            (float)x + t * dx,
+                            (float)y + t * dy, s);
+        const float w = kernel[k];
+        for(int c = 0; c < 4; c++) acc[c] += w * s[c];
+      }
+
+      float *const dst = out + ((size_t)y * width + x) * 4;
+      for(int c = 0; c < 4; c++) dst[c] = acc[c];
+    }
+  }
+}
+
+static gboolean _convolve_1d_4c(const float *const in,
+                                float *const out,
+                                const int width,
+                                const int height,
+                                const float sigma,
+                                const float dx,
+                                const float dy)
+{
+  if(sigma < 0.1f)
+  {
+    memcpy(out, in, (size_t)width * height * 4 * sizeof(float));
+    return TRUE;
+  }
+
+  const float step = fmaxf(1.0f, sigma / 24.0f);
+  const int n = (int)ceilf(3.0f * sigma / step);
+  const int taps = 2 * n + 1;
+
+  float *const kernel = dt_alloc_align_float((size_t)taps);
+  if(!kernel) return FALSE;
+
+  float sum = 0.0f;
+  for(int k = 0; k < taps; k++)
+  {
+    const float t = (float)(k - n) * step;
+    const float v = expf(-0.5f * (t * t) / (sigma * sigma));
+    kernel[k] = v;
+    sum += v;
+  }
+  for(int k = 0; k < taps; k++) kernel[k] /= sum;
+
+  _convolve_1d_4c_kernel(in, out, width, height, kernel, taps, step, dx, dy);
+
+  dt_free_align(kernel);
+  return TRUE;
+}
+
+/* symmetric diffraction spikes: one convolution per unique axis, each axis
+   normalized so that the total star energy matches the extracted highlights */
+static gboolean _stars_generate(const float *const src,
+                                float *const stars,
+                                const int width,
+                                const int height,
+                                const int branches,
+                                const float angle_deg,
+                                const float length_px)
+{
+  const int axes = branches / 2;
+  if(axes <= 0 || length_px < 1.0f) return TRUE;
+
+  const int radius = (int)ceilf(length_px);
+  const int taps = 2 * radius + 1;
+  const float tau = fmaxf(1.0f, length_px / 3.0f);
+
+  float *const kernel = dt_alloc_align_float((size_t)taps);
+  if(!kernel) return FALSE;
+
+  float sum = 0.0f;
+  for(int t = -radius; t <= radius; t++)
+  {
+    const float v = expf(-fabsf((float)t) / tau);
+    kernel[t + radius] = v;
+    sum += v;
+  }
+  for(int t = 0; t < taps; t++) kernel[t] /= sum;
+
+  float *const tmp = dt_alloc_align_float((size_t)width * height * 4);
+  if(!tmp)
+  {
+    dt_free_align(kernel);
+    return FALSE;
+  }
+
+  memset(stars, 0, (size_t)width * height * 4 * sizeof(float));
+
+  const float theta0 = angle_deg * M_PI_F / 180.0f;
+  const float angle_step = M_PI_F / (float)axes;
+  const float weight = 1.0f / (float)axes;
+
+  for(int a = 0; a < axes; a++)
+  {
+    const float theta = theta0 + (float)a * angle_step;
+    _convolve_1d_4c_kernel(src, tmp, width, height, kernel, taps, 1.0f,
+                           cosf(theta), sinf(theta));
+
+    DT_OMP_FOR()
+    for(size_t k = 0; k < (size_t)width * height * 4; k++)
+      stars[k] += weight * tmp[k];
+  }
+
+  dt_free_align(tmp);
+  dt_free_align(kernel);
+  return TRUE;
+}
+
+static gboolean _blur_anisotropic_4c(float *const buf,
+                                     const int width,
+                                     const int height,
+                                     const float sigma,
+                                     const float ratio,
+                                     const float angle_deg)
+{
+  const float sigma_long = sigma * sqrtf(ratio);
+  // keep the short axis wide enough to avoid a one-pixel staircase on the
+  // quarter-resolution buffer when the stretch is extreme
+  const float sigma_short = fmaxf(sigma / sqrtf(ratio), 0.6f);
+
+  if(sigma_long < 0.1f && sigma_short < 0.1f) return TRUE;
+
+  float *const tmp = dt_alloc_align_float((size_t)width * height * 4);
+  if(!tmp) return FALSE;
+
+  const float theta = angle_deg * M_PI_F / 180.0f;
+  const float ct = cosf(theta);
+  const float st = sinf(theta);
+
+  const gboolean ok = _convolve_1d_4c(buf, tmp, width, height, sigma_long, ct, st)
+                   && _convolve_1d_4c(tmp, buf, width, height, sigma_short, -st, ct);
+
+  dt_free_align(tmp);
+  return ok;
+}
+
+/* lens ghosts.
+   a ghost is the defocused image of a *point source* reflected between lens
+   elements: a sharp-edged copy of the aperture shape (disk or polygon), placed
+   on the line through the source and the optical center, with a chromatic
+   fringe along its edge. blurring the whole highlight map instead gives fog
+   and soft blobs, so the few brightest sources are extracted first and each
+   ghost is drawn as a sprite.
+
+   the result must not depend on the processing scale (darkroom at any zoom
+   level, export), so everything is relative to the ghost size:
+   - the sources are searched on a coarse map whose cells are a fixed fraction
+     of the image width, so the same sources are found at every scale
+   - the ghosts are drawn in a buffer where their radius is never below
+     OPTICALBLOOM_FLARE_MIN_RADIUS pixels, and the softness of their edge is
+     a fraction of their radius */
+
+#define OPTICALBLOOM_FLARE_MAX_SOURCES 12
+#define OPTICALBLOOM_FLARE_WIN_MIN 4.0f
+#define OPTICALBLOOM_FLARE_WIN_MAX 24.0f
+#define OPTICALBLOOM_FLARE_SOURCE_WIN 6.0f
+#define OPTICALBLOOM_FLARE_MIN_RADIUS 24.0f
+#define OPTICALBLOOM_FLARE_MAX_PIXELS 6000000u
+
+typedef struct _flare_source_t
+{
+  float x, y;        // centroid in source-map coordinates
+  float color[3];    // mean scene-linear color of the source
+} _flare_source_t;
+
+typedef struct _flare_draw_t
+{
+  float x, y;        // centroid in flare-buffer coordinates
+  float color[3];
+} _flare_draw_t;
+
+static inline int _aperture_blades(const dt_iop_opticalbloom_aperture_t aperture)
+{
+  return aperture == DT_OPTICALBLOOM_APERTURE_CIRCLE ? 0 : (int)aperture + 4;
+}
+
+static inline float _edge_smooth(const float a, const float b, const float x)
+{
+  const float t = CLAMPF((x - a) / (b - a), 0.0f, 1.0f);
+  return t * t * (3.0f - 2.0f * t);
+}
+
+/* mean of box x box blocks, partial blocks at the border are averaged over the
+   pixels they actually contain */
+static void _downsample_box_4c(const float *const in,
+                               const int in_width,
+                               const int in_height,
+                               const int box,
+                               float *const out,
+                               const int out_width,
+                               const int out_height)
+{
+  DT_OMP_FOR()
+  for(int j = 0; j < out_height; j++)
+  {
+    const int y0 = j * box;
+    const int y1 = MIN(y0 + box, in_height);
+
+    for(int i = 0; i < out_width; i++)
+    {
+      const int x0 = i * box;
+      const int x1 = MIN(x0 + box, in_width);
+
+      float sum[3] = { 0.0f, 0.0f, 0.0f };
+      for(int y = y0; y < y1; y++)
+        for(int x = x0; x < x1; x++)
+        {
+          const float *const p = in + ((size_t)y * in_width + x) * 4;
+          for(int c = 0; c < 3; c++) sum[c] += p[c];
+        }
+
+      const float inv = 1.0f / (float)((x1 - x0) * (y1 - y0));
+      float *const o = out + ((size_t)j * out_width + i) * 4;
+      for(int c = 0; c < 3; c++) o[c] = sum[c] * inv;
+      o[3] = 0.0f;
+    }
+  }
+}
+
+/* successive maxima with a suppression window of `win` cells: returns the
+   number of sources found (0 is valid), or -1 if the work buffer cannot be
+   allocated */
+static int _flare_find_sources(const float *const smap,
+                               const int width,
+                               const int height,
+                               const float lum[3],
+                               const float threshold,
+                               const float win,
+                               _flare_source_t *const src)
+{
+  const size_t n = (size_t)width * height;
+  float *const y = dt_alloc_align_float(n);
+  if(!y) return -1;
+
+  DT_OMP_FOR()
+  for(size_t k = 0; k < n; k++)
+  {
+    const float *const p = smap + 4 * k;
+    y[k] = lum[0] * p[0] + lum[1] * p[1] + lum[2] * p[2];
+  }
+
+  const int R = (int)ceilf(CLAMPF(win, OPTICALBLOOM_FLARE_WIN_MIN,
+                                  OPTICALBLOOM_FLARE_WIN_MAX));
+  int count = 0;
+
+  while(count < OPTICALBLOOM_FLARE_MAX_SOURCES)
+  {
+    size_t best = 0;
+    float ymax = 0.0f;
+    for(size_t k = 0; k < n; k++)
+      if(y[k] > ymax)
+      {
+        ymax = y[k];
+        best = k;
+      }
+    if(ymax < threshold) break;
+
+    const int bx = (int)(best % width);
+    const int by = (int)(best / width);
+    float sw = 0.0f, sx = 0.0f, sy = 0.0f;
+    float ec[3] = { 0.0f, 0.0f, 0.0f };
+    int npx = 0;
+
+    for(int j = MAX(by - R, 0); j <= MIN(by + R, height - 1); j++)
+      for(int i = MAX(bx - R, 0); i <= MIN(bx + R, width - 1); i++)
+      {
+        if((i - bx) * (i - bx) + (j - by) * (j - by) > R * R) continue;
+        const size_t k = (size_t)j * width + i;
+        const float e = y[k] - threshold;   // only the energy above the threshold
+        if(e > 0.0f)
+        {
+          sw += e;
+          sx += e * i;
+          sy += e * j;
+          npx++;
+          for(int c = 0; c < 3; c++) ec[c] += smap[4 * k + c];
+        }
+        y[k] = 0.0f;                    // suppress this neighbourhood
+      }
+
+    if(sw <= 0.0f || npx == 0) continue;
+
+    src[count].x = sx / sw;
+    src[count].y = sy / sw;
+    for(int c = 0; c < 3; c++) src[count].color[c] = ec[c] / (float)npx;
+    count++;
+  }
+
+  dt_free_align(y);
+  return count;
+}
+
+/* smap: source map, sw x sh cells of `cell` pixels (of the input roi)
+   flare: output buffer, fw x fh pixels, each one covering ds x ds input pixels
+   cx, cy, radius: optical center and ghost radius, in flare-buffer pixels
+   returns the number of sources drawn (0 is valid), -1 on allocation failure */
+/* draw sources whose positions are already in flare-buffer pixels */
+static void _flare_draw_sources(const _flare_draw_t *const src, const int ns,
+                                float *const flare, const int fw, const int fh,
+                                const float cx, const float cy,
+                                const float radius,
+                                const float distance, const float spread,
+                                const float axis_angle,
+                                const float ring, const float softness,
+                                const int ghosts, const int blades,
+                                const float tint)
+{
+  // chromatic aberration of the ghost edge: the radius of the red and blue
+  // channels differs by +-ca. positive puts the red (warm) fringe outside,
+  // negative the blue (cool) one, zero removes it
+  const float ca = 0.08f * CLAMPF(tint, -1.0f, 1.0f);
+  const float cos_axis = cosf(axis_angle);
+  const float sin_axis = sinf(axis_angle);
+
+  memset(flare, 0, (size_t)fw * fh * 4 * sizeof(float));
+
+  const int n = CLAMP(ghosts, 1, 3);
+  const float ring_a = CLAMPF(ring, 0.0f, 1.0f);
+  // half-width of the edge transition, as a fraction of the ghost radius
+  const float soft = 0.04f + 0.4f * CLAMPF(softness, 0.0f, 1.0f);
+  const float rim_c = 0.93f - 0.5f * soft;
+  const float rim_w = 0.07f + 0.5f * soft;
+
+  for(int s = 0; s < ns; s++)
+  {
+    const float ox = src[s].x - cx;
+    const float oy = src[s].y - cy;
+
+    for(int g = 0; g < n; g++)
+    {
+      // position along the line source - optical center, as a fraction of the
+      // source's distance to the center: distance = 1 is the exact mirror image
+      // through the center, 0 the center itself, negative stays on the source
+      // side. the first ghost sits exactly at -distance; each next ghost is
+      // `spread` times further and on the other side of the center, with no
+      // clamp so that a ghost can fall beyond the source. the whole line is
+      // then rotated about the optical center by the flare angle
+      const float k = -distance * powf(spread, (float)g) * ((g & 1) ? -1.0f : 1.0f);
+      const float gx = cx + k * (ox * cos_axis - oy * sin_axis);
+      const float gy = cy + k * (ox * sin_axis + oy * cos_axis);
+      const float r = fmaxf(radius * (1.0f + 0.35f * g), 2.0f);
+      const float peak = 0.2f / (1.0f + 0.5f * g);
+
+      const int R = (int)ceilf(r * (1.0f + fabsf(ca)) * (1.0f + soft) + 2.0f);
+      const int j0 = MAX((int)gy - R, 0), j1 = MIN((int)gy + R, fh - 1);
+      const int i0 = MAX((int)gx - R, 0), i1 = MIN((int)gx + R, fw - 1);
+
+      DT_OMP_FOR()
+      for(int j = j0; j <= j1; j++)
+      {
+        for(int i = i0; i <= i1; i++)
+        {
+          const float dx = i - gx;
+          const float dy = j - gy;
+          float d = sqrtf(dx * dx + dy * dy);
+          if(blades >= 3)
+          {
+            // polygonal distance, circumradius r; the blades are fixed in the
+            // lens, so every ghost keeps the same orientation in the image
+            const float sec = 2.0f * M_PI_F / (float)blades;
+            const float a = fmodf(atan2f(dy, dx) + 4.0f * M_PI_F, sec) - 0.5f * sec;
+            d *= cosf(a) / cosf(0.5f * sec);
+          }
+
+          float *const o = flare + ((size_t)j * fw + i) * 4;
+          for(int c = 0; c < 3; c++)
+          {
+            const float rc = r * (1.0f + (c == 0 ? ca : (c == 2 ? -ca : 0.0f)));
+            // the transition never gets thinner than a pixel
+            const float ew = fmaxf(soft * rc, 1.0f);
+            const float rho = d / rc;
+            const float edge = 1.0f - _edge_smooth(rc - ew, rc + ew, d);
+            const float body = 0.55f + 0.45f * rho * rho;   // darker center
+            const float t = (rho - rim_c) / rim_w;
+            const float rim = ring_a * 1.6f * expf(-t * t); // bright rim
+            o[c] += src[s].color[c] * peak * edge * (body + rim);
+          }
+        }
+      }
+    }
+  }
+}
+
+/* convert source-map centroids to flare-buffer pixels, then draw */
+static void _flare_draw_local(const _flare_source_t *const src, const int ns,
+                              const float cell, const int ds,
+                              float *const flare, const int fw, const int fh,
+                              const float cx, const float cy,
+                              const float radius,
+                              const float distance, const float spread,
+                              const float axis_angle,
+                              const float ring, const float softness,
+                              const int ghosts, const int blades,
+                              const float tint)
+{
+  _flare_draw_t draw[OPTICALBLOOM_FLARE_MAX_SOURCES];
+  const float cell_f = cell / (float)ds;
+
+  for(int s = 0; s < ns; s++)
+  {
+    draw[s].x = (src[s].x + 0.5f) * cell_f - 0.5f;
+    draw[s].y = (src[s].y + 0.5f) * cell_f - 0.5f;
+    for(int c = 0; c < 3; c++) draw[s].color[c] = src[s].color[c];
+  }
+
+  _flare_draw_sources(draw, ns, flare, fw, fh, cx, cy, radius, distance,
+                      spread, axis_angle, ring, softness, ghosts, blades, tint);
+}
+
+static inline void _tint_color(const float tint,
+                               const float lum[3],
+                               float out[3])
+{
+  out[0] = out[1] = out[2] = 1.0f;
+
+  if(tint > 0.0f)
+  {
+    out[1] = 1.0f - 0.35f * tint;
+    out[2] = 1.0f - 0.60f * tint;
+  }
+  else if(tint < 0.0f)
+  {
+    const float t = -tint;
+    out[0] = 1.0f - 0.25f * t;
+    out[1] = 1.0f - 0.10f * t;
+  }
+
+  const float y = lum[0] * out[0] + lum[1] * out[1] + lum[2] * out[2];
+  if(y > 1e-6f)
+    for(int c = 0; c < 3; c++) out[c] /= y;
+}
+
+static inline void _halation_color(const float lum[3], float out[3])
+{
+  out[0] = 1.0f;
+  out[1] = 0.25f;
+  out[2] = 0.10f;
+
+  const float y = lum[0] * out[0] + lum[1] * out[1] + lum[2] * out[2];
+  if(y > 1e-6f)
+    for(int c = 0; c < 3; c++) out[c] /= y;
+}
+
+/* move the chroma of a drawn buffer toward gray (0) or away from it (> 1)
+   while keeping its luminance; applied to the ghosts and the stars only, the
+   glow has its own saturation control */
+static void _saturate_4c(float *const buf, const size_t n,
+                         const float lum[3], const float saturation)
+{
+  if(fabsf(saturation - 1.0f) < 1e-6f) return;
+
+  DT_OMP_FOR()
+  for(size_t k = 0; k < n; k++)
+  {
+    float *const p = buf + 4 * k;
+    const float y = lum[0] * p[0] + lum[1] * p[1] + lum[2] * p[2];
+    for(int c = 0; c < 3; c++)
+      p[c] = fmaxf(y + saturation * (p[c] - y), 0.0f);
+  }
+}
+
+static void _process_pointwise(dt_dev_pixelpipe_iop_t *piece,
+                               const void *const ivoid,
+                               void *const ovoid,
+                               const dt_iop_roi_t *const roi_in,
+                               const dt_iop_roi_t *const roi_out,
+                               const float lum[3],
+                               const float t0,
+                               const float t1,
+                               const float add)
+{
+  const size_t ch = piece->colors;
+  const int in_width = roi_in->width;
+  const int out_width = roi_out->width;
+  const int ox = roi_out->x - roi_in->x;
+  const int oy = roi_out->y - roi_in->y;
+
+  DT_OMP_FOR()
+  for(int j = 0; j < roi_out->height; j++)
+  {
+    const float *in = (const float *)ivoid
+                      + (size_t)ch * (in_width * (j + oy) + ox);
+    float *out = (float *)ovoid + (size_t)ch * out_width * j;
+
+    for(int i = 0; i < roi_out->width; i++)
+    {
+      const float w = _highlight_weight(in, lum, t0, t1);
+
+      if(w <= 0.0f)
+      {
+        copy_pixel(out, in);
+      }
+      else
+      {
+        for(int c = 0; c < 3; c++)
+        {
+          const float e = fmaxf(in[c], 0.0f) * w;
+          const float v = in[c] + add * e;
+          out[c] = v < 0.0f ? 0.0f : v;
+        }
+        out[3] = in[3];
+      }
+
+      in += ch;
+      out += ch;
+    }
+  }
+}
+
+static inline float _diag_px(const dt_dev_pixelpipe_iop_t *piece)
+{
+  return sqrtf((float)piece->iwidth * piece->iwidth
+               + (float)piece->iheight * piece->iheight);
+}
+
+static inline float _aniso_ratio(const float anisotropy)
+{
+  return powf(16.0f, anisotropy);
+}
+
+static float _radius_px(const dt_iop_opticalbloom_params_t *p,
+                        const dt_dev_pixelpipe_iop_t *piece,
+                        const dt_iop_roi_t *roi)
+{
+  return (p->radius / 100.0f) * _diag_px(piece) * roi->scale / piece->iscale;
+}
+
+static float _star_length_px(const dt_iop_opticalbloom_params_t *p,
+                             const dt_dev_pixelpipe_iop_t *piece,
+                             const dt_iop_roi_t *roi)
+{
+  return (p->star_length / 100.0f) * _diag_px(piece) * roi->scale / piece->iscale;
+}
+
+/* shared by process() and tiling_callback() so that the declared overlap
+   cannot drift from the ghost actually generated */
+static inline float _flare_radius_px(const dt_iop_opticalbloom_params_t *p,
+                                     const dt_dev_pixelpipe_iop_t *piece,
+                                     const dt_iop_roi_t *roi)
+{
+  return (p->flare_size / 100.0f) * _diag_px(piece) * roi->scale / piece->iscale;
+}
+
+/* cell of the source map, in input pixels (even, at least 4): about 1/320 of
+   the image width at every scale, so that the same sources are found in the
+   darkroom and in the export */
+static int _flare_source_cell(const dt_dev_pixelpipe_iop_t *piece,
+                              const dt_iop_roi_t *roi)
+{
+  const float width = piece->iwidth * roi->scale / piece->iscale;
+  return MAX(2 * (int)roundf(width / 640.0f), 4);
+}
+
+/* downscale of the flare buffer: the largest one (1, 2 or 4) that keeps the
+   ghost radius at OPTICALBLOOM_FLARE_MIN_RADIUS pixels or more, raised if the
+   buffer would exceed OPTICALBLOOM_FLARE_MAX_PIXELS */
+static int _flare_buffer_ds(const float radius_px, const dt_iop_roi_t *roi)
+{
+  int ds = radius_px >= 4.0f * OPTICALBLOOM_FLARE_MIN_RADIUS ? 4
+         : radius_px >= 2.0f * OPTICALBLOOM_FLARE_MIN_RADIUS ? 2 : 1;
+  const size_t pixels = (size_t)roi->width * roi->height;
+  while(ds < 4 && pixels / ((size_t)ds * ds) > OPTICALBLOOM_FLARE_MAX_PIXELS) ds *= 2;
+  return ds;
+}
+
+/* optical center in flare-buffer coordinates; pixel i of a buffer downscaled
+   by ds is centered at input index ds * i + (ds - 1) / 2 */
+static void _flare_geometry(const dt_dev_pixelpipe_iop_t *piece,
+                            const dt_iop_roi_t *roi,
+                            const int ds,
+                            float *cx,
+                            float *cy)
+{
+  const float scale = roi->scale / piece->iscale;
+  const float off = 0.5f * (float)(ds - 1);
+
+  *cx = (0.5f * piece->iwidth * scale - roi->x - off) / (float)ds;
+  *cy = (0.5f * piece->iheight * scale - roi->y - off) / (float)ds;
+}
+
+/* the source map only depends on the upstream image and on the parameters
+   that select/group the sources, not on the ghost drawing controls */
+static dt_hash_t _flare_source_hash(dt_iop_module_t *self,
+                                    dt_dev_pixelpipe_t *pipe,
+                                    const dt_iop_opticalbloom_params_t *p,
+                                    const float lum[3],
+                                    const float grey)
+{
+  dt_hash_t h = dt_dev_hash_plus(self->dev, pipe, self->iop_order,
+                                 DT_DEV_TRANSFORM_DIR_BACK_EXCL);
+  h = dt_hash(h, &self->dev->image_storage.id,
+              sizeof(self->dev->image_storage.id));
+  h = dt_hash(h, &p->threshold, sizeof(float));
+  h = dt_hash(h, &grey, sizeof(float));
+  return dt_hash(h, lum, 3 * sizeof(float));
+}
+
+/* wait briefly for the preview pipe to publish a source map matching this
+   hash; drawing-only parameter changes keep the same hash and return at once */
+static inline int _star_branches(const dt_iop_opticalbloom_stars_t stars)
+{
+  switch(stars)
+  {
+    case DT_OPTICALBLOOM_STARS_4: return 4;
+    case DT_OPTICALBLOOM_STARS_6: return 6;
+    case DT_OPTICALBLOOM_STARS_8: return 8;
+    default: return 0;
+  }
+}
+
+void process(dt_iop_module_t *self,
+             dt_dev_pixelpipe_iop_t *piece,
+             const void *const ivoid,
+             void *const ovoid,
+             const dt_iop_roi_t *const roi_in,
+             const dt_iop_roi_t *const roi_out)
+{
+  if(!dt_iop_have_required_input_format(4 /*we need full-color pixels*/,
+                                        self,
+                                        piece->colors,
+                                        ivoid,
+                                        ovoid,
+                                        roi_in,
+                                        roi_out))
+    return;
+
+  const dt_iop_opticalbloom_data_t *d = piece->data;
+  const dt_iop_opticalbloom_params_t *p = &d->params;
+
+  const gboolean stars_effect = p->effect == DT_OPTICALBLOOM_EFFECT_STARS;
+  const gboolean flare_effect = p->effect == DT_OPTICALBLOOM_EFFECT_FLARE;
+  const int branches = stars_effect ? _star_branches(p->stars) : 0;
+  const float star_length_px = _star_length_px(p, piece, roi_in);
+  // the stars are convolved on the quarter-resolution wide buffer
+  const float star_length_q = star_length_px * 0.25f;
+  const gboolean do_stars = stars_effect && p->star_strength > 0.0f
+                         && star_length_q >= 1.0f;
+  const gboolean do_flare = flare_effect && p->flare_strength > 0.0f;
+
+  if(p->strength <= 0.0f && p->scatter <= 0.0f && !do_stars && !do_flare)
+  {
+    dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
+                          piece->colors, roi_in, roi_out);
+    return;
+  }
+
+  const dt_iop_order_iccprofile_info_t *profile =
+    dt_ioppr_get_pipe_work_profile_info(piece->pipe);
+
+  float lum[3] = { 0.2627f, 0.6780f, 0.0593f }; // linear Rec2020 fallback
+  float grey = 0.18f;
+  if(profile)
+  {
+    for(int c = 0; c < 3; c++) lum[c] = profile->matrix_in[1][c];
+    if(profile->grey > 0.0f) grey = profile->grey;
+  }
+
+  const float t0 = grey * exp2f(p->threshold);
+  const float t1 = p->knee > 0.0f ? t0 * exp2f(p->knee) : t0;
+  const int blades = _aperture_blades(p->flare_aperture);
+  const float radius_px = _radius_px(p, piece, roi_in);
+  const gboolean do_halo = p->strength > 0.0f && radius_px >= 1.0f;
+
+  const float flare_radius_px = _flare_radius_px(p, piece, roi_in);
+  const int flare_ds = _flare_buffer_ds(flare_radius_px, roi_in);
+  const int flare_cell = _flare_source_cell(piece, roi_in);
+  float flare_cx;
+  float flare_cy;
+  _flare_geometry(piece, roi_in, flare_ds, &flare_cx, &flare_cy);
+
+  if(!do_halo && !do_stars && !do_flare)
+  {
+    const float add = p->strength - p->scatter;
+    if(fabsf(add) < 1e-6f)
+      dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
+                            piece->colors, roi_in, roi_out);
+    else
+      _process_pointwise(piece, ivoid, ovoid, roi_in, roi_out,
+                         lum, t0, t1, add);
+    return;
+  }
+
+  const int pw0 = (roi_in->width + 1) / 2;
+  const int ph0 = (roi_in->height + 1) / 2;
+  const int pw1 = (pw0 + 1) / 2;
+  const int ph1 = (ph0 + 1) / 2;
+
+  float *const near = dt_alloc_align_float((size_t)pw0 * ph0 * 4);
+  float *const wide = dt_alloc_align_float((size_t)pw1 * ph1 * 4);
+  float *const stars = do_stars
+                     ? dt_alloc_align_float((size_t)pw1 * ph1 * 4)
+                     : NULL;
+  // the ghosts are drawn at their own resolution, from a coarse source map
+  const int flare_w = (roi_in->width + flare_ds - 1) / flare_ds;
+  const int flare_h = (roi_in->height + flare_ds - 1) / flare_ds;
+  const int cell_near = flare_cell / 2;
+  const int smap_w = (pw0 + cell_near - 1) / cell_near;
+  const int smap_h = (ph0 + cell_near - 1) / cell_near;
+  float *const flare = do_flare
+                     ? dt_alloc_align_float((size_t)flare_w * flare_h * 4)
+                     : NULL;
+  float *const smap = do_flare
+                    ? dt_alloc_align_float((size_t)smap_w * smap_h * 4)
+                    : NULL;
+
+  if(!near || !wide || (do_stars && !stars) || (do_flare && (!flare || !smap)))
+  {
+    dt_free_align(near);
+    dt_free_align(wide);
+    dt_free_align(stars);
+    dt_free_align(flare);
+    dt_free_align(smap);
+    dt_iop_set_module_trouble_message(self, _("out of memory"),
+                                      _("not enough memory to allocate the bloom buffers"),
+                                      NULL);
+    dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
+                          piece->colors, roi_in, roi_out);
+    return;
+  }
+
+  _extract_and_downsample((const float *)ivoid, roi_in->width, roi_in->height,
+                          lum, t0, t1, near, pw0, ph0);
+  _downsample_2x2(near, pw0, ph0, wide, pw1, ph1);
+  if(do_flare)
+    _downsample_box_4c((const float *)ivoid, roi_in->width, roi_in->height,
+                       flare_cell, smap, smap_w, smap_h);
+
+  if(do_stars
+     && !_stars_generate(wide, stars, pw1, ph1, branches,
+                         p->star_angle, star_length_q))
+  {
+    dt_free_align(near);
+    dt_free_align(wide);
+    dt_free_align(stars);
+    dt_free_align(flare);
+    dt_free_align(smap);
+    dt_iop_set_module_trouble_message(self, _("out of memory"),
+                                      _("not enough memory to generate the diffraction stars"),
+                                      NULL);
+    dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
+                          piece->colors, roi_in, roi_out);
+    return;
+  }
+
+  if(do_flare)
+  {
+    _flare_source_t flare_src[OPTICALBLOOM_FLARE_MAX_SOURCES];
+    const int flare_ns = _flare_find_sources(smap, smap_w, smap_h,
+                                             lum, t0,
+                                             OPTICALBLOOM_FLARE_SOURCE_WIN,
+                                             flare_src);
+    if(flare_ns < 0)
+    {
+      dt_free_align(near);
+      dt_free_align(wide);
+      dt_free_align(stars);
+      dt_free_align(flare);
+      dt_free_align(smap);
+      dt_iop_set_module_trouble_message(self, _("out of memory"),
+                                        _("not enough memory to find the flare sources"),
+                                        NULL);
+      dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
+                            piece->colors, roi_in, roi_out);
+      return;
+    }
+
+    dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
+    // the preview pipe publishes the global map; only screen canvas pipes
+    // (full / preview2) are allowed to read it back
+    const gboolean gui = self->dev->gui_attached && g;
+    if(gui && dt_pipe_is_preview(piece->pipe)
+       && roi_in->x == 0 && roi_in->y == 0)
+    {
+      // the preview pipe covers the whole image: keep the sources normalized
+      const dt_hash_t source_hash =
+        _flare_source_hash(self, piece->pipe, p, lum, grey);
+      dt_print(DT_DEBUG_PIPE,
+               "[opticalbloom] cached %d flare sources from the preview pipe\n",
+               flare_ns);
+      dt_iop_gui_enter_critical_section(self);
+      const gboolean cache_changed = (g->flare_hash != source_hash);
+      g->flare_ns = flare_ns;
+      for(int s = 0; s < flare_ns; s++)
+      {
+        g->flare_src[s].x =
+          CLAMPF((roi_in->x + (flare_src[s].x + 0.5f) * (float)flare_cell)
+                 / (float)roi_in->width, 0.0f, 1.0f);
+        g->flare_src[s].y =
+          CLAMPF((roi_in->y + (flare_src[s].y + 0.5f) * (float)flare_cell)
+                 / (float)roi_in->height, 0.0f, 1.0f);
+        for(int c = 0; c < 3; c++)
+          g->flare_src[s].color[c] = flare_src[s].color[c];
+      }
+      g->flare_hash = source_hash;
+      g->flare_cache_updated = cache_changed;
+      dt_iop_gui_leave_critical_section(self);
+    }
+
+    gboolean drawn = FALSE;
+    if(gui && dt_pipe_is_canvas(piece->pipe))
+    {
+      _opticalbloom_cached_source_t cached[OPTICALBLOOM_CACHED_SOURCES];
+      int cached_ns = -1;
+      const dt_hash_t h = _flare_source_hash(self, piece->pipe, p, lum, grey);
+
+      dt_iop_gui_enter_critical_section(self);
+      if(g->flare_hash == h && g->flare_ns >= 0)
+      {
+        cached_ns = g->flare_ns;
+        for(int s = 0; s < cached_ns; s++) cached[s] = g->flare_src[s];
+      }
+      dt_iop_gui_leave_critical_section(self);
+
+      if(cached_ns >= 0)
+      {
+        dt_print(DT_DEBUG_PIPE,
+                 "[opticalbloom] using %d cached flare sources\n", cached_ns);
+        const float img_w = piece->iwidth * roi_in->scale / piece->iscale;
+        const float img_h = piece->iheight * roi_in->scale / piece->iscale;
+        const float off = 0.5f * (float)(flare_ds - 1);
+        _flare_draw_t draw[OPTICALBLOOM_CACHED_SOURCES];
+        for(int s = 0; s < cached_ns; s++)
+        {
+          draw[s].x = (cached[s].x * img_w - roi_in->x - off) / (float)flare_ds;
+          draw[s].y = (cached[s].y * img_h - roi_in->y - off) / (float)flare_ds;
+          for(int c = 0; c < 3; c++) draw[s].color[c] = cached[s].color[c];
+        }
+        _flare_draw_sources(draw, cached_ns, flare, flare_w, flare_h,
+                            flare_cx, flare_cy,
+                            flare_radius_px / (float)flare_ds,
+                            p->flare_distance, p->flare_spread,
+                            p->flare_angle * M_PI_F / 180.0f,
+                            p->flare_ring, p->flare_softness, p->flare_ghosts,
+                            blades, p->flare_tint);
+        drawn = TRUE;
+      }
+    }
+
+    if(!drawn)
+    {
+      dt_print(DT_DEBUG_PIPE,
+               "[opticalbloom] using %d local flare sources\n", flare_ns);
+      _flare_draw_local(flare_src, flare_ns, (float)flare_cell, flare_ds,
+                        flare, flare_w, flare_h, flare_cx, flare_cy,
+                        flare_radius_px / (float)flare_ds,
+                        p->flare_distance, p->flare_spread,
+                        p->flare_angle * M_PI_F / 180.0f,
+                        p->flare_ring, p->flare_softness, p->flare_ghosts,
+                        blades, p->flare_tint);
+    }
+  }
+
+  if(do_stars)
+    _saturate_4c(stars, (size_t)pw1 * ph1, lum, p->flare_saturation);
+  if(do_flare)
+    _saturate_4c(flare, (size_t)flare_w * flare_h, lum, p->flare_saturation);
+
+  if(do_halo)
+  {
+    gboolean near_ok;
+    gboolean wide_ok;
+
+    if(p->anisotropy > 0.001f)
+    {
+      const float ratio = _aniso_ratio(p->anisotropy);
+      near_ok = _blur_anisotropic_4c(near, pw0, ph0,
+                                     radius_px * 0.125f, ratio, p->angle);
+      wide_ok = _blur_anisotropic_4c(wide, pw1, ph1,
+                                     radius_px * 0.25f, ratio, p->angle);
+    }
+    else
+    {
+      near_ok = _blur_4c(near, pw0, ph0, radius_px * 0.125f);
+      wide_ok = _blur_4c(wide, pw1, ph1, radius_px * 0.25f);
+    }
+
+    if(!near_ok || !wide_ok)
+    {
+      dt_free_align(near);
+      dt_free_align(wide);
+      dt_free_align(stars);
+      dt_free_align(flare);
+      dt_free_align(smap);
+      dt_iop_set_module_trouble_message(self, _("out of memory"),
+                                        _("not enough memory to blur the bloom buffers"),
+                                        NULL);
+      dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
+                            piece->colors, roi_in, roi_out);
+      return;
+    }
+  }
+
+  const int ox = roi_out->x - roi_in->x;
+  const int oy = roi_out->y - roi_in->y;
+  const int in_width = roi_in->width;
+  const int out_width = roi_out->width;
+  const float near_weight = 1.0f - p->balance;
+  const float wide_weight = p->balance;
+  const float strength = p->strength;
+  const float scatter = p->scatter;
+  const float star_strength = p->star_strength;
+  const float flare_strength = p->flare_strength;
+  const float flare_off = 0.5f * (float)(flare_ds - 1);
+  const float flare_inv = 1.0f / (float)flare_ds;
+  const float saturation = p->saturation;
+  const float halation = p->halation;
+  const gboolean colorize = fabsf(p->tint) > 1e-6f
+                         || fabsf(saturation - 1.0f) > 1e-6f;
+
+  float tint_rgb[3];
+  _tint_color(p->tint, lum, tint_rgb);
+
+  float halation_rgb[3];
+  _halation_color(lum, halation_rgb);
+
+  DT_OMP_FOR()
+  for(int j = 0; j < roi_out->height; j++)
+  {
+    const float *in = (const float *)ivoid
+                      + (size_t)4 * (in_width * (j + oy) + ox);
+    float *out = (float *)ovoid + (size_t)4 * out_width * j;
+
+    const float y_rel = (float)(j + oy);
+    const float v0 = (y_rel - 0.5f) * 0.5f;
+    const float v1 = (y_rel - 1.5f) * 0.25f;
+    const float vf = (y_rel - flare_off) * flare_inv;
+
+    for(int i = 0; i < roi_out->width; i++)
+    {
+      const float x_rel = (float)(i + ox);
+      // 2x2 and 4x4 averages are centered at full-res index 1.0 and 2.0,
+      // hence the different half-pixel offsets in the two sampling grids
+      const float u0 = (x_rel - 0.5f) * 0.5f;
+      const float u1 = (x_rel - 1.5f) * 0.25f;
+      const float uf = (x_rel - flare_off) * flare_inv;
+
+      const float weight = _highlight_weight(in, lum, t0, t1);
+
+      float e[3];
+      for(int c = 0; c < 3; c++)
+        e[c] = fmaxf(in[c], 0.0f) * weight;
+
+      float halo[3];
+      if(do_halo)
+      {
+        float n[4];
+        float w[4];
+        _sample_bilinear_4c(near, pw0, ph0, u0, v0, n);
+        _sample_bilinear_4c(wide, pw1, ph1, u1, v1, w);
+        for(int c = 0; c < 3; c++)
+          halo[c] = near_weight * n[c] + wide_weight * w[c];
+      }
+      else
+      {
+        for(int c = 0; c < 3; c++) halo[c] = e[c];
+      }
+
+      if(colorize)
+      {
+        const float yh = lum[0] * halo[0] + lum[1] * halo[1] + lum[2] * halo[2];
+        for(int c = 0; c < 3; c++)
+        {
+          const float h = (yh + saturation * (halo[c] - yh)) * tint_rgb[c];
+          halo[c] = h < 0.0f ? 0.0f : h;
+        }
+      }
+
+      if(halation > 0.0f)
+      {
+        const float yh = lum[0] * halo[0] + lum[1] * halo[1] + lum[2] * halo[2];
+        // quadratic up to 2.0, then linear: the red scatter comes from the
+        // brightest highlights rather than from the whole glow
+        const float hw = halation * yh * fminf(yh, 2.0f);
+        for(int c = 0; c < 3; c++)
+          halo[c] += hw * halation_rgb[c];
+      }
+
+      float star[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+      if(do_stars)
+        _sample_bilinear_4c(stars, pw1, ph1, u1, v1, star);
+
+      float ghost[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+      if(do_flare)
+      {
+        _sample_bilinear_4c(flare, flare_w, flare_h, uf, vf, ghost);
+        if(colorize)
+        {
+          const float yf = lum[0] * ghost[0] + lum[1] * ghost[1] + lum[2] * ghost[2];
+          for(int c = 0; c < 3; c++)
+          {
+            const float h = (yf + saturation * (ghost[c] - yf)) * tint_rgb[c];
+            ghost[c] = h < 0.0f ? 0.0f : h;
+          }
+        }
+      }
+
+      for(int c = 0; c < 3; c++)
+      {
+        const float v = in[c] - scatter * e[c] + strength * halo[c]
+                        + (do_stars ? star_strength * star[c] : 0.0f)
+                        + (do_flare ? flare_strength * ghost[c] : 0.0f);
+        out[c] = v < 0.0f ? 0.0f : v;
+      }
+      out[3] = in[3];
+
+      in += 4;
+      out += 4;
+    }
+  }
+
+  dt_free_align(near);
+  dt_free_align(wide);
+  dt_free_align(stars);
+  dt_free_align(flare);
+  dt_free_align(smap);
+}
+
+void tiling_callback(dt_iop_module_t *self,
+                     dt_dev_pixelpipe_iop_t *piece,
+                     const dt_iop_roi_t *roi_in,
+                     const dt_iop_roi_t *roi_out,
+                     dt_develop_tiling_t *tiling)
+{
+  const dt_iop_opticalbloom_data_t *d = piece->data;
+  const float radius_px = _radius_px(&d->params, piece, roi_in);
+  const float ratio = _aniso_ratio(d->params.anisotropy);
+  const float halo_support = fmaxf(5.0f, 3.0f * sqrtf(ratio)) * radius_px;
+
+  const float star_px = _star_length_px(&d->params, piece, roi_in);
+  const gboolean do_stars = d->params.effect == DT_OPTICALBLOOM_EFFECT_STARS
+                         && _star_branches(d->params.stars) > 0
+                         && d->params.star_strength > 0.0f
+                         && star_px >= 4.0f;
+  // the star kernel is built on the quarter-resolution buffer, so its
+  // support is 4 * ceil(star_px / 4), not exactly star_px
+  const float star_support = 4.0f * ceilf(star_px * 0.25f);
+
+  const gboolean do_flare = d->params.effect == DT_OPTICALBLOOM_EFFECT_FLARE
+                         && d->params.flare_strength > 0.0f;
+  // commit_params() already does this; repeat it here so a caller that
+  // re-evaluates tiling after commit cannot split an image-centered ghost
+  if(do_flare)
+    piece->process_tiling_ready = FALSE;
+
+  const float support = fmaxf(halo_support, do_stars ? star_support : 0.0f);
+
+  const float flare_radius_px = _flare_radius_px(&d->params, piece, roi_in);
+  const int flare_ds = _flare_buffer_ds(flare_radius_px, roi_in);
+  const int flare_cell = _flare_source_cell(piece, roi_in);
+  const float flare_factor = do_flare ? 1.0f / ((float)flare_ds * flare_ds) : 0.0f;
+  const float smap_factor = do_flare ? 1.0f / ((float)flare_cell * flare_cell) : 0.0f;
+
+  // in + out + half-res glow and its blur temp + quarter-res wide, stars,
+  // flare and source-map temporaries
+  tiling->factor = 2.0f + 0.25f + 0.25f + 0.0625f
+                 + (do_stars ? 0.0625f : 0.0f)
+                 + flare_factor + smap_factor;
+  tiling->factor_cl = tiling->factor;
+  tiling->maxbuf = 1.0f;
+  tiling->maxbuf_cl = 1.0f;
+  tiling->overhead = 0;
+  tiling->overlap = do_flare ? 0 : (int)ceilf(support) + 8;
+  tiling->align = 4;
+}
+
+static void _preview_pipe_finished_callback(gpointer instance,
+                                            dt_iop_module_t *self)
+{
+  dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
+  if(!g || !self->enabled) return;
+
+  dt_iop_gui_enter_critical_section(self);
+  const gboolean updated = g->flare_cache_updated;
+  g->flare_cache_updated = FALSE;
+  dt_iop_gui_leave_critical_section(self);
+
+  // the preview has published a new global source map: redraw the center so
+  // the full pipe stops using its local fallback
+  if(updated) dt_iop_refresh_center(self);
+}
+
+void gui_init(dt_iop_module_t *self)
+{
+  dt_iop_opticalbloom_gui_data_t *g = IOP_GUI_ALLOC(opticalbloom);
+  GtkWidget *main_box = self->widget = dt_gui_vbox();
+
+  g->flare_hash = DT_INVALID_HASH;
+  g->flare_ns = -1;
+  g->flare_cache_updated = FALSE;
+
+  dt_gui_box_add(main_box, dt_ui_section_label_new(C_("section", "source")));
+
+  g->threshold = dt_bauhaus_slider_from_params(self, "threshold");
+  dt_bauhaus_slider_set_digits(g->threshold, 1);
+  gtk_widget_set_tooltip_text(g->threshold,
+                              _("highlights above this scene-linear level are diffused\n"
+                                "the value is in EV above middle gray\n"
+                                "the lens flare also takes its sources from this level"));
+
+  g->knee = dt_bauhaus_slider_from_params(self, "knee");
+  dt_bauhaus_slider_set_digits(g->knee, 2);
+  gtk_widget_set_tooltip_text(g->knee,
+                              _("width of the soft transition above the threshold, in EV\n"
+                                "zero gives a hard cutoff"));
+
+  dt_gui_box_add(main_box, dt_ui_section_label_new(C_("section", "diffusion")));
+
+  g->radius = dt_bauhaus_slider_from_params(self, "radius");
+  dt_bauhaus_slider_set_format(g->radius, "%");
+  dt_bauhaus_slider_set_digits(g->radius, 1);
+  gtk_widget_set_tooltip_text(g->radius,
+                              _("standard deviation of the widest diffusion, in % of the image diagonal"));
+
+  g->balance = dt_bauhaus_slider_from_params(self, "balance");
+  dt_bauhaus_slider_set_format(g->balance, "%");
+  dt_bauhaus_slider_set_factor(g->balance, 100.0f);
+  dt_bauhaus_slider_set_digits(g->balance, 0);
+  gtk_widget_set_tooltip_text(g->balance,
+                              _("zero keeps the glow close to the highlights\n"
+                                "higher values spread it into a wide atmosphere"));
+
+  g->anisotropy = dt_bauhaus_slider_from_params(self, "anisotropy");
+  dt_bauhaus_slider_set_format(g->anisotropy, "%");
+  dt_bauhaus_slider_set_factor(g->anisotropy, 100.0f);
+  dt_bauhaus_slider_set_digits(g->anisotropy, 0);
+  gtk_widget_set_tooltip_text(g->anisotropy,
+                              _("zero keeps the diffusion circular\n"
+                                "higher values stretch it up to a 16:1 ratio"));
+
+  g->angle = dt_bauhaus_slider_from_params(self, "angle");
+  dt_bauhaus_slider_set_format(g->angle, "°");
+  dt_bauhaus_slider_set_digits(g->angle, 0);
+  gtk_widget_set_tooltip_text(g->angle,
+                              _("direction of the stretched diffusion"));
+
+  dt_gui_box_add(main_box, dt_ui_section_label_new(C_("section", "rendering")));
+
+  g->strength = dt_bauhaus_slider_from_params(self, "strength");
+  dt_bauhaus_slider_set_format(g->strength, "%");
+  dt_bauhaus_slider_set_factor(g->strength, 100.0f);
+  dt_bauhaus_slider_set_digits(g->strength, 0);
+  gtk_widget_set_tooltip_text(g->strength,
+                              _("amount of diffused light added back to the image"));
+
+  g->tint = dt_bauhaus_slider_from_params(self, "tint");
+  dt_bauhaus_slider_set_format(g->tint, "%");
+  dt_bauhaus_slider_set_factor(g->tint, 100.0f);
+  dt_bauhaus_slider_set_digits(g->tint, 0);
+  gtk_widget_set_tooltip_text(g->tint,
+                              _("negative cools the glow, positive warms it"));
+
+  g->saturation = dt_bauhaus_slider_from_params(self, "saturation");
+  dt_bauhaus_slider_set_format(g->saturation, "%");
+  dt_bauhaus_slider_set_factor(g->saturation, 100.0f);
+  dt_bauhaus_slider_set_digits(g->saturation, 0);
+  gtk_widget_set_tooltip_text(g->saturation,
+                              _("chroma of the glow; 100 keeps the extracted color"));
+
+  g->halation = dt_bauhaus_slider_from_params(self, "halation");
+  dt_bauhaus_slider_set_format(g->halation, "%");
+  dt_bauhaus_slider_set_factor(g->halation, 100.0f);
+  dt_bauhaus_slider_set_digits(g->halation, 0);
+  gtk_widget_set_tooltip_text(g->halation,
+                              _("adds a warm red scatter to the strongest highlights, like film halation"));
+
+  dt_gui_box_add(main_box, dt_ui_section_label_new(C_("section", "optical effects")));
+
+  g->effect = dt_bauhaus_combobox_from_params(self, "effect");
+  gtk_widget_set_tooltip_text(g->effect,
+                              _("add an optical effect to the diffused highlights"));
+
+  g->flare_saturation = dt_bauhaus_slider_from_params(self, "flare_saturation");
+  dt_bauhaus_slider_set_format(g->flare_saturation, "%");
+  dt_bauhaus_slider_set_factor(g->flare_saturation, 100.0f);
+  dt_bauhaus_slider_set_digits(g->flare_saturation, 0);
+  gtk_widget_set_tooltip_text(g->flare_saturation,
+                              _("chroma of the ghost and of the diffraction stars\n"
+                                "0 gives a neutral gray, 100 keeps the color of the source"));
+
+  g->stars = dt_bauhaus_combobox_from_params(self, "stars");
+  gtk_widget_set_tooltip_text(g->stars,
+                              _("number of diffraction spikes"));
+
+  g->star_strength = dt_bauhaus_slider_from_params(self, "star_strength");
+  dt_bauhaus_slider_set_format(g->star_strength, "%");
+  dt_bauhaus_slider_set_factor(g->star_strength, 100.0f);
+  dt_bauhaus_slider_set_digits(g->star_strength, 0);
+  gtk_widget_set_tooltip_text(g->star_strength,
+                              _("intensity of the diffraction spikes"));
+
+  g->star_length = dt_bauhaus_slider_from_params(self, "star_length");
+  dt_bauhaus_slider_set_format(g->star_length, "%");
+  dt_bauhaus_slider_set_digits(g->star_length, 1);
+  gtk_widget_set_tooltip_text(g->star_length,
+                              _("length of the diffraction spikes, in % of the image diagonal"));
+
+  g->star_angle = dt_bauhaus_slider_from_params(self, "star_angle");
+  dt_bauhaus_slider_set_format(g->star_angle, "°");
+  dt_bauhaus_slider_set_digits(g->star_angle, 0);
+  gtk_widget_set_tooltip_text(g->star_angle,
+                              _("rotation of the diffraction spikes"));
+
+  g->flare_strength = dt_bauhaus_slider_from_params(self, "flare_strength");
+  dt_bauhaus_slider_set_format(g->flare_strength, "%");
+  dt_bauhaus_slider_set_factor(g->flare_strength, 100.0f);
+  // 0.001 in parameter units is 0.1% on screen; the introspection $STEP tag
+  // is not used by dt_bauhaus_slider_from_params()
+  dt_bauhaus_slider_set_step(g->flare_strength, 0.001f);
+  dt_bauhaus_slider_set_digits(g->flare_strength, 1);
+  gtk_widget_set_tooltip_text(g->flare_strength,
+                              _("intensity of the offset lens ghost"));
+
+  g->flare_ghosts = dt_bauhaus_slider_from_params(self, "flare_ghosts");
+  dt_bauhaus_slider_set_digits(g->flare_ghosts, 0);
+  gtk_widget_set_tooltip_text(g->flare_ghosts,
+                              _("number of reflected ghosts"));
+
+  g->flare_distance = dt_bauhaus_slider_from_params(self, "flare_distance");
+  dt_bauhaus_slider_set_format(g->flare_distance, "%");
+  dt_bauhaus_slider_set_factor(g->flare_distance, 100.0f);
+  dt_bauhaus_slider_set_digits(g->flare_distance, 1);
+  gtk_widget_set_tooltip_text(g->flare_distance,
+                              _("position of the first ghost on the line through the source and\n"
+                                "the optical center, relative to the distance of the source\n"
+                                "100% is the exact mirror image through the center\n"
+                                "0% is on the center, negative values stay on the source side"));
+
+  g->flare_spread = dt_bauhaus_slider_from_params(self, "flare_spread");
+  dt_bauhaus_slider_set_digits(g->flare_spread, 2);
+  gtk_widget_set_tooltip_text(g->flare_spread,
+                              _("ratio between the distances of successive ghosts\n"
+                                "each ghost lies on the other side of the center"));
+
+  g->flare_angle = dt_bauhaus_slider_from_params(self, "flare_angle");
+  dt_bauhaus_slider_set_format(g->flare_angle, "°");
+  dt_bauhaus_slider_set_digits(g->flare_angle, 0);
+  gtk_widget_set_tooltip_text(g->flare_angle,
+                              _("rotation of the line of ghosts about the optical center\n"
+                                "zero keeps the ghosts on the line through the source"));
+
+  g->flare_size = dt_bauhaus_slider_from_params(self, "flare_size");
+  dt_bauhaus_slider_set_format(g->flare_size, "%");
+  dt_bauhaus_slider_set_digits(g->flare_size, 1);
+  gtk_widget_set_tooltip_text(g->flare_size,
+                              _("radius of the ghost disks, in % of the image diagonal"));
+
+  g->flare_softness = dt_bauhaus_slider_from_params(self, "flare_softness");
+  dt_bauhaus_slider_set_format(g->flare_softness, "%");
+  dt_bauhaus_slider_set_factor(g->flare_softness, 100.0f);
+  dt_bauhaus_slider_set_digits(g->flare_softness, 0);
+  gtk_widget_set_tooltip_text(g->flare_softness,
+                              _("softness of the ghost edge, relative to the ghost size\n"
+                                "the ghosts look the same at any zoom level and in the export"));
+
+  g->flare_aperture = dt_bauhaus_combobox_from_params(self, "flare_aperture");
+  gtk_widget_set_tooltip_text(g->flare_aperture,
+                              _("shape of the ghosts, set by the lens aperture blades"));
+
+  g->flare_ring = dt_bauhaus_slider_from_params(self, "flare_ring");
+  dt_bauhaus_slider_set_format(g->flare_ring, "%");
+  dt_bauhaus_slider_set_factor(g->flare_ring, 100.0f);
+  dt_bauhaus_slider_set_digits(g->flare_ring, 0);
+  gtk_widget_set_tooltip_text(g->flare_ring,
+                              _("strength of the bright rim on the lens ghosts\n"
+                                "zero gives a flat disk"));
+
+  g->flare_tint = dt_bauhaus_slider_from_params(self, "flare_tint");
+  dt_bauhaus_slider_set_format(g->flare_tint, "%");
+  dt_bauhaus_slider_set_factor(g->flare_tint, 100.0f);
+  dt_bauhaus_slider_set_digits(g->flare_tint, 0);
+  gtk_widget_set_tooltip_text(g->flare_tint,
+                              _("chromatic aberration along the edge of the ghosts\n"
+                                "zero removes it, positive puts a warm fringe outside,\n"
+                                "negative a cool one"));
+
+  dt_gui_new_collapsible_section(&g->advanced_expander,
+                                 "plugins/darkroom/opticalbloom/expanded_advanced",
+                                 _("advanced"),
+                                 GTK_BOX(main_box),
+                                 DT_ACTION(self));
+  self->widget = GTK_WIDGET(g->advanced_expander.container);
+
+  g->scatter = dt_bauhaus_slider_from_params(self, "scatter");
+  dt_bauhaus_slider_set_format(g->scatter, "%");
+  dt_bauhaus_slider_set_factor(g->scatter, 100.0f);
+  dt_bauhaus_slider_set_digits(g->scatter, 0);
+  gtk_widget_set_tooltip_text(g->scatter,
+                              _("amount of light removed from the source before diffusion\n"
+                                "matching strength and scatter approximates energy conservation"));
+
+  DT_CONTROL_SIGNAL_HANDLE(DT_SIGNAL_DEVELOP_PREVIEW_PIPE_FINISHED,
+                           _preview_pipe_finished_callback);
+
+  self->widget = main_box;
+}
+
+void gui_cleanup(dt_iop_module_t *self)
+{
+  DT_CONTROL_SIGNAL_DISCONNECT(_preview_pipe_finished_callback, self);
+}
+
+void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
+{
+  dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
+  const dt_iop_opticalbloom_params_t *p = self->params;
+
+  if(!w || w == g->anisotropy)
+    gtk_widget_set_visible(g->angle, p->anisotropy > 0.0f);
+
+  if(!w || w == g->effect || w == g->flare_ghosts)
+  {
+    const gboolean stars_on = p->effect == DT_OPTICALBLOOM_EFFECT_STARS;
+    const gboolean flare_on = p->effect == DT_OPTICALBLOOM_EFFECT_FLARE;
+
+    gtk_widget_set_visible(g->flare_saturation, flare_on || stars_on);
+    gtk_widget_set_visible(g->stars, stars_on);
+    gtk_widget_set_visible(g->star_strength, stars_on);
+    gtk_widget_set_visible(g->star_length, stars_on);
+    gtk_widget_set_visible(g->star_angle, stars_on);
+
+    gtk_widget_set_visible(g->flare_strength, flare_on);
+    gtk_widget_set_visible(g->flare_ghosts, flare_on);
+    gtk_widget_set_visible(g->flare_distance, flare_on);
+    // spacing only matters with several ghosts
+    gtk_widget_set_visible(g->flare_spread, flare_on && p->flare_ghosts > 1);
+    gtk_widget_set_visible(g->flare_angle, flare_on);
+    gtk_widget_set_visible(g->flare_size, flare_on);
+    gtk_widget_set_visible(g->flare_softness, flare_on);
+    gtk_widget_set_visible(g->flare_aperture, flare_on);
+    gtk_widget_set_visible(g->flare_ring, flare_on);
+    gtk_widget_set_visible(g->flare_tint, flare_on);
+  }
+}
+
+void gui_update(dt_iop_module_t *self)
+{
+  dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
+  dt_gui_update_collapsible_section(&g->advanced_expander);
+  gui_changed(self, NULL, NULL);
+}
+
+// clang-format off
+// modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
+// vim: shiftwidth=2 expandtab tabstop=2 cindent
+// kate: tab-indents: off; indent-width 2; replace-tabs on; indent-mode cstyle; remove-trailing-spaces modified;
+// clang-format on
