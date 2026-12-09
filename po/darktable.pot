@@ -33563,10 +33563,11 @@ msgid ""
 "negative a cool one"
 msgstr ""
 
-#: ../src/iop/opticalbloom.c:1778
+#: ../src/iop/opticalbloom.c:2130
 msgid ""
 "amount of light removed from the source before diffusion\n"
-"matching strength and scatter approximates energy conservation"
+"the counterpart of strength: equal values keep the energy\n"
+"only acts on the pixels above the threshold"
 msgstr ""
 
 #: ../src/iop/opticalbloom.c:48

@@ -157,7 +157,6 @@ typedef struct dt_iop_opticalbloom_gui_data_t
   GtkWidget *flare_tint;
   GtkWidget *flare_saturation;
   GtkWidget *scatter;
-  dt_gui_collapsible_section_t advanced_expander;
   dt_hash_t flare_hash;
   int flare_ns;
   gboolean flare_cache_updated;
@@ -670,6 +669,8 @@ static gboolean _blur_anisotropic_4c(float *const buf,
      a fraction of their radius */
 
 #define OPTICALBLOOM_FLARE_MAX_SOURCES 12
+// must match the $MAX of flare_ghosts in the params
+#define OPTICALBLOOM_FLARE_MAX_GHOSTS 5
 #define OPTICALBLOOM_FLARE_WIN_MIN 4.0f
 #define OPTICALBLOOM_FLARE_WIN_MAX 24.0f
 #define OPTICALBLOOM_FLARE_SOURCE_WIN 6.0f
@@ -862,7 +863,7 @@ static void _flare_draw_sources(const _flare_draw_t *const src, const int ns,
 
   memset(flare, 0, (size_t)fw * fh * 4 * sizeof(float));
 
-  const int n = CLAMP(ghosts, 1, 3);
+  const int n = CLAMP(ghosts, 1, OPTICALBLOOM_FLARE_MAX_GHOSTS);
   const float ring_a = CLAMPF(ring, 0.0f, 1.0f);
   // half-width of the edge transition, as a fraction of the ghost radius
   const float soft = 0.04f + 0.4f * CLAMPF(softness, 0.0f, 1.0f);
@@ -1798,7 +1799,7 @@ int process_cl(dt_iop_module_t *self,
     const int draw_ns = _flare_prepare_draw(self, piece, p, roi_in, src, ns,
                                             flare_cell, flare_ds, lum, grey, draw);
 
-    const int n = CLAMP(p->flare_ghosts, 1, 3);
+    const int n = CLAMP(p->flare_ghosts, 1, OPTICALBLOOM_FLARE_MAX_GHOSTS);
     const float ca = 0.08f * CLAMPF(p->flare_tint, -1.0f, 1.0f);
     const float soft = 0.04f + 0.4f * CLAMPF(p->flare_softness, 0.0f, 1.0f);
     const float rim_c = 0.93f - 0.5f * soft;
@@ -2121,6 +2122,15 @@ void gui_init(dt_iop_module_t *self)
   gtk_widget_set_tooltip_text(g->strength,
                               _("amount of diffused light added back to the image"));
 
+  g->scatter = dt_bauhaus_slider_from_params(self, "scatter");
+  dt_bauhaus_slider_set_format(g->scatter, "%");
+  dt_bauhaus_slider_set_factor(g->scatter, 100.0f);
+  dt_bauhaus_slider_set_digits(g->scatter, 0);
+  gtk_widget_set_tooltip_text(g->scatter,
+                              _("amount of light removed from the source before diffusion\n"
+                                "the counterpart of strength: equal values keep the energy\n"
+                                "only acts on the pixels above the threshold"));
+
   g->tint = dt_bauhaus_slider_from_params(self, "tint");
   dt_bauhaus_slider_set_format(g->tint, "%");
   dt_bauhaus_slider_set_factor(g->tint, 100.0f);
@@ -2252,25 +2262,8 @@ void gui_init(dt_iop_module_t *self)
                                 "zero removes it, positive puts a warm fringe outside,\n"
                                 "negative a cool one"));
 
-  dt_gui_new_collapsible_section(&g->advanced_expander,
-                                 "plugins/darkroom/opticalbloom/expanded_advanced",
-                                 _("advanced"),
-                                 GTK_BOX(main_box),
-                                 DT_ACTION(self));
-  self->widget = GTK_WIDGET(g->advanced_expander.container);
-
-  g->scatter = dt_bauhaus_slider_from_params(self, "scatter");
-  dt_bauhaus_slider_set_format(g->scatter, "%");
-  dt_bauhaus_slider_set_factor(g->scatter, 100.0f);
-  dt_bauhaus_slider_set_digits(g->scatter, 0);
-  gtk_widget_set_tooltip_text(g->scatter,
-                              _("amount of light removed from the source before diffusion\n"
-                                "matching strength and scatter approximates energy conservation"));
-
   DT_CONTROL_SIGNAL_HANDLE(DT_SIGNAL_DEVELOP_PREVIEW_PIPE_FINISHED,
                            _preview_pipe_finished_callback);
-
-  self->widget = main_box;
 }
 
 void gui_cleanup(dt_iop_module_t *self)
@@ -2313,8 +2306,6 @@ void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
 
 void gui_update(dt_iop_module_t *self)
 {
-  dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
-  dt_gui_update_collapsible_section(&g->advanced_expander);
   gui_changed(self, NULL, NULL);
 }
 

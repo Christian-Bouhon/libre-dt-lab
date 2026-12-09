@@ -45720,7 +45720,7 @@ msgstr "Point d’accès local ; l’image d’aperçu optionnelle reste sur cet
 
 #: ../src/iop/opticalbloom.c:152
 msgid "optical bloom & glow"
-msgstr "Bloom et halo optiques"
+msgstr "Diffusion optique et halo"
 
 #: ../src/iop/opticalbloom.c:157
 msgid "bloom|glow|halation|diffusion|orton"
@@ -45728,11 +45728,11 @@ msgstr "bloom|lueur|halo|halation|diffusion|orton"
 
 #: ../src/iop/opticalbloom.c:163
 msgid "simulate optical bloom, glow and halation from bright scene-referred highlights"
-msgstr "Simule le bloom, la lueur et l’halation à partir des hautes lumières d’une scène linéaire"
+msgstr "Simule la Diffusion optique, la lueur et l’halation à partir des hautes lumières d’une scène linéaire"
 
 #: ../src/iop/opticalbloom.c:238
 msgid "subtle glow"
-msgstr "Lueur subtile"
+msgstr "halo lumineux subtile"
 
 #: ../src/iop/opticalbloom.c:250
 msgid "warm halation"
@@ -45853,7 +45853,7 @@ msgid ""
 "chroma of the ghost and of the diffraction stars\n"
 "0 gives a neutral gray, 100 keeps the color of the source"
 msgstr ""
-"Chroma des ghosts et des étoiles de diffraction\n"
+"Chroma des flares et des étoiles de diffraction\n"
 "0 donne un gris neutre, 100 conserve la couleur de la source"
 
 #: ../src/iop/opticalbloom.c:1672
@@ -45942,21 +45942,23 @@ msgstr ""
 "zéro la supprime, une valeur positive place une frange chaude à l’extérieur,\n"
 "une valeur négative une frange froide"
 
-#: ../src/iop/opticalbloom.c:1778
+#: ../src/iop/opticalbloom.c:2130
 msgid ""
 "amount of light removed from the source before diffusion\n"
-"matching strength and scatter approximates energy conservation"
+"the counterpart of strength: equal values keep the energy\n"
+"only acts on the pixels above the threshold"
 msgstr ""
 "Quantité de lumière retirée de la source avant diffusion\n"
-"une intensité égale au retrait approxime la conservation de l’énergie"
+"pendant de l’intensité : des valeurs égales conservent l’énergie\n"
+"n’agit que sur les pixels au-dessus du seuil"
 
 #: ../src/iop/opticalbloom.c:48
 msgid "diffraction stars"
-msgstr "étoiles de diffraction"
+msgstr "Etoiles de diffraction"
 
 #: ../src/iop/opticalbloom.c:49
 msgid "lens flare"
-msgstr "flare optique"
+msgstr "Flare optique"
 
 #: ../src/iop/opticalbloom.c:54
 msgid "4 branches"
@@ -45972,7 +45974,7 @@ msgstr "8 branches"
 
 #: ../src/iop/opticalbloom.c:61
 msgid "circle"
-msgstr "cercle"
+msgstr "Cercle"
 
 #: ../src/iop/opticalbloom.c:62
 msgid "5 blades"
@@ -45996,88 +45998,88 @@ msgstr "9 lamelles"
 
 #: ../src/iop/opticalbloom.c:71
 msgid "threshold (EV)"
-msgstr "seuil (EV)"
+msgstr "Seuil (EV)"
 
 #: ../src/iop/opticalbloom.c:72
 msgid "soft knee (EV)"
-msgstr "genou doux (EV)"
+msgstr "genou (EV)"
 
 #: ../src/iop/opticalbloom.c:73
 msgid "diffusion scale"
-msgstr "échelle de diffusion"
+msgstr "Echelle de diffusion"
 
 #: ../src/iop/opticalbloom.c:74
 msgid "near/far balance"
-msgstr "équilibre proche/lointain"
+msgstr "Equilibre proche/lointain"
 
 #: ../src/iop/opticalbloom.c:75
 msgid "anisotropy"
-msgstr "anisotropie"
+msgstr "Anisotropie"
 
 #: ../src/iop/opticalbloom.c:78
 msgid "scatter"
-msgstr "retrait"
+msgstr "Retrait"
 
 #: ../src/iop/opticalbloom.c:81
 msgid "halation"
-msgstr "halation"
+msgstr "Halation"
 
 #: ../src/iop/opticalbloom.c:83
 msgid "branches"
-msgstr "branches"
+msgstr "Branches"
 
 #: ../src/iop/opticalbloom.c:84
 msgid "star strength"
-msgstr "intensité des étoiles"
+msgstr "Intensité des étoiles"
 
 #: ../src/iop/opticalbloom.c:85
 msgid "star length"
-msgstr "longueur des étoiles"
+msgstr "Longueur des étoiles"
 
 #: ../src/iop/opticalbloom.c:86
 msgid "star angle"
-msgstr "angle des étoiles"
+msgstr "Angle des étoiles"
 
 #: ../src/iop/opticalbloom.c:87
 msgid "flare strength"
-msgstr "intensité du flare"
+msgstr "Intensité du flare"
 
 #: ../src/iop/opticalbloom.c:88
 msgid "ghosts"
-msgstr "ghosts"
+msgstr "Flares"
 
 #: ../src/iop/opticalbloom.c:89
 msgid "ring"
-msgstr "anneau"
+msgstr "Cercle"
 
 #: ../src/iop/opticalbloom.c:90
 msgid "flare distance"
-msgstr "distance du flare"
+msgstr "Distance du flare"
 
 #: ../src/iop/opticalbloom.c:91
 msgid "ghost spacing"
-msgstr "espacement des ghosts"
+msgstr "Espacement des flares"
 
 #: ../src/iop/opticalbloom.c:92
 msgid "flare angle"
-msgstr "angle du flare"
+msgstr "Angle du flare"
 
 #: ../src/iop/opticalbloom.c:93
 msgid "flare size"
-msgstr "taille du flare"
+msgstr "Taille du flare"
 
 #: ../src/iop/opticalbloom.c:94
 msgid "edge softness"
-msgstr "douceur du bord"
+msgstr "Douceur du bord"
 
 #: ../src/iop/opticalbloom.c:95
 msgid "aperture shape"
-msgstr "forme du diaphragme"
+msgstr "Forme du diaphragme"
 
 #: ../src/iop/opticalbloom.c:96
 msgid "fringe"
-msgstr "frange"
+msgstr "Frange"
 
 #: ../src/iop/opticalbloom.c:97
 msgid "ghost chroma"
-msgstr "chroma des ghosts"
+msgstr "Chroma de l'effet optiques"
