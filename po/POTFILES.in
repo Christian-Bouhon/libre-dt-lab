@@ -70,6 +70,7 @@ build/lib/libre-dt-lab/plugins/introspection_mask_manager.c
 build/lib/libre-dt-lab/plugins/introspection_monochrome.c
 build/lib/libre-dt-lab/plugins/introspection_negadoctor.c
 build/lib/libre-dt-lab/plugins/introspection_nlmeans.c
+build/lib/libre-dt-lab/plugins/introspection_opticalbloom.c
 build/lib/libre-dt-lab/plugins/introspection_overexposed.c
 build/lib/libre-dt-lab/plugins/introspection_overlay.c
 build/lib/libre-dt-lab/plugins/introspection_primaries.c

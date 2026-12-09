@@ -33364,3 +33364,339 @@ msgstr ""
 #: ../src/views/view.c:1725
 msgid "mouse actions"
 msgstr ""
+
+#: ../src/iop/opticalbloom.c:152
+msgid "optical bloom & glow"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:157
+msgid "bloom|glow|halation|diffusion|orton"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:163
+msgid "simulate optical bloom, glow and halation from bright scene-referred highlights"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:238
+msgid "subtle glow"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:250
+msgid "warm halation"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:260
+msgid "anamorphic streak"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:271
+msgid "diffraction star 6"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1203
+msgid "out of memory"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1204
+msgid "not enough memory to allocate the bloom buffers"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1228
+msgid "not enough memory to generate the diffraction stars"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1250
+msgid "not enough memory to find the flare sources"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1375
+msgid "not enough memory to blur the bloom buffers"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1581
+msgctxt "section"
+msgid "source"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:73
+msgctxt "section"
+msgid "diffusion"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1626
+msgctxt "section"
+msgid "rendering"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1656
+msgctxt "section"
+msgid "optical effects"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1586
+msgid ""
+"highlights above this scene-linear level are diffused\n"
+"the value is in EV above middle gray\n"
+"the lens flare also takes its sources from this level"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1593
+msgid ""
+"width of the soft transition above the threshold, in EV\n"
+"zero gives a hard cutoff"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1602
+msgid "standard deviation of the widest diffusion, in % of the image diagonal"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1609
+msgid ""
+"zero keeps the glow close to the highlights\n"
+"higher values spread it into a wide atmosphere"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1617
+msgid ""
+"zero keeps the diffusion circular\n"
+"higher values stretch it up to a 16:1 ratio"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1624
+msgid "direction of the stretched diffusion"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1633
+msgid "amount of diffused light added back to the image"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1640
+msgid "negative cools the glow, positive warms it"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1647
+msgid "chroma of the glow; 100 keeps the extracted color"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1654
+msgid "adds a warm red scatter to the strongest highlights, like film halation"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1660
+msgid "add an optical effect to the diffused highlights"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1667
+msgid ""
+"chroma of the ghost and of the diffraction stars\n"
+"0 gives a neutral gray, 100 keeps the color of the source"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1672
+msgid "number of diffraction spikes"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1679
+msgid "intensity of the diffraction spikes"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1685
+msgid "length of the diffraction spikes, in % of the image diagonal"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1691
+msgid "rotation of the diffraction spikes"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1701
+msgid "intensity of the offset lens ghost"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1706
+msgid "number of reflected ghosts"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1713
+msgid ""
+"position of the first ghost on the line through the source and\n"
+"the optical center, relative to the distance of the source\n"
+"100% is the exact mirror image through the center\n"
+"0% is on the center, negative values stay on the source side"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1721
+msgid ""
+"ratio between the distances of successive ghosts\n"
+"each ghost lies on the other side of the center"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1728
+msgid ""
+"rotation of the line of ghosts about the optical center\n"
+"zero keeps the ghosts on the line through the source"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1735
+msgid "radius of the ghost disks, in % of the image diagonal"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1742
+msgid ""
+"softness of the ghost edge, relative to the ghost size\n"
+"the ghosts look the same at any zoom level and in the export"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1747
+msgid "shape of the ghosts, set by the lens aperture blades"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1754
+msgid ""
+"strength of the bright rim on the lens ghosts\n"
+"zero gives a flat disk"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1762
+msgid ""
+"chromatic aberration along the edge of the ghosts\n"
+"zero removes it, positive puts a warm fringe outside,\n"
+"negative a cool one"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1778
+msgid ""
+"amount of light removed from the source before diffusion\n"
+"matching strength and scatter approximates energy conservation"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:48
+msgid "diffraction stars"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:49
+msgid "lens flare"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:54
+msgid "4 branches"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:55
+msgid "6 branches"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:56
+msgid "8 branches"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:61
+msgid "circle"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:62
+msgid "5 blades"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:63
+msgid "6 blades"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:64
+msgid "7 blades"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:65
+msgid "8 blades"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:66
+msgid "9 blades"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:71
+msgid "threshold (EV)"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:72
+msgid "soft knee (EV)"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:73
+msgid "diffusion scale"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:74
+msgid "near/far balance"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:75
+msgid "anisotropy"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:78
+msgid "scatter"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:81
+msgid "halation"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:83
+msgid "branches"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:84
+msgid "star strength"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:85
+msgid "star length"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:86
+msgid "star angle"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:87
+msgid "flare strength"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:88
+msgid "ghosts"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:89
+msgid "ring"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:90
+msgid "flare distance"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:91
+msgid "ghost spacing"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:92
+msgid "flare angle"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:93
+msgid "flare size"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:94
+msgid "edge softness"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:95
+msgid "aperture shape"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:96
+msgid "fringe"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:97
+msgid "ghost chroma"
+msgstr ""
