@@ -2958,6 +2958,7 @@ static gpointer _series_thread(gpointer data)
 
     char *base_json = NULL;
     char *refstats = NULL;
+    const char *source = "none";
     if(dt_is_valid_imgid(refid))
     {
       dt_develop_t refdev;
@@ -2967,14 +2968,25 @@ static gpointer _series_thread(gpointer data)
 
       refstats = dt_assistant_stats_build(refid, batch->exposure_bias, NULL);
       if(use_candidates && refstats)
+      {
         base_json = dt_assistant_candidates_json_for_dev(&refdev, refstats,
                                                          intent, NULL);
+        if(base_json) source = "fast path";
+      }
       if(!base_json)
+      {
         base_json = _series_reference_plan(&batch->config, &refdev, refstats,
                                            request, intent, language,
                                            &batch->cancel);
+        if(base_json) source = "model";
+      }
       dt_dev_cleanup(&refdev);
     }
+
+    dt_print(DT_DEBUG_AI,
+             "[assistant] series group %u/%u: %u image(s), reference %d, "
+             "plan from %s",
+             g + 1, groups->len, group->items->len, refid, source);
 
     if(!base_json)
     {
