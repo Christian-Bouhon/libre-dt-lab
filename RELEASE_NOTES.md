@@ -177,7 +177,10 @@ changes (where available).
 
 ## Other Changes
 
-- N/A
+- The AI assistant now talks only to a local or private-network model server
+  (Ollama, LM Studio, vLLM or llama.cpp). Cloud providers, API keys and cloud
+  models were removed; the optional preview image stays on your machine or
+  private LAN.
 
 ## Bug Fixes
 

@@ -153,19 +153,13 @@ the licence, author and source; new packages also carry a `LICENSE.txt` and a
 | `upscale-bsrgan` | upscale | Apache-2.0 | <https://github.com/cszn/BSRGAN> |
 | `upscale-realplksr` | upscale | MIT | <https://github.com/dslisleedh/PLKSR> |
 
-## 6. AI providers (optional services, not bundled)
+The assistant can also connect to a locally installed Ollama, LM Studio, vLLM or
+llama.cpp server. Those programs are not distributed with Libre DT-Lab and
+remain under their own licences.
 
-The AI assistant can connect, with a key you supply, to services operated by
-third parties (for example Ollama, OpenAI, Anthropic, Google, DeepSeek,
-OpenRouter, Groq, Mistral, xAI, Together AI, Fireworks AI, Perplexity, a local
-server such as LM Studio, vLLM or llama.cpp, or a custom endpoint). No
-provider software or key is distributed with Libre DT-Lab. Use of those
-services is governed by each provider's own terms. See the AI assistant section
-of the [privacy policy](docs/privacy-policy.md).
-
-## 7. Trademarks
+## 6. Trademarks
 
 darktable and the names of the third parties above belong to their respective
 owners. Libre DT-Lab is an independent fork and is not affiliated with,
-endorsed by, or sponsored by the darktable project, the Academy of Motion
-Picture Arts and Sciences, or any AI provider.
+endorsed by, or sponsored by the darktable project or the Academy of Motion
+Picture Arts and Sciences.

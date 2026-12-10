@@ -96,26 +96,20 @@ Edits are non-destructive, and suggestions can be inaccurate: results depend
 heavily on the model you choose.
 
 - **Disabled by default.** The panel is hidden in darkroom and lighttable until
-  you enable it in *Preferences > Assistant*. Enabling it requires accepting a
-  risk screen covering cloud costs and the photos that can leave your machine;
-  a restart is then required. Disabling it hides the panel and withdraws the
-  consent.
-- **Four API adapters:** Ollama, OpenAI-compatible, Google Gemini and Anthropic
-  Claude. The OpenAI-compatible adapter covers OpenAI, DeepSeek, OpenRouter,
-  Groq, Mistral, xAI, Together AI, Fireworks AI, Perplexity, local servers
-  (LM Studio, vLLM, llama.cpp) and a custom endpoint through presets.
-- **Local first:** Ollama or a local OpenAI-compatible server works offline,
-  with no account and no API key. Cloud providers are optional and use your own
-  API key. A second warning appears the first time you select a cloud preset.
-- **What is sent to a cloud provider:** text and numbers only (camera and lens
-  data, current slider values, simple image statistics and your request), never
-  file names, GPS coordinates, serial numbers or the original file. An optional
-  **preview image** (1280 px JPEG, no metadata) is **off by default** and is
-  reset off each time the assistant is enabled. It may contain faces, people,
-  documents, screens or location clues.
-- Keys are stored only in your system's secure store (GNOME Keyring, KWallet,
-  macOS Keychain or Windows Credential Manager), one slot per preset. The
-  developer receives nothing: there is no server and no telemetry.
+  you enable it in *Preferences > Assistant*. A short notice explains that
+  everything stays local and that the preview is optional; a restart is then
+  required. Disabling it hides the panel and withdraws the consent.
+- **Local model servers only.** The assistant talks to Ollama, LM Studio, vLLM
+  or llama.cpp on localhost or a private LAN address. Cloud providers, API keys
+  and cloud models are not supported. Detect searches for these servers
+  automatically.
+- **What is sent:** text and numbers only (camera and lens data, current slider
+  values, simple image statistics and your request), never file names, GPS
+  coordinates, serial numbers or the original file. An optional **preview
+  image** (1280 px JPEG, no metadata) is **off by default** and is reset off
+  each time the assistant is enabled. On a private LAN it can leave this
+  machine, but it never reaches the internet.
+- No account, no API key, no telemetry. The developer receives nothing.
 
 Setup and details: [dev-doc/AI_ASSISTANT.md](dev-doc/AI_ASSISTANT.md). Privacy:
 see the [privacy policy](docs/privacy-policy.md).
@@ -212,7 +206,7 @@ sponsored by** the darktable project.
 - Database schema may differ from official darktable, **use a separate library**
 - The `.lab.xmp` sidecar format is specific to Libre DT-Lab
 - The **AI assistant is experimental and disabled by default**. Its suggestions can be wrong; review them before applying
-- If you enable a **cloud AI provider**, your request data is sent to that provider (see [AI assistant](#ai-assistant-experimental-opt-in) and the [privacy policy](docs/privacy-policy.md))
+- The **AI assistant only talks to a local or private-network model server** (Ollama, LM Studio, vLLM or llama.cpp); cloud providers are not supported (see [AI assistant](#ai-assistant-experimental-opt-in) and the [privacy policy](docs/privacy-policy.md))
 
 ---
 

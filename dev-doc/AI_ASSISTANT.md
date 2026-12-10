@@ -8,6 +8,10 @@ The assistant can adjust modules that are already active, and can **activate
 allowed modules** that are available but inactive. The photographer reviews the
 proposal and applies or ignores it.
 
+The assistant talks only to a **local model server** (Ollama, LM Studio, vLLM
+or llama.cpp) on localhost or a private LAN address. Cloud providers, API keys
+and cloud models are not supported.
+
 ## Enabling and consent
 
 The assistant is **disabled by default**. `plugins/assistant/enabled` is false,
@@ -17,26 +21,22 @@ checks `dt_assistant_is_enabled()` before doing anything.
 Enable it in *Preferences > Assistant*. The checkbox opens a modal risk screen
 that explains:
 
-- cloud calls are billed by the provider on the user's account;
-- a lighttable batch processes up to 1,000 images (10 by default), and
-  auto-refine can use a second request per image;
-- by default only text and numbers are sent, but the optional preview image may
-  contain faces, people, documents, screens or location clues;
-- the request goes directly to the provider, not to the developer, and API keys
-  stay in the system credential store.
+- the assistant runs entirely on your computer and only talks to the local
+  model server you choose; no cloud provider is involved;
+- by default only text and numbers are shared, never file names, GPS
+  coordinates, serial numbers or the original file;
+- the preview image is optional and off by default; if enabled, the JPEG stays
+  on your machine or private LAN, never on the internet;
+- AI suggestions can be wrong; review them before applying, and you can disable
+  the assistant at any time.
 
 The user must tick an acknowledgement before the enable button becomes
 sensitive. Accepting writes `plugins/assistant/consent_version` and forces
 `plugins/assistant/send_image` to false. A restart is required because the panel
-is built at startup. Disabling clears `consent_version` and
-`cloud_consent_version`, stops any running request or batch, and hides the panel
-until the next restart.
+is built at startup. Disabling clears `consent_version`, stops any running
+request or batch, and hides the panel until the next restart.
 
-The first time a cloud preset or a cloud provider is selected, a second warning
-is shown. It is gated by `plugins/assistant/cloud_consent_version`; cancelling
-it restores the previous provider (or Ollama). Cloud requests are also blocked
-at `dt_assistant_config_is_ready()` if this consent is missing, so editing
-`darktablerc` by hand cannot bypass the screen.
+There is no cloud consent and no API key.
 
 ## Privacy
 
@@ -53,37 +53,44 @@ original file.
 
 An optional **preview image** can be enabled in the assistant: a 1280 px JPEG
 (quality 90) of the **current darkroom render**, generated in memory, with no
-metadata. It is
-opt-in and off by default. All API providers attempt it only when enabled; the
-selected model must support vision. If preview capture fails or the provider
-rejects the image, the assistant continues text-only and logs the fallback.
-When the rejection clearly means the model cannot accept images (as opposed to
-a payload-size limit), the **send preview image** option is unchecked and saved
-off, so the following images and requests use text only.
-
-Ollama and local OpenAI-compatible servers run locally. Use a local model for a
-fully offline setup.
+metadata. It is opt-in and off by default. It is sent only to the configured
+local model endpoint. On loopback it stays on this machine; on a private LAN it
+can reach the model-server host, but never the public Internet. The selected model must
+support vision; if preview capture fails or the model rejects the image, the
+assistant continues text-only and logs the fallback. When the rejection clearly
+means the model cannot accept images (as opposed to a payload-size limit), the
+**send preview image** option is unchecked and saved off.
 
 ## Setup
 
 Preferences -> **Assistant**.
 
-### Ollama (local, recommended)
+### Ollama, LM Studio, vLLM or llama.cpp
 
-1. Install Ollama and pull a model. `llama3.1:8b` is a reliable baseline;
-   `qwen2.5:7b` and `qwen2.5-coder:7b` are worth testing for strict JSON.
-   Avoid very large models on a 22 GB machine.
-2. In the Assistant preferences:
-   - provider: **Ollama (local)**
-   - endpoint: `http://localhost:11434/api/chat`
-   - model: click **detect** and choose an installed local model.
+The **local system** list and the **detect** button search the machine for
+these servers on their default ports. Choose one in the list, or type an
+endpoint. The assistant uses the native Ollama API for `/api/chat` endpoints and
+the OpenAI-compatible API for `/v1/chat/completions` endpoints.
 
-No API key is needed. The model field is a dropdown with a free-text entry.
-Ollama cloud models (names ending in `-cloud` or `:cloud`) are opt-in:
-enable **include Ollama cloud models**, then click **detect**. Text is then sent
-to Ollama cloud. If the optional preview image is enabled and the selected
-Ollama model supports vision, it is sent as well. Ollama cloud usually requires
-signing in with Ollama outside darktable.
+- **Ollama** (default port 11434): install Ollama and pull a model.
+  `llama3.1:8b` is a reliable baseline; `qwen2.5:7b` and `qwen2.5-coder:7b` are
+  worth testing for strict JSON. Endpoint:
+  `http://localhost:11434/api/chat`.
+- **LM Studio** (default port 1234): load a model and enable its local server.
+  Endpoint: `http://127.0.0.1:1234/v1/chat/completions`.
+- **vLLM** (default port 8000): serve a model with `vllm serve <model>`.
+  Endpoint: `http://127.0.0.1:8000/v1/chat/completions`.
+- **llama.cpp** (default port 8080): run `llama-server -m model.gguf`.
+  Endpoint: `http://127.0.0.1:8080/v1/chat/completions`.
+
+No API key is needed. Click **detect** to list the models exposed by the
+selected server. The model field is a dropdown with a free-text entry. Names
+ending in `-cloud` or `:cloud` are filtered from the list and rejected by the
+configuration check.
+
+A server on another machine of the private LAN can be used by typing its
+literal address, for example `http://192.168.x.y:11434/api/chat` for Ollama or
+`http://192.168.x.y:1234/v1/chat/completions` for LM Studio.
 
 ### Optional preview image
 
@@ -93,59 +100,27 @@ assistant panel and Preferences -> Assistant. When enabled:
 - a 1280 px JPEG (quality 90) of the current darkroom render is generated in
   memory;
 - no file is written, and no metadata, filename or GPS is included;
-- all provider adapters can send it, including Anthropic Claude and Google
-  Gemini with a vision-capable model — these providers are **not** text-only;
-  the selected model must still support vision;
+- the JPEG is sent only to the configured local model endpoint;
 - the text request and local statistics are still sent;
 - if the model does not support images, or capture/upload fails, the assistant
   falls back to text-only and logs it.
 
 The setting applies to all following photos until unchecked.
 
-### API providers (cloud, optional)
+### Endpoint rules
 
-The assistant has four adapters:
-- **Ollama** (native local API);
-- **OpenAI-compatible** (one adapter, with service presets);
-- **Google Gemini** (native API);
-- **Anthropic Claude** (native Messages API + JSON tool use).
+The endpoint must be:
 
-The OpenAI-compatible adapter uses presets for **OpenAI**, **DeepSeek**,
-**OpenRouter**, **Groq**, **Mistral**, **xAI Grok**, **Together AI**,
-**Fireworks AI**, **Perplexity**, **local server** (LM Studio, vLLM, llama.cpp
-server) and **custom API**. A preset fills the endpoint and default model; both
-remain editable.
+- `http://localhost:11434/api/chat` (canonicalized to `127.0.0.1`), or
+- a literal IPv4 loopback/RFC1918 address (`127.0.0.0/8`, `10/8`,
+  `172.16/12`, `192.168/16`), or
+- a literal IPv6 loopback/ULA address (`::1`, `fc00::/7`),
 
-For the selected provider or preset:
-1. choose the provider, then the preset for an OpenAI-compatible service;
-2. the endpoint and default model are starting points;
-3. paste the API key and click **store**;
-4. click **detect** to list the models currently available for that key;
-5. choose a model, then click **verify configuration**.
-
-Each preset has its own endpoint, model and key slot, so switching between
-OpenAI, DeepSeek and the others preserves the previous settings. Former
-one-provider-per-service values are read as presets without losing their
-endpoint, model or key.
-
-API keys are stored only in the system secure store (GNOME Keyring/libsecret,
-KWallet, macOS Keychain or Windows Credential Manager), one slot per preset.
-There is no plaintext fallback. If no keyring backend is available or unlocked,
-the key is kept for the current session only and must be re-entered after a
-restart. The Assistant tab shows the storage state. Configure the backend in
-**Preferences -> Security -> password storage backend** if needed.
-
-Presets are not authoritative: provider model lists change often, so use
-**detect**. If the current model is absent from the provider list, the assistant
-keeps it rather than silently replacing it.
-
-Cloud endpoints must use HTTPS, except localhost and loopback addresses. By
-default only text leaves the machine; enabling **send preview image** also sends
-the 1280 px JPEG.
-
-These are **API providers** for model inference, not MCP servers. The separate
-`libre-dt-lab-mcp` binary exposes darktable tools to MCP clients such as Claude
-Desktop/Code; it does not replace the provider layer.
+with the exact `/api/chat` or `/v1/chat/completions` path and a port between 1
+and 65535. Host names other than `localhost`, user information, query strings
+and fragments are rejected.
+Redirects and proxies are disabled for the assistant transport, so a private
+endpoint cannot forward a request to the Internet.
 
 ### Assistant modules
 
@@ -262,11 +237,10 @@ when **New chat** is clicked; nothing is persisted on disk.
 
 The module list sent to the model is now a set of curated cards: each module has
 a short purpose, when to use it, when to avoid it, and each slider has a human
-label plus the effect of raising or lowering it. This is how all providers get
+label plus the effect of raising or lowering it. This is how the model gets
 the same knowledge about darktable modules without a model-specific fine-tune.
-Anthropic's tool schema, Gemini's `responseSchema`, OpenAI's `json_schema` and
-Ollama's schema `format` enumerate the allowed operations and parameter names.
-If a provider rejects the strict schema with HTTP 400, the assistant retries
+Ollama's schema `format` enumerates the allowed operations and parameter
+names. If the model rejects the strict schema with HTTP 400, the assistant retries
 with plain JSON mode, then with no structured-output constraint; the exact
 prompt list and the validator/repair loop remain the final safety net.
 
@@ -395,11 +369,11 @@ modified image, including its auto steps. Images with no
 useful change or an error are reported in the panel log and left untouched.
 
 For troubleshooting, run darktable with `-d ai`. The assistant then logs the
-provider, model, request preview, request/response sizes, HTTP status and retry
+model, endpoint, request preview, request/response sizes, HTTP status and retry
 decisions, plus the detected request scope, dropped out-of-scope changes, parse,
 trim, repair and validation outcomes. The preview size in base64 bytes is logged
-too. API keys, the preview JPEG and image statistics are never logged; answer
-previews are clipped to 600 characters.
+too. The preview JPEG and image statistics are never logged; answer previews
+are clipped to 600 characters.
 
 ## Allowed modules
 
@@ -467,8 +441,8 @@ color space. The assistant then computes:
   highlights allow.
 
 No file is written. These statistics stay local and the 512 px capture itself
-is never sent. Only the separate optional 1280 px preview is uploaded, when
-**send preview image** is enabled and the provider supports vision. The hints
+is never sent. Only the separate optional 1280 px preview is sent, when
+**send preview image** is enabled and the model supports vision. The hints
 help the model make a first-pass proposal instead of guessing from metadata
 alone.
 
@@ -481,15 +455,14 @@ same allowed sliders, never the history stack, masks, or module order.
 ## Troubleshooting
 
 - **"Assistant not configured"**: open Preferences -> Assistant and fill in the
-  endpoint/model (and key for a cloud provider).
-- **Ollama connection error**: check that Ollama is running. In Preferences ->
-  Assistant, click **detect** to refresh the list of local models.
-- **Configured model is not installed**: click **detect**; the assistant will
-  select an installed model and tell you which one was missing.
-- **No local model found**: pull a model with Ollama, then click **detect**
-  again. To list Ollama cloud models, enable **include Ollama cloud models**.
-- **Cloud model unavailable or retired**: click **detect** and choose a model
-  currently offered by the provider. Static defaults are only starting points.
+  endpoint and model.
+- **Local server connection error**: check that Ollama, LM Studio, vLLM or
+  llama.cpp is running. In Preferences -> Assistant, click **detect** to search
+  again.
+- **Configured model is not available**: click **detect**; the assistant will
+  select an available model and tell you which one was missing.
+- **No local model found**: pull a model with Ollama, or load one in LM Studio,
+  vLLM or llama.cpp, then click **detect** again.
 - **"module is not allowed in preferences"**: add the module in Preferences ->
   Assistant.
 - **"`module.param` is not an allowed slider"**: the model invented a slider
@@ -517,7 +490,7 @@ same allowed sliders, never the history stack, masks, or module order.
   cannot produce a valid change either, the change is rejected; for a tone
   mapper's exposure control it suggests `exposure.exposure` for a larger global
   correction.
-- **"the provider stopped before the answer was complete"**: the provider hit
+- **"the model stopped before the answer was complete"**: the model hit
   its token limit. The assistant automatically retries once with a doubled
   token budget (4096 instead of 2048). If it still fails, use a shorter request
   or a model with a larger output limit.
@@ -525,7 +498,7 @@ same allowed sliders, never the history stack, masks, or module order.
   to three times for rate limits/server errors and twice for timeouts or
   connection failures, with a short cancellable backoff. If it still fails,
   wait a moment or check that a local model is not still loading.
-- **HTTP 400 with a JSON-mode error**: some providers reject the strict schema
+- **HTTP 400 with a JSON-mode error**: some models reject the strict schema
   or the enforced JSON response format. The assistant retries with plain JSON
   mode, then with no structured-output constraint, and parses the answer.
 - **Changing image or closing the panel during analysis**: the request is
@@ -549,26 +522,20 @@ same allowed sliders, never the history stack, masks, or module order.
 - **AGX auto levels unavailable**: the AGX preview sample or module could not
   provide values. The request continues with the current AGX settings; check
   that AGX is active and that a picker sample, if armed, is valid.
-- **HTTP 401/403**: the provider rejected the key. Check that the key belongs to
-  the selected provider/endpoint and that it is the secret key, not a key ID or
-  label. Use **verify configuration**; no key is ever logged.
 - **Preview image unavailable or rejected**: the assistant automatically retries
   text-only and logs the reason. A clear vision rejection also unchecks and saves
   off **send preview image** so the next images are text-only; an HTTP 413 only
   disables it for the current batch. Re-enable it after changing to a
   vision-capable model.
-- **Key not remembered after restart**: the secure storage backend is
-  unavailable or locked; with secure-only storage the key is session-only.
-  Configure a keyring backend (Preferences -> Security) or re-enter the key.
-- **Provider model rejected**: click **detect**; provider names and defaults
-  change frequently.
-- **Cloud endpoint rejected**: use HTTPS, or a localhost/loopback address.
+- **Model rejected**: click **detect** and choose an installed local model.
+- **Endpoint rejected**: use a loopback or private LAN address ending in
+  `/api/chat`.
 
 ## Implementation
 
 - `src/libs/ai_assistant.c` - darkroom panel, chat, apply/revert UI.
-- `src/common/assistant/assistant_provider.c` - provider adapters (text and
-  optional preview images).
+- `src/common/assistant/assistant_provider.c` - Ollama transport (text and
+  optional preview images), endpoint validation and model detection.
 - `src/common/assistant/assistant_catalog.c` - module catalog loading.
 - `src/common/assistant/assistant_context.c` - metadata, modules, tone mapper.
 - `src/common/assistant/assistant_actions.c` - allowlist, activation,
@@ -578,10 +545,13 @@ same allowed sliders, never the history stack, masks, or module order.
 - `src/gui/preferences_assistant.c` - Assistant preferences tab and module list.
 - `data/ai_assistant_modules.json` - editable module catalog.
 
-The provider layer supports Ollama, standard chat APIs, Gemini native and
-Anthropic native APIs. Provider definitions, per-provider settings and secure
-key slots live in `assistant_provider.c/.h`. Model detection uses each API's
-native model-list endpoint.
+The assistant transport talks only to Ollama or a local OpenAI-compatible
+server. It validates the endpoint (loopback, RFC1918 or IPv6 ULA, exact
+`/api/chat` or `/v1/chat/completions` path), rejects cloud model names, and
+disables HTTP redirects and proxies so a request cannot be forwarded to the
+Internet. Model detection uses Ollama's `/api/tags` or the server's `/v1/models`,
+and the local-system search probes the default ports of Ollama, LM Studio, vLLM
+and llama.cpp.
 
 ## Extending the module catalog
 
