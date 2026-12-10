@@ -1,0 +1,64 @@
+/*
+    This file is part of darktable,
+    Copyright (C) 2026 darktable developers.
+
+    darktable is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    darktable is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with darktable.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#pragma once
+
+#include <glib.h>
+
+#include "common/image.h"
+
+// One image as seen by the series grouper. `luma_p50` is negative when the
+// caller has no statistics yet; grouping then ignores the light axis.
+typedef struct
+{
+  dt_imgid_t imgid;
+  gint64 timestamp;   // exif_datetime_taken, in microseconds, 0 if unknown
+  gboolean has_timestamp;
+  char *camera;       // maker and model, never NULL
+  char *lens;         // never NULL
+  int iso;            // 0 if unknown
+  float luma_p50;     // < 0 if unknown
+} dt_assistant_series_item_t;
+
+typedef struct
+{
+  GPtrArray *items;   // dt_assistant_series_item_t*, owned by the group
+  dt_imgid_t reference;
+  gint64 start;
+  gint64 end;
+  float luma_median;
+} dt_assistant_series_group_t;
+
+dt_assistant_series_item_t *dt_assistant_series_item_new(dt_imgid_t imgid);
+void dt_assistant_series_item_free(gpointer data);
+
+// Build items from the image cache. The caller owns the array and its items.
+GPtrArray *dt_assistant_series_items_from_images(const GList *imgids,
+                                                 char **error);
+
+// Group items by capture time, camera, lens, ISO octave and, when known,
+// median luminance. The items are copied; the input array stays owned by the
+// caller. Returns an array of groups, each with its own item copies.
+GPtrArray *dt_assistant_series_group(const GPtrArray *items, char **error);
+void dt_assistant_series_group_free(gpointer data);
+
+// clang-format off
+// modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
+// vim: shiftwidth=2 expandtab tabstop=2 cindent
+// kate: tab-indents: off; indent-width 2; replace-tabs on; indent-mode cstyle; remove-trailing-spaces modified;
+// clang-format on
