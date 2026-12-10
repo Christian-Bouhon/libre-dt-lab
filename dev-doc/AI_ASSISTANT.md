@@ -123,11 +123,12 @@ appears once the box is ticked and the view is refreshed.
 The button groups the selection by capture time (20 minutes), camera, lens,
 ISO octave and, when known, median luminance. Each group is planned once on
 its median reference: the local fast path first, then a single model call when
-the fast path finds nothing. Every image then receives the group plan plus
+the fast path is skipped for an unrecognised explicit request or finds nothing.
+Every image then receives the group plan plus
 bounded offsets: 0.3 EV of exposure, 0.15 of highlight or shadow correction.
 The result is validated against the target image before it is applied.
 
-Applied images are tagged `assistant|pretreated` and receive the green color
+Applied images are tagged `assistant|pretreated` and receive the yellow color
 label. The run writes a versioned job file under
 `~/.cache/libre-dt-lab/assistant/jobs/` with one state per image (`pending`,
 `done`, `failed`, `skipped`), so an interrupted run can be resumed later. The

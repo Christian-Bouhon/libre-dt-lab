@@ -2493,8 +2493,8 @@ static gboolean _batch_done_idle(gpointer data)
     {
       dt_tag_attach_string_list("assistant|pretreated", batch->pretreated,
                                 FALSE);
-      dt_colorlabels_set_labels(batch->pretreated, DT_COLORLABELS_GREEN,
-                                FALSE, FALSE);
+      dt_colorlabels_set_labels(batch->pretreated,
+                                1 << DT_COLORLABELS_YELLOW, FALSE, FALSE);
       char *line = g_strdup_printf(
         _("Tagged and labeled %u applied image(s) with assistant|pretreated."),
         g_list_length(batch->pretreated));
@@ -2920,7 +2920,8 @@ static gpointer _series_thread(gpointer data)
   const gchar *const *languages = g_get_language_names();
   const char *language = (languages && languages[0]) ? languages[0] : "en";
   const gboolean use_candidates
-    = dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH);
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH)
+      && (!explicit_request || intent != 0);
 
   char *error = NULL;
   GPtrArray *items = dt_assistant_series_items_from_images(batch->images,
