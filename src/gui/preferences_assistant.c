@@ -878,6 +878,11 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
   g_object_set_data_full(G_OBJECT(main_box), "assistant-prefs", data,
                           _prefs_data_free);
 
+  _add_warning_label(main_box,
+                     _("experimental: the conversational assistant is a "
+                       "preview; its suggestions and the module list may "
+                       "change."));
+
   data->enable
     = gtk_check_button_new_with_label(_("enable ai assistant"));
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->enable),

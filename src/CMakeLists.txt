@@ -21,6 +21,7 @@ FILE(GLOB SOURCE_FILES
   "common/act_on.c"
   "common/atomic.c"
   "common/assistant/assistant_actions.c"
+  "common/assistant/assistant_candidates.c"
   "common/assistant/assistant_catalog.c"
   "common/assistant/assistant_context.c"
   "common/assistant/assistant_image.c"

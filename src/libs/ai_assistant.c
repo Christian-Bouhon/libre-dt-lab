@@ -17,6 +17,7 @@
 */
 
 #include "common/assistant/assistant_actions.h"
+#include "common/assistant/assistant_candidates.h"
 #include "common/assistant/assistant_catalog.h"
 #include "common/assistant/assistant_context.h"
 #include "common/assistant/assistant_image.h"
@@ -67,6 +68,7 @@ typedef struct
   gboolean send_image_available;
   GtkWidget *autoapply;
   GtkWidget *auto_refine;
+  GtkWidget *fast_path;
   GtkWidget *auto_3dcf_box;
   GtkWidget *auto_3dcf;
   GtkWidget *auto_3dcf_mode;
@@ -125,9 +127,11 @@ typedef struct dt_assistant_result_t
   gboolean refine;
   char *image_note;
   gboolean vision_rejected;
+  gboolean local;
   float exposure_bias_applied;
   float suggested_exposure_ev;
   gboolean retry;
+  gint64 started_us;
   gint cancel;
   gint abandoned;
 } dt_assistant_result_t;
@@ -141,6 +145,7 @@ typedef struct
   char *request;
   dt_imgid_t imgid;
   gboolean with_stats;
+  gboolean use_candidates;
   float exposure_bias;
 } dt_assistant_worker_t;
 
@@ -187,8 +192,8 @@ struct dt_assistant_batch_t
   guint total;
   guint current;
   dt_imgid_t current_imgid;
+  gint64 started_us;
   dt_assistant_config_t config;
-  char *system_prompt;
   guint intent;
   gboolean auto_refine;
   float exposure_bias;
@@ -207,6 +212,7 @@ static void _start_prompt(dt_lib_ai_assistant_t *d,
                           gboolean auto_refine,
                           gboolean autoapply,
                           gboolean refine,
+                          gboolean use_candidates,
                           gboolean with_stats,
                           gboolean retry,
                           float exposure_bias_applied,
@@ -301,7 +307,7 @@ static void _history_append(dt_lib_ai_assistant_t *d,
   turn->user = _clip_utf8(user, 600);
   turn->assistant = _clip_utf8(assistant, 1600);
   g_ptr_array_add(d->history, turn);
-  while(d->history->len > 3) g_ptr_array_remove_index(d->history, 0);
+  while(d->history->len > 1) g_ptr_array_remove_index(d->history, 0);
 }
 
 // Compact conversation transcript included in the next user message. Slider
@@ -436,6 +442,7 @@ static void _update_buttons(dt_lib_ai_assistant_t *d)
   gtk_widget_set_sensitive(d->settings_button, TRUE);
   gtk_widget_set_sensitive(d->send_image, d->send_image_available && no_batch);
   gtk_widget_set_sensitive(d->auto_refine, no_batch);
+  if(d->fast_path) gtk_widget_set_sensitive(d->fast_path, no_batch);
   gtk_widget_set_sensitive(d->auto_3dcf, no_batch);
   gtk_widget_set_sensitive(d->auto_3dcf_mode, no_batch);
   gtk_widget_set_sensitive(d->auto_agx_levels, no_batch);
@@ -752,13 +759,13 @@ static gboolean _retry_after_error(dt_lib_ai_assistant_t *d,
                   "previous answer was invalid JSON, return one complete JSON "
                   "object.");
 
-  char *system = dt_assistant_system_prompt(result->intent);
+  char *system = dt_assistant_system_prompt_for_dev(darktable.develop, result->intent);
   dt_print(DT_DEBUG_AI, "[assistant] request %d: starting repair round: %s",
            result->request_id, message ? message : "invalid plan");
   _start_prompt(d, config, system, g_string_free(repair, FALSE),
                 g_strdup(result->request), result->intent,
                 result->explicit_request, result->auto_refine,
-                result->autoapply, result->refine, FALSE, TRUE,
+                result->autoapply, result->refine, FALSE, FALSE, TRUE,
                 result->exposure_bias_applied,
                 result->suggested_exposure_ev);
   _set_status(d, _("Correcting the proposal…"));
@@ -826,6 +833,8 @@ static void _present_plan(dt_lib_ai_assistant_t *d,
   d->applied = applied;
   _populate_plan(d);
 
+  if(result->local) _log_append(d, _("Local suggestion (no model)."));
+
   if(plan->summary && plan->summary[0])
   {
     char *line = g_strdup_printf(_("Assistant: %s"), plan->summary);
@@ -849,9 +858,14 @@ static void _present_plan(dt_lib_ai_assistant_t *d,
         dt_assistant_change_t *change = g_ptr_array_index(plan->changes, i);
         if(change->will_enable) to_enable++;
       }
-      char *message
-        = g_strdup_printf(_("Plan ready: %u changes, %u module(s) to enable."),
-                          plan->changes->len, to_enable);
+      char *message;
+      if(result->local)
+        message = g_strdup_printf(_("Local suggestion: %u changes (no model)."),
+                                  plan->changes->len);
+      else
+        message = g_strdup_printf(
+          _("Plan ready: %u changes, %u module(s) to enable."),
+          plan->changes->len, to_enable);
       _set_status(d, message);
       g_free(message);
     }
@@ -921,6 +935,10 @@ static gboolean _result_idle(gpointer data)
     _result_free(result);
     return G_SOURCE_REMOVE;
   }
+
+  dt_print(DT_DEBUG_AI, "[assistant] request %d: done in %.2f s",
+           result->request_id,
+           (double)(g_get_monotonic_time() - result->started_us) / 1000000.0);
 
   dt_lib_ai_assistant_t *d = result->panel;
   if(!d || d->pending != result || d->request_id != result->request_id)
@@ -1250,11 +1268,11 @@ static gboolean _result_idle(gpointer data)
 
         if(d->refine_base_plan) dt_assistant_plan_free(d->refine_base_plan);
         d->refine_base_plan = plan;
-        char *system = dt_assistant_system_prompt(result->intent);
+        char *system = dt_assistant_system_prompt_for_dev(darktable.develop, result->intent);
         _start_prompt(d, refine_config, system, refine_prompt,
                       g_strdup(result->request), result->intent,
-                      result->explicit_request, FALSE, TRUE, TRUE, TRUE, FALSE,
-                      result->exposure_bias_applied,
+                      result->explicit_request, FALSE, TRUE, TRUE, FALSE, TRUE,
+                      FALSE, result->exposure_bias_applied,
                       result->suggested_exposure_ev);
         if(d->pending)
         {
@@ -1391,11 +1409,11 @@ static gboolean _result_idle(gpointer data)
         if(d->refine_base_plan) dt_assistant_plan_free(d->refine_base_plan);
         d->refine_base_plan = plan;
         d->refine_revert = refine_revert;
-        char *system = dt_assistant_system_prompt(result->intent);
+        char *system = dt_assistant_system_prompt_for_dev(darktable.develop, result->intent);
         _start_prompt(d, refine_config, system, refine_prompt,
                       g_strdup(result->request), result->intent,
-                      result->explicit_request, FALSE, FALSE, TRUE, TRUE, FALSE,
-                      result->exposure_bias_applied,
+                      result->explicit_request, FALSE, FALSE, TRUE, FALSE, TRUE,
+                      FALSE, result->exposure_bias_applied,
                       result->suggested_exposure_ev);
         if(d->pending)
         {
@@ -1474,6 +1492,26 @@ static gpointer _worker_thread(gpointer data)
       {
         result->exposure_bias_applied = bias_applied;
         result->suggested_exposure_ev = suggested_ev;
+      }
+
+      if(worker->use_candidates)
+      {
+        char *candidate = dt_assistant_candidates_json_for_image(
+          worker->imgid, stats, result->intent, NULL);
+        if(candidate)
+        {
+          result->local = TRUE;
+          result->auto_refine = FALSE;
+          result->text = candidate;
+          result->prompt = g_strdup(worker->user_prompt);
+          result->request = worker->request;
+          worker->request = NULL;
+          g_free(stats);
+          g_free(stats_error);
+          _worker_free(worker);
+          g_idle_add(_result_idle, result);
+          return NULL;
+        }
       }
 
       char *prompt = g_strdup_printf("%s\n\nImage statistics (JSON):\n%s",
@@ -2041,12 +2079,16 @@ static void _start_request_now(dt_lib_ai_assistant_t *d,
   g_free(scope);
   g_free(context);
 
-  char *system_prompt = dt_assistant_system_prompt(intent);
+  char *system_prompt = dt_assistant_system_prompt_for_dev(darktable.develop,
+                                                           intent);
   const gboolean auto_refine = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_REFINE);
   const gboolean autoapply = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTOAPPLY);
+  const gboolean use_candidates
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH)
+      && (!explicit_request || intent != 0);
   _start_prompt(d, config, system_prompt, user_prompt, g_strdup(request),
-                intent, explicit_request, auto_refine, autoapply, FALSE, TRUE,
-                FALSE, 0.0f, 0.0f);
+                intent, explicit_request, auto_refine, autoapply, FALSE,
+                use_candidates, TRUE, FALSE, 0.0f, 0.0f);
 }
 
 static void _start_prompt(dt_lib_ai_assistant_t *d,
@@ -2059,6 +2101,7 @@ static void _start_prompt(dt_lib_ai_assistant_t *d,
                           const gboolean auto_refine,
                           const gboolean autoapply,
                           const gboolean refine,
+                          const gboolean use_candidates,
                           const gboolean with_stats,
                           const gboolean retry,
                           const float exposure_bias_applied,
@@ -2082,6 +2125,7 @@ static void _start_prompt(dt_lib_ai_assistant_t *d,
   result->autoapply = autoapply;
   result->refine = refine;
   result->retry = retry;
+  result->started_us = g_get_monotonic_time();
   result->exposure_bias_applied = exposure_bias_applied;
   result->suggested_exposure_ev = suggested_exposure_ev;
 
@@ -2089,11 +2133,12 @@ static void _start_prompt(dt_lib_ai_assistant_t *d,
   dt_print(DT_DEBUG_AI,
            "[assistant] request %d: model='%s' history=%u "
            "intent=0x%x explicit=%s auto_refine=%s refine=%s user='%s' "
-           "prompt=%zu bytes",
+           "system=%zu bytes prompt=%zu bytes",
            result->request_id, config.model ? config.model : "",
            d->history ? d->history->len : 0, intent,
            explicit_request ? "yes" : "no", auto_refine ? "yes" : "no",
            refine ? "yes" : "no", request_preview,
+           system_prompt ? strlen(system_prompt) : 0,
            user_prompt ? strlen(user_prompt) : 0);
   g_free(request_preview);
 
@@ -2105,6 +2150,7 @@ static void _start_prompt(dt_lib_ai_assistant_t *d,
   worker->request = request;
   worker->imgid = darktable.develop->image_storage.id;
   worker->with_stats = with_stats;
+  worker->use_candidates = use_candidates;
   worker->exposure_bias
     = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
 
@@ -2325,7 +2371,6 @@ static void _batch_unref(struct dt_assistant_batch_t *batch)
   if(!g_atomic_int_dec_and_test(&batch->refs)) return;
   g_list_free(batch->images);
   g_free(batch->request);
-  g_free(batch->system_prompt);
   dt_assistant_config_clear(&batch->config);
   if(batch->results) g_ptr_array_free(batch->results, TRUE);
   g_free(batch);
@@ -2356,11 +2401,30 @@ static gboolean _batch_progress_idle(gpointer data)
   dt_lib_ai_assistant_t *d = batch->panel;
   if(d)
   {
-    char *msg = g_strdup_printf(_("Batch %u/%u: image %d"),
-                                batch->current, batch->total,
-                                batch->current_imgid);
+    char *eta = NULL;
+    if(batch->current > 1 && batch->total > batch->current)
+    {
+      const double elapsed
+        = (double)(g_get_monotonic_time() - batch->started_us) / 1000000.0;
+      const double per_image = elapsed / (double)batch->current;
+      const guint minutes
+        = (guint)ceil(per_image * (double)(batch->total - batch->current)
+                      / 60.0);
+      eta = minutes > 0
+              ? g_strdup_printf(_("about %u min remaining"), minutes)
+              : g_strdup(_("less than a minute remaining"));
+    }
+
+    char *msg = eta
+                  ? g_strdup_printf(_("Batch %u/%u: image %d, %s"),
+                                    batch->current, batch->total,
+                                    batch->current_imgid, eta)
+                  : g_strdup_printf(_("Batch %u/%u: image %d"),
+                                    batch->current, batch->total,
+                                    batch->current_imgid);
     _set_status(d, msg);
     g_free(msg);
+    g_free(eta);
     _update_buttons(d);
   }
   return G_SOURCE_REMOVE;
@@ -2373,6 +2437,8 @@ static gboolean _batch_done_idle(gpointer data)
   if(d)
   {
     guint applied = 0;
+    guint failed = 0;
+    guint unchanged = 0;
     for(guint i = 0; i < batch->results->len; i++)
     {
       const dt_assistant_batch_item_t *item
@@ -2381,11 +2447,14 @@ static gboolean _batch_done_idle(gpointer data)
         applied++;
       else if(item->note)
       {
+        failed++;
         char *line = g_strdup_printf(_("Batch image %d: %s"),
                                      item->imgid, item->note);
         _log_append(d, line);
         g_free(line);
       }
+      else
+        unchanged++;
     }
     if(d->batch_revert) g_ptr_array_free(d->batch_revert, TRUE);
     d->batch_revert = batch->results;
@@ -2393,8 +2462,8 @@ static gboolean _batch_done_idle(gpointer data)
     d->batch = NULL;
 
     char *msg = g_strdup_printf(
-      _("Batch finished: %u image(s) applied, %u processed."), applied,
-      batch->current);
+      _("Batch finished: %u applied, %u failed, %u unchanged, %u processed."),
+      applied, failed, unchanged, batch->current);
     _set_status(d, msg);
     _log_append(d, msg);
     g_free(msg);
@@ -2427,8 +2496,10 @@ static gpointer _batch_thread(gpointer data)
   const char *request = explicit_request ? batch->request
                                          : _batch_default_request();
   const guint intent = batch->intent;
-  const char *system_prompt = batch->system_prompt;
   const gboolean auto_refine = batch->auto_refine;
+  const gboolean use_candidates
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH)
+      && (!explicit_request || intent != 0);
 
   const gchar *const *languages = g_get_language_names();
   const char *language = (languages && languages[0]) ? languages[0] : "en";
@@ -2465,19 +2536,26 @@ static gpointer _batch_thread(gpointer data)
     dt_dev_init(&dev, FALSE);
     dt_dev_load_image(&dev, imgid);
     dt_dev_pop_history_items_ext(&dev, dev.history_end);
-
+    char *system_prompt = dt_assistant_system_prompt_for_dev(&dev, intent);
     char *context = dt_assistant_context_build_for_dev(&dev, &item->note);
     char *stats = context ? dt_assistant_stats_build(
                             imgid, batch->exposure_bias, NULL) : NULL;
-    char *preview = NULL;
-    if(batch->send_image)
-      preview = dt_assistant_preview_build(imgid, DT_ASSISTANT_PREVIEW_DIM, NULL);
 
     char *first_user_prompt = NULL;
     char *error = NULL;
     char *text = NULL;
-    if(context)
+    char *candidate = NULL;
+    if(context && stats && use_candidates)
+      candidate = dt_assistant_candidates_json_for_dev(&dev, stats, intent,
+                                                       NULL);
+
+    char *preview = NULL;
+    if(context && !candidate)
     {
+      if(batch->send_image)
+        preview = dt_assistant_preview_build(imgid, DT_ASSISTANT_PREVIEW_DIM,
+                                             NULL);
+
       first_user_prompt = g_strdup_printf(
         "User interface language: %s\n\nUser request:\n%s\n\n"
         "Image context (JSON):\n%s%s%s",
@@ -2508,8 +2586,12 @@ static gpointer _batch_thread(gpointer data)
                                  &batch->cancel, &error);
       }
     }
+    else if(candidate)
+      text = candidate;
     else if(!item->note)
       item->note = g_strdup(_("could not read the image context"));
+
+    g_free(system_prompt);
 
     gboolean plan_applied = FALSE;
     dt_assistant_plan_t *plan = text ? dt_assistant_plan_parse(text, NULL) : NULL;
@@ -2596,6 +2678,7 @@ static gpointer _batch_thread(gpointer data)
       dt_dev_init(&rdev, FALSE);
       dt_dev_load_image(&rdev, imgid);
       dt_dev_pop_history_items_ext(&rdev, rdev.history_end);
+      char *rsystem = dt_assistant_system_prompt_for_dev(&rdev, intent);
 
       char *refine_note = NULL;
       char *rcontext = dt_assistant_context_build_for_dev(&rdev, &refine_note);
@@ -2623,7 +2706,7 @@ static gpointer _batch_thread(gpointer data)
           rstats ? rstats : "");
 
         char *rerror = NULL;
-        char *rtext = dt_assistant_chat(config, system_prompt, rprompt,
+        char *rtext = dt_assistant_chat(config, rsystem, rprompt,
                                         rpreview, &batch->cancel, &rerror);
         if(!rtext && rpreview && dt_assistant_error_is_image_retryable(rerror))
         {
@@ -2636,7 +2719,7 @@ static gpointer _batch_thread(gpointer data)
             batch->send_image = FALSE;
           g_free(rerror);
           rerror = NULL;
-          rtext = dt_assistant_chat(config, system_prompt, rprompt, NULL,
+          rtext = dt_assistant_chat(config, rsystem, rprompt, NULL,
                                     &batch->cancel, &rerror);
         }
         dt_assistant_plan_t *delta
@@ -2701,6 +2784,7 @@ static gpointer _batch_thread(gpointer data)
       g_free(rcontext);
       g_free(rstats);
       g_free(rpreview);
+      g_free(rsystem);
       dt_dev_cleanup(&rdev);
     }
 
@@ -2770,7 +2854,6 @@ static void _batch_clicked(GtkButton *button, gpointer user_data)
   const gboolean explicit_request = batch->request && batch->request[0];
   const char *request = explicit_request ? batch->request : _batch_default_request();
   batch->intent = explicit_request ? dt_assistant_request_intent(request) : 0;
-  batch->system_prompt = dt_assistant_system_prompt(batch->intent);
   batch->config = dt_assistant_config_load();
   batch->send_image = batch->config.send_image;
   batch->auto_refine = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_REFINE);
@@ -2784,6 +2867,7 @@ static void _batch_clicked(GtkButton *button, gpointer user_data)
     = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_PIVOT);
   batch->results = g_ptr_array_new_with_free_func(_batch_item_free);
   batch->refs = 2;
+  batch->started_us = g_get_monotonic_time();
   d->batch = batch;
   _set_status(d, _("Starting batch…"));
   _update_buttons(d);
@@ -2942,6 +3026,13 @@ static void _auto_refine_toggled(GtkToggleButton *button, gpointer user_data)
 {
   (void)user_data;
   dt_conf_set_bool(DT_ASSISTANT_CONF_AUTO_REFINE,
+                   gtk_toggle_button_get_active(button));
+}
+
+static void _fast_path_toggled(GtkToggleButton *button, gpointer user_data)
+{
+  (void)user_data;
+  dt_conf_set_bool(DT_ASSISTANT_CONF_FAST_PATH,
                    gtk_toggle_button_get_active(button));
 }
 
@@ -3104,6 +3195,17 @@ void gui_init(dt_lib_module_t *self)
   g_signal_connect(d->auto_refine, "toggled",
                    G_CALLBACK(_auto_refine_toggled), self);
   dt_gui_box_add(box, d->auto_refine);
+
+  d->fast_path = gtk_check_button_new_with_label(_("local fast path"));
+  gtk_widget_set_tooltip_text(
+    d->fast_path,
+    _("Try a deterministic suggestion from the image statistics before "
+      "calling the model. Uncheck to always use the model."));
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->fast_path),
+                               dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH));
+  g_signal_connect(d->fast_path, "toggled",
+                   G_CALLBACK(_fast_path_toggled), self);
+  dt_gui_box_add(box, d->fast_path);
 
   d->auto_3dcf_box = dt_gui_hbox();
   d->auto_3dcf

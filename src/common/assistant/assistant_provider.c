@@ -661,7 +661,7 @@ static char *_build_request_body(const dt_assistant_config_t *config,
                                  const _structured_mode_t structured,
                                  const gboolean wide_limits)
 {
-  const int token_limit = wide_limits ? 4096 : 2048;
+  const int token_limit = wide_limits ? 2048 : 768;
   JsonBuilder *builder = json_builder_new();
   json_builder_begin_object(builder);
 
@@ -691,7 +691,7 @@ static char *_build_request_body(const dt_assistant_config_t *config,
     json_builder_set_member_name(builder, "temperature");
     json_builder_add_double_value(builder, 0.2);
     json_builder_set_member_name(builder, "num_ctx");
-    json_builder_add_int_value(builder, 8192);
+    json_builder_add_int_value(builder, 4096);
     json_builder_set_member_name(builder, "num_predict");
     json_builder_add_int_value(builder, token_limit);
     json_builder_end_object(builder);

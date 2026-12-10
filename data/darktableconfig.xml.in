@@ -4466,6 +4466,13 @@
     <longdescription>run one refinement pass on the provisional preview</longdescription>
   </dtconfig>
   <dtconfig>
+    <name>plugins/assistant/fast_path</name>
+    <type>bool</type>
+    <default>true</default>
+    <shortdescription>use the local fast path</shortdescription>
+    <longdescription>try a deterministic suggestion from the image statistics before calling the model</longdescription>
+  </dtconfig>
+  <dtconfig>
     <name>plugins/assistant/autoapply</name>
     <type>bool</type>
     <default>false</default>
@@ -4559,7 +4566,7 @@
   <dtconfig>
     <name>plugins/assistant/batch_max_images</name>
     <type min="1" max="1000">int</type>
-    <default>10</default>
+    <default>100</default>
     <shortdescription>maximum images per batch</shortdescription>
     <longdescription>maximum number of selected images processed by one lighttable batch; each image costs one assistant request, or two with auto-refine</longdescription>
   </dtconfig>

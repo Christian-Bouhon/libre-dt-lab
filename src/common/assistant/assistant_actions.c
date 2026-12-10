@@ -118,137 +118,170 @@ gboolean dt_assistant_module_float(const char *operation,
                                            param, value);
 }
 
-char *dt_assistant_system_prompt(guint intent)
+static const char *_active_tone_mapper_for_dev(dt_develop_t *dev)
+{
+  if(!dev) return NULL;
+  for(GList *l = dev->iop; l; l = g_list_next(l))
+  {
+    dt_iop_module_t *module = l->data;
+    if(module && module->enabled && _is_tone_mapper_op(module->op))
+      return module->op;
+  }
+  return NULL;
+}
+
+static void _menu_add(GPtrArray *menu, const char *operation)
+{
+  if(!operation || !operation[0]) return;
+  if(!dt_assistant_catalog_is_allowed(operation)) return;
+  if(!dt_assistant_catalog_get(operation)) return;
+  for(guint i = 0; i < menu->len; i++)
+    if(!g_strcmp0(g_ptr_array_index(menu, i), operation)) return;
+  g_ptr_array_add(menu, (gpointer)operation);
+}
+
+// The full catalog is 64 parameters. A request never needs more than a
+// handful, and a short menu keeps small models on the listed names. The
+// parameters kept for the large modules are the ones a first pass uses; the
+// validator still rejects anything outside the range or the delta.
+static gboolean _param_in_menu(const char *operation, const char *param)
+{
+  static const char *const contrast_params[] = {
+    "colorful_contrast", "contrast_balance", "color_balance",
+    "global_scale", NULL
+  };
+  static const char *const dcf_params[] = {
+    "contrast", "gamma", "vibrance", "input_exposure",
+    "hl_desaturation", NULL
+  };
+  static const char *const harmonizer_params[] = {
+    "anchor_hue", "pull_strength", "neutral_protection", NULL
+  };
+  static const char *const primaries_params[] = {
+    "red_hue", "green_hue", "blue_hue", "achromatic_tint_purity", NULL
+  };
+
+  const char *const *keep = NULL;
+  if(!g_strcmp0(operation, "contrast")) keep = contrast_params;
+  else if(!g_strcmp0(operation, "3dcf")) keep = dcf_params;
+  else if(!g_strcmp0(operation, "colorharmonizer")) keep = harmonizer_params;
+  else if(!g_strcmp0(operation, "primaries")) keep = primaries_params;
+  if(!keep) return TRUE;
+  for(int i = 0; keep[i]; i++)
+    if(!g_strcmp0(keep[i], param)) return TRUE;
+  return FALSE;
+}
+
+static void _append_menu_module(GString *prompt, const char *operation)
+{
+  const dt_assistant_catalog_module_t *module
+    = dt_assistant_catalog_get(operation);
+  if(!module || !dt_iop_get_module_so(operation)) return;
+
+  g_string_append_printf(prompt, "- %s (%s", module->operation, module->name);
+  if(module->role && module->role[0])
+    g_string_append_printf(prompt, ", role: %s", module->role);
+  if(module->exclusive_role) g_string_append(prompt, ", exclusive tone mapper");
+  g_string_append_c(prompt, ')');
+  if(module->description && module->description[0])
+    g_string_append_printf(prompt, ": %s", module->description);
+  g_string_append_c(prompt, '\n');
+
+  for(guint j = 0; j < module->params->len; j++)
+  {
+    dt_assistant_catalog_param_t *param = g_ptr_array_index(module->params, j);
+    if(!_param_in_menu(module->operation, param->name)) continue;
+    g_string_append_printf(prompt, "  - %s", param->name);
+    if(param->label && param->label[0])
+      g_string_append_printf(prompt, " [%s]", param->label);
+    g_string_append_printf(prompt, " (max delta %.3g)", param->max_delta);
+    const char *detail = (param->effect && param->effect[0])
+                           ? param->effect
+                           : param->description;
+    if(detail && detail[0])
+      g_string_append_printf(prompt, ": %s", detail);
+    g_string_append_c(prompt, '\n');
+  }
+}
+
+char *dt_assistant_system_prompt_for_dev(dt_develop_t *dev, guint intent)
 {
   GString *prompt = g_string_new(NULL);
+
   g_string_append(prompt,
-                  "You are a photography assistant inside darktable. "
-                  "Your job is to propose a conservative first-pass set of slider "
-                  "adjustments for the current image. The photographer will refine them.\n"
+                  "You are a photography assistant inside darktable. Propose a "
+                  "conservative first-pass set of slider adjustments for the "
+                  "current image. The photographer reviews and refines them.\n"
                   "\n"
-                  "Hard rules:\n"
-                  "- Use only the modules and sliders listed below.\n"
-                  "- Use the exact parameter names listed. Do not invent sliders; "
-                  "if a slider is not listed, omit that change. For Tone Equalizer, "
-                  "use only the nine band names listed in the module list.\n"
-                  "- You may propose values for modules that are already active, and for "
-                  "modules that are available but not active. Proposing a change for an "
-                  "inactive module will enable it.\n"
-                  "- Propose at most 5 changes, one parameter per change.\n"
-                  "- Activate at most 2 new modules.\n"
-                  "- Never activate more than one tone mapper. If a tone mapper is already "
-                  "active, adjust that one instead of activating another. If none is "
-                  "active, prefer the preferred_tone_mapper from the context.\n"
-                  "- Tonality is controlled by the active tone mapper. When the "
-                  "image statistics or the attached preview show a tonal problem, "
-                  "include a conservative change to the active tone mapper when it "
-                  "is allowed; do not rely only on Exposure for tonality. 3DCF auto "
-                  "is a separate control: do not trigger it, but you may still "
-                  "propose 3DCF parameter changes as before.\n"
-                  "- For color contrast and colorimetric separation, prefer Tone & "
-                  "Texture's colorful_contrast, contrast_balance and color_balance "
-                  "when the module is allowed. Do not use luminance contrast sliders "
-                  "to fix a color-separation issue.\n"
-                  "- For general colorimetry, prefer the selected color module. Use "
-                  "Color Balance RGB for color contrast, chroma, saturation and "
-                  "vibrance, and Color Harmonizer or RGB Primaries for targeted "
-                  "hue/tint shifts. Keep color changes conservative and respect the "
-                  "user's intent.\n"
-                  "- Never touch masks, curves, blending, crop, white balance, lens "
-                  "correction, denoise, or any file/export operation.\n"
-                  "- Respect the maximum absolute delta listed below. The delta is "
-                  "measured from the current value, not from the range limits: a "
-                  "value can be inside the range and still violate the delta. For "
-                  "example, a slider at 2.25 with max delta 0.5 may only be proposed "
-                  "between 1.75 and 2.75.\n"
-                  "- Use the image statistics and hints in the user message to justify "
-                  "each change. If no adjustment is clearly useful, return an empty "
-                  "changes array.\n"
-                  "- The user request is authoritative: honor its intent and any "
-                  "constraints it contains, even if the statistics suggest a more "
-                  "generic edit. When the request names a specific adjustment, "
-                  "propose only changes that directly implement it; do not add "
-                  "exposure, tone mapper, contrast or detail changes as a bonus. "
-                  "The image statistics are context, not a mandate.\n"
-                  "- Return one JSON object only, with no markdown fences and no prose.\n"
-                  "- Write summary and reason strings in the user interface language "
-                  "given in the user message.\n");
+                  "Rules:\n"
+                  "- use only the modules and parameters listed under "
+                  "\"Available modules\", with their exact names; if the request "
+                  "needs a slider that is not listed, omit it and return an "
+                  "empty changes array when nothing listed fits.\n"
+                  "- you may target active modules and inactive available "
+                  "modules; targeting an inactive module enables it.\n"
+                  "- at most 5 changes, one parameter per change, at most 2 new "
+                  "modules, and never more than one tone mapper.\n"
+                  "- respect each max delta: it is measured from the current "
+                  "value, not from the range.\n"
+                  "- adjust the active tone mapper from the context; when none "
+                  "is active, use the preferred tone mapper. use Exposure for "
+                  "global brightness.\n"
+                  "- for color, prefer the selected color module and keep the "
+                  "change conservative.\n"
+                  "- never touch masks, curves, blending, crop, white balance, "
+                  "lens correction, denoise, or file/export operations.\n"
+                  "- use the image statistics and hints to justify each change. "
+                  "if no adjustment is clearly useful, return an empty changes "
+                  "array.\n"
+                  "- the user request is authoritative: implement it directly, "
+                  "without bonus exposure, tone, color or detail changes.\n"
+                  "- return one JSON object only, with no markdown fences and no "
+                  "prose. write summary and reason strings in the user "
+                  "interface language given in the user message.\n");
 
   if(intent)
   {
-    g_string_append(prompt,
-                    "- For this request, start from these modules: ");
+    g_string_append(prompt, "- requested scope: ");
     gboolean first = TRUE;
     if(intent & DT_ASSISTANT_INTENT_COLOR)
     {
-      g_string_append(prompt, "`colorbalancergb`, `colorharmonizer`, `primaries`");
+      g_string_append(prompt, "color/saturation");
       first = FALSE;
     }
     if(intent & DT_ASSISTANT_INTENT_EXPOSURE)
     {
       if(!first) g_string_append(prompt, ", ");
-      g_string_append(prompt, "`exposure` and the active tone mapper");
+      g_string_append(prompt, "exposure/brightness");
       first = FALSE;
     }
     if(intent & DT_ASSISTANT_INTENT_TONALITY)
     {
       if(!first) g_string_append(prompt, ", ");
-      g_string_append(prompt, "`toneequal`, `contrast` and the active tone mapper");
+      g_string_append(prompt, "contrast/tonality");
       first = FALSE;
     }
     if(intent & DT_ASSISTANT_INTENT_DETAIL)
     {
       if(!first) g_string_append(prompt, ", ");
-      g_string_append(prompt, "`sharpen`, `diffuse`");
+      g_string_append(prompt, "detail/sharpness");
     }
     g_string_append(prompt,
-                    ". Use another allowed module only if it is clearly needed for "
-                    "this scope.\n");
+                    ". propose only changes in this scope; if nothing in "
+                    "scope is useful, return an empty changes array.\n");
   }
-
-  if(dt_assistant_catalog_is_allowed("exposure"))
-    g_string_append(prompt,
-                    "- For global exposure correction, prefer the Exposure module "
-                    "(`exposure.exposure`) over a tone mapper's exposure control. "
-                    "Use a tone mapper's exposure only for small refinements of "
-                    "the tone mapping.\n");
 
   const float exposure_bias
     = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
   if(fabsf(exposure_bias) > 0.01f)
     g_string_append_printf(prompt,
-                           "- The photographer prefers a base exposure bias of "
-                           "%+.1f EV. The image statistics already include it in "
-                           "suggested_exposure_ev when highlights are safe; do not "
-                           "add it a second time. If highlights clip, keep exposure "
-                           "neutral or reduce it. When exposure is allowed and "
-                           "highlights are not clipping, include an "
-                           "`exposure.exposure` change based on "
-                           "suggested_exposure_ev unless another proposed change "
-                           "already corrects the overall brightness. Propose at "
-                           "most 4 changes so the exposure correction fits.\n",
+                           "- the photographer prefers a base exposure bias of "
+                           "%+.1f EV. the image statistics already include it "
+                           "in suggested_exposure_ev when highlights are safe; "
+                           "do not add it twice.\n",
                            exposure_bias);
 
-  char *tone_texture
-    = dt_conf_get_string(DT_ASSISTANT_CONF_TONE_TEXTURE);
-  if(!g_strcmp0(tone_texture, "toneequal"))
-    g_string_append(prompt,
-                    "- For local tone and texture work, prefer Tone Equalizer "
-                    "(`toneequal`) when it is allowed. Use `contrast` only if "
-                    "`toneequal` is not allowed, or if `contrast` is already "
-                    "active, or if the request is specifically about multiscale "
-                    "texture.\n");
-  else if(g_strcmp0(tone_texture, "auto") != 0)
-    g_string_append(prompt,
-                    "- For local tone and texture work, prefer Tone & Texture "
-                    "(`contrast`) when it is allowed. Use `toneequal` only if "
-                    "`contrast` is not allowed, or if `toneequal` is already "
-                    "active, or if the request is specifically about "
-                    "luminance-band equalization.\n");
-  g_free(tone_texture);
-
-  char *tone_mapper
-    = dt_conf_get_string(DT_ASSISTANT_CONF_TONE_MAPPER);
+  char *tone_mapper = dt_conf_get_string(DT_ASSISTANT_CONF_TONE_MAPPER);
   if(tone_mapper && tone_mapper[0] && g_strcmp0(tone_mapper, "auto")
      && dt_assistant_catalog_is_allowed(tone_mapper))
   {
@@ -256,13 +289,22 @@ char *dt_assistant_system_prompt(guint intent)
       = dt_assistant_catalog_get(tone_mapper);
     if(module)
       g_string_append_printf(prompt,
-                             "- The photographer's preferred tone mapper is %s "
-                             "(`%s`). When no tone mapper is active, use it "
-                             "instead of another tone mapper. If another tone "
-                             "mapper is already active, keep it and adjust it.\n",
+                             "- preferred tone mapper: %s (`%s`); use it when "
+                             "none is active, keep an active one.\n",
                              module->name, module->operation);
   }
   g_free(tone_mapper);
+
+  char *tone_texture = dt_conf_get_string(DT_ASSISTANT_CONF_TONE_TEXTURE);
+  if(!g_strcmp0(tone_texture, "toneequal"))
+    g_string_append(prompt,
+                    "- for local tone and texture work, prefer Tone Equalizer "
+                    "(`toneequal`).\n");
+  else if(g_strcmp0(tone_texture, "auto") != 0)
+    g_string_append(prompt,
+                    "- for local tone and texture work, prefer Tone & Texture "
+                    "(`contrast`).\n");
+  g_free(tone_texture);
 
   char *color = dt_conf_get_string(DT_ASSISTANT_CONF_COLOR);
   if(color && color[0] && g_strcmp0(color, "auto")
@@ -271,123 +313,84 @@ char *dt_assistant_system_prompt(guint intent)
     const dt_assistant_catalog_module_t *module = dt_assistant_catalog_get(color);
     if(module)
       g_string_append_printf(prompt,
-                             "- For color work, prefer %s (`%s`) when it is "
-                             "relevant and allowed. Other color modules may "
-                             "still be used if the request needs them.\n",
+                             "- preferred color module: %s (`%s`).\n",
                              module->name, module->operation);
   }
   g_free(color);
 
   char *detail = dt_conf_get_string(DT_ASSISTANT_CONF_DETAIL);
-  if(detail && detail[0] && g_strcmp0(detail, "auto")
-     && dt_assistant_catalog_is_allowed(detail))
+  if((intent & DT_ASSISTANT_INTENT_DETAIL) && detail && detail[0]
+     && g_strcmp0(detail, "auto") && dt_assistant_catalog_is_allowed(detail))
   {
     const dt_assistant_catalog_module_t *module = dt_assistant_catalog_get(detail);
     if(module)
       g_string_append_printf(prompt,
-                             "- For detail work, prefer %s (`%s`) when it is "
-                             "relevant and allowed. Use the other detail module "
-                             "only if the request needs it.\n",
+                             "- preferred detail module: %s (`%s`).\n",
                              module->name, module->operation);
   }
   g_free(detail);
 
   g_string_append(prompt,
+                  "\nJSON schema:\n"
+                  "{\"summary\": \"short explanation\", \"changes\": ["
+                  "{\"operation\": \"module op\", \"param\": \"parameter name\", "
+                  "\"value\": 0.0, \"reason\": \"short reason\"}]}\n"
                   "\n"
-                  "JSON schema:\n"
-                  "{\n"
-                  "  \"summary\": \"short explanation\",\n"
-                  "  \"changes\": [\n"
-                  "    {\n"
-                  "      \"operation\": \"module op\",\n"
-                  "      \"param\": \"parameter name\",\n"
-                  "      \"value\": 0.0,\n"
-                  "      \"reason\": \"short reason\"\n"
-                  "    }\n"
-                  "  ]\n"
-                  "}\n"
-                  "\n"
-                  "Worked examples (illustrative only: use the real context and "
-                  "respect every delta below; write summary and reasons in the "
-                  "user interface language):\n"
-                  "Example 1 - user asks for a darker, flatter image to be fixed:\n"
-                  "{\n"
-                  "  \"summary\": \"Lift the midtones slightly and restore gentle "
-                  "color separation.\",\n"
-                  "  \"changes\": [\n"
-                  "    {\"operation\": \"exposure\", \"param\": \"exposure\", "
-                  "\"value\": 0.4, \"reason\": \"median is below the target\"},\n"
-                  "    {\"operation\": \"colorbalancergb\", \"param\": "
-                  "\"vibrance\", \"value\": 0.15, \"reason\": \"colors look flat\"}\n"
-                  "  ]\n"
-                  "}\n"
-                  "Example 2 - user only wants a check, with no edit:\n"
-                  "{\"summary\": \"No adjustment is clearly useful.\", "
-                  "\"changes\": []}\n"
-                  "\n"
-                  "Example 3 - user asks only for a little more saturation: do "
-                  "not add exposure or tonal changes:\n"
-                  "{\n"
-                  "  \"summary\": \"Increase saturation without changing "
-                  "brightness.\",\n"
-                  "  \"changes\": [\n"
-                  "    {\"operation\": \"colorbalancergb\", \"param\": "
-                  "\"saturation_global\", \"value\": 0.1, \"reason\": \"requested "
-                  "more saturation\"},\n"
-                  "    {\"operation\": \"colorbalancergb\", \"param\": "
-                  "\"vibrance\", \"value\": 0.1, \"reason\": \"protect already "
-                  "saturated colors\"}\n"
-                  "  ]\n"
-                  "}\n"
+                  "Example - the user asks only for a little more saturation:\n"
+                  "{\"summary\": \"Increase saturation without changing "
+                  "brightness.\", \"changes\": [{\"operation\": "
+                  "\"colorbalancergb\", \"param\": \"saturation_global\", "
+                  "\"value\": 0.1, \"reason\": \"requested more saturation\"}]}\n"
                   "\n"
                   "Available modules (only these are allowed):\n");
 
-  GPtrArray *ops = dt_assistant_allowed_ops();
-  for(guint i = 0; i < ops->len; i++)
+  GPtrArray *menu = g_ptr_array_new();
+  _menu_add(menu, "exposure");
+
+  const char *active = _active_tone_mapper_for_dev(dev);
+  if(active)
+    _menu_add(menu, active);
+  else
+    _menu_add(menu, dt_assistant_preferred_tone_mapper());
+
+  char *texture = dt_conf_get_string(DT_ASSISTANT_CONF_TONE_TEXTURE);
+  if(!g_strcmp0(texture, "toneequal"))
+    _menu_add(menu, "toneequal");
+  else
+    _menu_add(menu, "contrast");
+  g_free(texture);
+
+  char *preferred_color = dt_conf_get_string(DT_ASSISTANT_CONF_COLOR);
+  if(preferred_color && preferred_color[0]
+     && g_strcmp0(preferred_color, "auto")
+     && dt_assistant_catalog_is_allowed(preferred_color))
+    _menu_add(menu, preferred_color);
+  else
+    _menu_add(menu, "colorbalancergb");
+  g_free(preferred_color);
+
+  if(intent & DT_ASSISTANT_INTENT_DETAIL)
   {
-    const char *op = g_ptr_array_index(ops, i);
-    const dt_assistant_catalog_module_t *module = dt_assistant_catalog_get(op);
-    if(!module || !dt_iop_get_module_so(op)) continue;
-
-    g_string_append_printf(prompt, "- %s (%s", module->operation, module->name);
-    if(module->role && module->role[0])
-      g_string_append_printf(prompt, ", role: %s", module->role);
-    if(module->exclusive_role)
-      g_string_append(prompt, ", exclusive tone mapper");
-    g_string_append(prompt, ")");
-    if(module->description && module->description[0])
-      g_string_append_printf(prompt, ": %s", module->description);
-    g_string_append_c(prompt, '\n');
-    if(module->use_for && module->use_for[0])
-      g_string_append_printf(prompt, "  use for: %s\n", module->use_for);
-    if(module->avoid_for && module->avoid_for[0])
-      g_string_append_printf(prompt, "  avoid for: %s\n", module->avoid_for);
-
-    for(guint j = 0; j < module->params->len; j++)
-    {
-      dt_assistant_catalog_param_t *param = g_ptr_array_index(module->params, j);
-      g_string_append_printf(prompt, "  - %s", param->name);
-      if(param->label && param->label[0])
-        g_string_append_printf(prompt, " [%s]", param->label);
-      g_string_append_printf(prompt, " (max delta %.3g", param->max_delta);
-      dt_iop_module_so_t *so = dt_iop_get_module_so(module->operation);
-      dt_introspection_field_t *field
-        = (so && so->get_f) ? so->get_f(param->name) : NULL;
-      if(field && field->header.type == DT_INTROSPECTION_TYPE_FLOAT)
-        g_string_append_printf(prompt, ", range [%.3g, %.3g]",
-                               field->Float.Min, field->Float.Max);
-      g_string_append(prompt, ")");
-      const char *param_detail = (param->effect && param->effect[0])
-                                   ? param->effect
-                                   : param->description;
-      if(param_detail && param_detail[0])
-        g_string_append_printf(prompt, " — %s", param_detail);
-      g_string_append_c(prompt, '\n');
-    }
+    char *preferred_detail = dt_conf_get_string(DT_ASSISTANT_CONF_DETAIL);
+    if(preferred_detail && preferred_detail[0]
+       && g_strcmp0(preferred_detail, "auto")
+       && dt_assistant_catalog_is_allowed(preferred_detail))
+      _menu_add(menu, preferred_detail);
+    else
+      _menu_add(menu, "sharpen");
+    g_free(preferred_detail);
   }
-  g_ptr_array_free(ops, TRUE);
 
+  for(guint i = 0; i < menu->len; i++)
+    _append_menu_module(prompt, g_ptr_array_index(menu, i));
+
+  g_ptr_array_free(menu, TRUE);
   return g_string_free(prompt, FALSE);
+}
+
+char *dt_assistant_system_prompt(guint intent)
+{
+  return dt_assistant_system_prompt_for_dev(NULL, intent);
 }
 
 // Case-fold and strip accents so "saturé", "Saturation" and "sature" all match

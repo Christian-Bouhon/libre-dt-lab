@@ -45346,9 +45346,17 @@ msgstr "Lot %u/%u : image %d"
 msgid "Batch image %d: %s"
 msgstr "Image %d du lot : %s"
 
-#: src/libs/ai_assistant.c:2328
-msgid "Batch finished: %u image(s) applied, %u processed."
-msgstr "Lot terminé : %u image(s) appliquée(s), %u traitée(s)."
+#: src/libs/ai_assistant.c
+msgid "Batch finished: %u applied, %u failed, %u unchanged, %u processed."
+msgstr "Lot terminé : %u appliquée(s), %u échouée(s), %u sans changement, %u traitée(s)."
+
+#: src/libs/ai_assistant.c
+msgid "about %u min remaining"
+msgstr "environ %u min restantes"
+
+#: src/libs/ai_assistant.c
+msgid "less than a minute remaining"
+msgstr "moins d’une minute restante"
 
 #: src/libs/ai_assistant.c:2423
 msgid "could not read the image context"
@@ -45929,6 +45937,78 @@ msgstr "La configuration semble valide.\nLa liste des modèles a été obtenue."
 #: src/gui/preferences_assistant.c
 msgid "the assistant is disabled and hidden from darkroom and lighttable. enable it to configure the local model."
 msgstr "l’assistant est désactivé et masqué dans la chambre noire et la table lumineuse. activez-le pour configurer le modèle local."
+
+#: src/gui/preferences_assistant.c
+msgid "experimental: the conversational assistant is a preview; its suggestions and the module list may change."
+msgstr "expérimental : l’assistant conversationnel est un aperçu ; ses suggestions et la liste des modules peuvent évoluer."
+
+#: src/libs/ai_assistant.c
+msgid "local fast path"
+msgstr "chemin rapide local"
+
+#: src/libs/ai_assistant.c
+msgid "Try a deterministic suggestion from the image statistics before calling the model. Uncheck to always use the model."
+msgstr "Essaie une suggestion déterministe à partir des statistiques de l’image avant d’appeler le modèle. Décochez pour toujours utiliser le modèle."
+
+#: src/libs/ai_assistant.c
+msgid "Local suggestion: %u changes (no model)."
+msgstr "Suggestion locale : %u modification(s) (sans modèle)."
+
+#: src/libs/ai_assistant.c
+msgid "Local suggestion (no model)."
+msgstr "Suggestion locale (sans modèle)."
+
+#: src/common/assistant/assistant_candidates.c
+msgid "the image is dark"
+msgstr "l’image est sombre"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "the image is bright"
+msgstr "l’image est claire"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "the exposure suggestion"
+msgstr "la suggestion d’exposition"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "highlights are clipping"
+msgstr "les hautes lumières sont saturées"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "shadows are crushed"
+msgstr "les ombres sont bouchées"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "the image has low contrast"
+msgstr "l’image manque de contraste"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "the image has high contrast"
+msgstr "l’image est très contrastée"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "colors are muted"
+msgstr "les couleurs sont ternes"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "low color separation"
+msgstr "séparation des couleurs faible"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "Local suggestion based on the image statistics."
+msgstr "Suggestion locale basée sur les statistiques de l’image."
+
+#: src/common/assistant/assistant_candidates.c
+msgid "no confident local adjustment"
+msgstr "aucun ajustement local suffisamment sûr"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "no image statistics"
+msgstr "aucune statistique d’image"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "invalid image statistics"
+msgstr "statistiques d’image invalides"
 
 #: src/gui/preferences_assistant.c
 msgid "By default no image is sent. If 'send preview image' is enabled, a 1280 px JPEG of the current render without metadata is sent to the configured Ollama endpoint. It may contain faces, people, documents, screens or location clues. A vision-capable model is required; otherwise the request falls back to text-only."

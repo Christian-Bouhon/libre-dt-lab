@@ -14,6 +14,9 @@ and cloud models are not supported.
 
 ## Enabling and consent
 
+The assistant is **experimental**. Its suggestions and the module list it may
+use can still change between releases.
+
 The assistant is **disabled by default**. `plugins/assistant/enabled` is false,
 the panel is not attached to darkroom or lighttable, and every request path
 checks `dt_assistant_is_enabled()` before doing anything.
@@ -91,6 +94,25 @@ configuration check.
 A server on another machine of the private LAN can be used by typing its
 literal address, for example `http://192.168.x.y:11434/api/chat` for Ollama or
 `http://192.168.x.y:1234/v1/chat/completions` for LM Studio.
+
+### Local fast path
+
+The panel has a **local fast path** checkbox, enabled by default. When it is on,
+the assistant first tries a deterministic suggestion built from the image
+statistics: exposure, highlight and shadow recovery, global contrast and
+saturation. This path needs no model and answers in milliseconds. If it finds
+no confident change, or if the request is outside its scope, the configured
+model runs as before. Uncheck the box to always use the model.
+
+A small model in the 3-8B range is enough for the model path. The system prompt
+now lists only the modules relevant to the request instead of the full catalog,
+so a 7B model is a practical default; `qwen4` and larger models still work.
+
+The lighttable batch uses the same fast path per image. It accepts up to 100
+images by default (`plugins/assistant/batch_max_images`), shows an estimated
+time remaining, reports applied, failed and unchanged images, and keeps the
+existing stop and revert controls. Images the fast path cannot judge fall back
+to the model.
 
 ### Optional preview image
 

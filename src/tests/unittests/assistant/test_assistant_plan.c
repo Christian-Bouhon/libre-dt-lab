@@ -653,31 +653,25 @@ static void test_merge_refined_plan(void **state)
   dt_assistant_plan_free(base);
 }
 
-static void test_system_prompt_few_shot(void **state)
+static void test_system_prompt_is_compact(void **state)
 {
   (void)state;
   char *prompt = dt_assistant_system_prompt(0);
   assert_non_null(prompt);
   assert_non_null(strstr(prompt, "JSON schema"));
-  assert_non_null(strstr(prompt, "Worked examples"));
-  assert_non_null(strstr(prompt, "Example 1"));
-  assert_non_null(strstr(prompt, "Example 2"));
-  assert_non_null(strstr(prompt, "Example 3"));
-  assert_non_null(strstr(prompt, "asks only for a little more saturation"));
-  assert_non_null(strstr(prompt, "changes"));
+  assert_non_null(strstr(prompt, "Example - the user asks only for a little more saturation"));
   assert_non_null(strstr(prompt, "Available modules"));
-  assert_non_null(strstr(prompt, "Tone & Texture"));
-  assert_non_null(strstr(prompt, "use for:"));
-  assert_non_null(strstr(prompt, "[Mid-tones]"));
-  assert_non_null(strstr(prompt, "internal name means mid-tones"));
+  assert_non_null(strstr(prompt, "never more than one tone mapper"));
+  assert_non_null(strstr(prompt, "colorbalancergb"));
+  assert_non_null(strstr(prompt, "saturation_global"));
+  assert_true(strlen(prompt) < 6000);
   g_free(prompt);
 
-  // Intent-aware prompt sorts the relevant modules first.
+  // The intent narrows the prompt to the requested scope.
   char *color_prompt
     = dt_assistant_system_prompt(DT_ASSISTANT_INTENT_COLOR);
   assert_non_null(color_prompt);
-  assert_non_null(strstr(color_prompt, "start from these modules"));
-  assert_non_null(strstr(color_prompt, "`colorbalancergb`"));
+  assert_non_null(strstr(color_prompt, "requested scope: color/saturation"));
   g_free(color_prompt);
 }
 
@@ -710,7 +704,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test_setup_teardown(test_plan_scope_filter_overlap, _setup, _teardown),
     cmocka_unit_test_setup_teardown(test_plan_scope_filter_general, _setup, _teardown),
     cmocka_unit_test_setup_teardown(test_merge_refined_plan, _setup, _teardown),
-    cmocka_unit_test_setup_teardown(test_system_prompt_few_shot, _setup, _teardown),
+    cmocka_unit_test_setup_teardown(test_system_prompt_is_compact, _setup, _teardown),
   };
 
   return cmocka_run_group_tests(tests, NULL, NULL);

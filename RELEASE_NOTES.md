@@ -1,5 +1,15 @@
 ## Libre DT-Lab 1.2.0 — mask eraser and preview comfort
 
+- The AI assistant is marked experimental in Preferences. Its suggestions and
+  the module list it may use can still change.
+- The assistant now tries a local fast path first: exposure, highlight and
+  shadow recovery, global contrast and saturation are derived from the image
+  statistics without calling the model. The model runs only when the fast path
+  finds no confident change or the request is outside its scope. A checkbox in
+  the assistant panel turns it off.
+- Assistant batches now accept up to 100 images by default, show an estimated
+  time remaining, and report how many images were applied, failed or left
+  unchanged.
 - Added the optical bloom & glow module, a scene-referred RGB creative
   effect with soft highlight extraction, multi-scale diffusion, anisotropic
   glow, halo tint and halation, diffraction stars and one to three lens

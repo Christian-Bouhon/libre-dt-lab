@@ -52,6 +52,7 @@ typedef enum
 } dt_assistant_intent_t;
 
 char *dt_assistant_system_prompt(guint intent);
+char *dt_assistant_system_prompt_for_dev(struct dt_develop_t *dev, guint intent);
 guint dt_assistant_request_intent(const char *request);
 char *dt_assistant_intent_prompt(guint intent, gboolean explicit_request);
 guint dt_assistant_plan_limit_to_intent(dt_assistant_plan_t *plan,

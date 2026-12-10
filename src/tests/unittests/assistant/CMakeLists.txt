@@ -12,9 +12,16 @@ add_cmocka_test(test_assistant_stats
                 SOURCES test_assistant_stats.c
                 LINK_LIBRARIES lib_darktable cmocka)
 
+add_cmocka_test(test_assistant_candidates
+                SOURCES test_assistant_candidates.c
+                LINK_LIBRARIES lib_darktable cmocka)
+target_compile_definitions(test_assistant_candidates PRIVATE
+                           DT_ASSISTANT_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
+
 # Windows: libs have to be copied next to the executable
 if(WIN32)
     _copy_required_library(test_assistant_endpoint lib_darktable)
     _copy_required_library(test_assistant_plan lib_darktable)
     _copy_required_library(test_assistant_stats lib_darktable)
+    _copy_required_library(test_assistant_candidates lib_darktable)
 endif(WIN32)
