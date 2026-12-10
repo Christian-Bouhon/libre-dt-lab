@@ -3165,7 +3165,7 @@ static void _series_clicked(GtkButton *button, gpointer user_data)
   batch->refs = 2;
   batch->started_us = g_get_monotonic_time();
   d->batch = batch;
-  _set_status(d, _("Starting group pre-processing…"));
+  _set_status(d, _("starting group pre-processing…"));
   _update_buttons(d);
   GThread *thread = g_thread_new("ai-assistant-series", _series_thread, batch);
   g_thread_unref(thread);
@@ -3478,6 +3478,7 @@ static void _send_image_prefs_changed(gpointer instance, dt_lib_module_t *self)
   _update_send_image_widget(d);
   _update_3dcf_widgets(d);
   _update_agx_widgets(d);
+  _update_buttons(d);
 }
 
 void gui_init(dt_lib_module_t *self)

@@ -52,6 +52,7 @@ typedef struct
   GtkWidget *module_reset;
   GtkWidget *modules_status;
   GtkWidget *exposure_bias;
+  GtkWidget *batch_enabled;
   GtkWidget *tone_texture;
   GtkWidget *tone_mapper;
   GtkWidget *color;
@@ -387,6 +388,13 @@ static void _batch_max_changed(GtkSpinButton *spin, gpointer user_data)
   (void)user_data;
   dt_conf_set_int(DT_ASSISTANT_CONF_BATCH_MAX,
                   (int)gtk_spin_button_get_value(spin));
+}
+
+static void _batch_enabled_toggled(GtkToggleButton *button, gpointer user_data)
+{
+  (void)user_data;
+  dt_conf_set_bool(DT_ASSISTANT_CONF_BATCH_ENABLED,
+                   gtk_toggle_button_get_active(button));
 }
 
 static void _send_image_toggled(GtkToggleButton *button, gpointer user_data)
@@ -994,6 +1002,20 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
                    G_CALLBACK(_batch_max_changed), data);
   gtk_grid_attach(GTK_GRID(grid), batch_max_label, 0, row, 1, 1);
   gtk_grid_attach(GTK_GRID(grid), batch_max, 1, row++, 2, 1);
+
+  data->batch_enabled
+    = gtk_check_button_new_with_label(_("enable group pre-processing"));
+  gtk_widget_set_tooltip_text(
+    data->batch_enabled,
+    _("Show the group pre-processing button in the lighttable assistant "
+      "panel. It plans once per capture group and applies bounded per-image "
+      "offsets."));
+  gtk_toggle_button_set_active(
+    GTK_TOGGLE_BUTTON(data->batch_enabled),
+    dt_conf_get_bool(DT_ASSISTANT_CONF_BATCH_ENABLED));
+  g_signal_connect(data->batch_enabled, "toggled",
+                   G_CALLBACK(_batch_enabled_toggled), data);
+  gtk_grid_attach(GTK_GRID(grid), data->batch_enabled, 1, row++, 2, 1);
 
   GtkWidget *modules_box = dt_gui_vbox();
   GtkWidget *modules_section = gtk_label_new(_("assistant modules"));

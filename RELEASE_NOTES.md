@@ -10,6 +10,9 @@
 - Assistant batches now accept up to 100 images by default, show an estimated
   time remaining, and report how many images were applied, failed or left
   unchanged.
+- Group pre-processing is available from Preferences > Assistant. It stays off
+  until enabled; it plans once per capture group, applies bounded per-image
+  offsets, tags and labels the applied images, and keeps a resumable job file.
 - Added the optical bloom & glow module, a scene-referred RGB creative
   effect with soft highlight extraction, multi-scale diffusion, anisotropic
   glow, halo tint and halation, diffraction stars and one to three lens

@@ -45366,9 +45366,17 @@ msgstr "Prétraitement par groupes"
 msgid "Plan once per capture group, apply bounded per-image offsets, and tag the applied images with assistant|pretreated. The maximum number of images is set in Preferences > Assistant."
 msgstr "Planifie une fois par groupe de prise de vue, applique des offsets bornés par image et marque les images traitées avec assistant|pretreated. Le nombre maximal d’images se règle dans Préférences > Assistant."
 
+#: src/gui/preferences_assistant.c
+msgid "enable group pre-processing"
+msgstr "activer le prétraitement par groupes"
+
+#: src/gui/preferences_assistant.c
+msgid "Show the group pre-processing button in the lighttable assistant panel. It plans once per capture group and applies bounded per-image offsets."
+msgstr "Affiche le bouton de prétraitement par groupes dans le panneau Assistant de la table lumineuse. Il planifie une fois par groupe de prise de vue et applique des offsets bornés par image."
+
 #: src/libs/ai_assistant.c
-msgid "Starting group pre-processing…"
-msgstr "Démarrage du prétraitement par groupes…"
+msgid "starting group pre-processing…"
+msgstr "démarrage du prétraitement par groupes…"
 
 #: src/libs/ai_assistant.c
 msgid "Group batch finished: %u applied, %u failed, %u unchanged, %u groups, %u processed."

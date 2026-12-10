@@ -114,11 +114,11 @@ time remaining, reports applied, failed and unchanged images, and keeps the
 existing stop and revert controls. Images the fast path cannot judge fall back
 to the model.
 
-### Group pre-processing (hidden)
+### Group pre-processing
 
-Setting `plugins/assistant/batch_enabled` to true adds a **group
-pre-processing** button next to the lighttable batch controls. The key is off
-by default and has no Preferences entry.
+The **group pre-processing** checkbox in *Preferences > Assistant* adds a
+button next to the lighttable batch controls. It is off by default; the button
+appears once the box is ticked and the view is refreshed.
 
 The button groups the selection by capture time (20 minutes), camera, lens,
 ISO octave and, when known, median luminance. Each group is planned once on
