@@ -44774,61 +44774,13 @@ msgstr "erreur inconnue"
 msgid "Ollama (local)"
 msgstr "Ollama (local)"
 
-#: src/common/assistant/assistant_provider.c:37
-msgid "DeepSeek"
-msgstr "DeepSeek"
-
-#: src/common/assistant/assistant_provider.c:40
-msgid "OpenAI"
-msgstr "OpenAI"
-
-#: src/common/assistant/assistant_provider.c:43
-msgid "OpenRouter"
-msgstr "OpenRouter"
-
-#: src/common/assistant/assistant_provider.c:46
-msgid "Groq"
-msgstr "Groq"
-
-#: src/common/assistant/assistant_provider.c:49
-msgid "Mistral"
-msgstr "Mistral"
-
-#: src/common/assistant/assistant_provider.c:52
-msgid "xAI Grok"
-msgstr "xAI Grok"
-
-#: src/common/assistant/assistant_provider.c:55
-msgid "Together AI"
-msgstr "Together AI"
-
-#: src/common/assistant/assistant_provider.c:58
-msgid "Fireworks AI"
-msgstr "Fireworks AI"
-
-#: src/common/assistant/assistant_provider.c:61
-msgid "Perplexity"
-msgstr "Perplexity"
-
 #: src/common/assistant/assistant_provider.c:65
 msgid "Local server (LM Studio / vLLM)"
 msgstr "Serveur local (LM Studio / vLLM)"
 
-#: src/common/assistant/assistant_provider.c:68
-msgid "Google Gemini"
-msgstr "Google Gemini"
-
-#: src/common/assistant/assistant_provider.c:72
-msgid "Anthropic Claude"
-msgstr "Anthropic Claude"
-
 #: src/common/assistant/assistant_provider.c:75
 msgid "Custom API"
 msgstr "API personnalisée"
-
-#: src/common/assistant/assistant_provider.c:235 src/common/assistant/assistant_provider.c:488
-msgid "API key contains invalid characters"
-msgstr "la clé API contient des caractères invalides"
 
 #: src/common/assistant/assistant_provider.c:243 src/common/assistant/assistant_provider.c:265
 msgid "secure storage is unavailable; the key is kept for this session only"
@@ -44861,10 +44813,6 @@ msgstr "le point de terminaison est vide"
 #: src/common/assistant/assistant_provider.c:481
 msgid "model is empty; use detect or type a model"
 msgstr "le modèle est vide ; utilisez la détection ou saisissez un modèle"
-
-#: src/common/assistant/assistant_provider.c:494
-msgid "API key is required for this provider"
-msgstr "une clé API est requise pour ce fournisseur"
 
 #: src/common/assistant/assistant_provider.c:1127 src/common/assistant/assistant_provider.c:1742
 msgid "could not initialize the network client"
@@ -44918,14 +44866,6 @@ msgstr "%s a renvoyé une liste de modèles invalide : %s"
 msgid "parse error"
 msgstr "erreur d’analyse"
 
-#: src/common/assistant/assistant_provider.c:1505
-msgid "provider returned invalid JSON"
-msgstr "le fournisseur a renvoyé un JSON invalide"
-
-#: src/common/assistant/assistant_provider.c:1513
-msgid "provider returned an unexpected response"
-msgstr "le fournisseur a renvoyé une réponse inattendue"
-
 #: src/common/assistant/assistant_provider.c:1669
 msgid "Gemini blocked the request: %s"
 msgstr "Gemini a bloqué la requête : %s"
@@ -44933,14 +44873,6 @@ msgstr "Gemini a bloqué la requête : %s"
 #: src/common/assistant/assistant_provider.c:1670
 msgid "unknown reason"
 msgstr "raison inconnue"
-
-#: src/common/assistant/assistant_provider.c:1678
-msgid "the provider stopped before the answer was complete (token limit reached)"
-msgstr "le fournisseur s’est arrêté avant la fin de la réponse (limite de jetons atteinte)"
-
-#: src/common/assistant/assistant_provider.c:1680
-msgid "provider returned no usable message content"
-msgstr "le fournisseur n’a renvoyé aucun contenu de message exploitable"
 
 #: src/common/assistant/assistant_provider.c:1734
 msgid "assistant is not configured"
@@ -44958,10 +44890,6 @@ msgstr "requête annulée"
 msgid "Ollama did not answer within %d seconds. The model may still be loading, or it may be too large for this machine. Try a smaller model."
 msgstr "Ollama n’a pas répondu dans les %d secondes. Le modèle est peut-être encore en cours de chargement, ou trop volumineux pour cette machine. Essayez un modèle plus petit."
 
-#: src/common/assistant/assistant_provider.c:1871
-msgid "the provider did not answer within %d seconds"
-msgstr "le fournisseur n’a pas répondu dans les %d secondes"
-
 #: src/common/assistant/assistant_provider.c:1884
 msgid "Ollama is not reachable at %s. Make sure it is running."
 msgstr "Ollama est injoignable à l’adresse %s. Vérifiez qu’il est bien démarré."
@@ -44973,10 +44901,6 @@ msgstr "échec de la requête Ollama à %s : %s"
 #: src/common/assistant/assistant_provider.c:1968
 msgid "Ollama model '%s' is not installed. Open Preferences > Assistant and click Detect."
 msgstr "le modèle Ollama « %s » n’est pas installé. Ouvrez Préférences > Assistant et cliquez sur Détecter."
-
-#: src/common/assistant/assistant_provider.c:1972
-msgid "authentication failed for %s (HTTP %ld): %s. Check that the API key belongs to this provider and is the secret key, not its identifier."
-msgstr "échec de l’authentification pour %s (HTTP %ld) : %s. Vérifiez que la clé API correspond à ce fournisseur et qu’il s’agit de la clé secrète, pas de son identifiant."
 
 #: src/common/assistant/assistant_provider.c:2007
 msgid "request failed"
@@ -45006,18 +44930,6 @@ msgstr "%d module(s) autorisé(s)"
 msgid "Endpoint changed. Click detect to list models, or type a model."
 msgstr "Point de terminaison modifié. Cliquez sur Détecter pour lister les modèles, ou saisissez un modèle."
 
-#: src/gui/preferences_assistant.c:369
-msgid "Ollama runs locally by default. Cloud models are opt-in. The optional preview image stays local unless a cloud model is selected."
-msgstr "Ollama s’exécute localement par défaut. Les modèles cloud sont optionnels. L’image d’aperçu facultative reste locale sauf si un modèle cloud est sélectionné."
-
-#: src/gui/preferences_assistant.c:375
-msgid "Cloud provider: text is sent; a 1280 px preview image is sent only if explicitly enabled, without metadata."
-msgstr "Fournisseur cloud : le texte est envoyé ; une image d’aperçu de 1280 px n’est envoyée que si elle est explicitement activée, sans métadonnées."
-
-#: src/gui/preferences_assistant.c:377
-msgid "Cloud provider: text is sent to the provider; images are never sent."
-msgstr "Fournisseur cloud : le texte est envoyé au fournisseur ; les images ne sont jamais envoyées."
-
 #: src/gui/preferences_assistant.c:380
 msgid "Local server endpoint; the optional preview image stays on this machine if the endpoint is local."
 msgstr "Point de terminaison de serveur local ; l’image d’aperçu facultative reste sur cette machine si le point de terminaison est local."
@@ -45046,10 +44958,6 @@ msgstr "aucune clé stockée ; stockage sécurisé indisponible (session uniquem
 msgid "no key stored"
 msgstr "aucune clé stockée"
 
-#: src/gui/preferences_assistant.c:415
-msgid "no key stored (optional for this provider)"
-msgstr "aucune clé stockée (facultative pour ce fournisseur)"
-
 #: src/gui/preferences_assistant.c:454 src/gui/preferences_assistant.c:731 src/gui/preferences_assistant.c:966
 msgid "e.g. llama3.1:8b"
 msgstr "ex. llama3.1:8b"
@@ -45062,21 +44970,9 @@ msgstr "détecter ou saisir un modèle"
 msgid "Click detect to list installed Ollama models."
 msgstr "Cliquez sur Détecter pour lister les modèles Ollama installés."
 
-#: src/gui/preferences_assistant.c:462
-msgid "Click detect to list models for this provider, or type a model."
-msgstr "Cliquez sur Détecter pour lister les modèles de ce fournisseur, ou saisissez un modèle."
-
 #: src/gui/preferences_assistant.c:524
 msgid "Could not list models."
 msgstr "Impossible de lister les modèles."
-
-#: src/gui/preferences_assistant.c:549
-msgid "No model returned by this provider."
-msgstr "Aucun modèle renvoyé par ce fournisseur."
-
-#: src/gui/preferences_assistant.c:584
-msgid "Detected %u model(s). Kept current model '%s' because it is not in the provider list."
-msgstr "%u modèle(s) détecté(s). Le modèle actuel « %s » est conservé car il ne figure pas dans la liste du fournisseur."
 
 #: src/gui/preferences_assistant.c:592
 msgid "Detected %u model(s). Selected '%s'."
@@ -45085,10 +44981,6 @@ msgstr "%u modèle(s) détecté(s). « %s » sélectionné."
 #: src/gui/preferences_assistant.c:667
 msgid "could not list models"
 msgstr "impossible de lister les modèles"
-
-#: src/gui/preferences_assistant.c:680
-msgid "Configuration and API key look valid.\nModel listing succeeded."
-msgstr "La configuration et la clé API semblent valides.\nLa liste des modèles a été récupérée."
 
 #: src/gui/preferences_assistant.c:682
 msgid "Configuration is incomplete."
@@ -45109,26 +45001,6 @@ msgstr "Fournisseur d’API"
 #: src/gui/preferences_assistant.c:721
 msgid "endpoint"
 msgstr "point de terminaison"
-
-#: src/gui/preferences_assistant.c:743
-msgid "include Ollama cloud models"
-msgstr "inclure les modèles cloud Ollama"
-
-#: src/gui/preferences_assistant.c:746
-msgid "Cloud models are listed by detect. Text, and the optional preview image if enabled, can be sent to Ollama cloud."
-msgstr "Les modèles cloud sont listés par la détection. Le texte, et l’image d’aperçu facultative si elle est activée, peuvent être envoyés à Ollama cloud."
-
-#: src/gui/preferences_assistant.c:752
-msgid "API key"
-msgstr "Clé API"
-
-#: src/gui/preferences_assistant.c:757
-msgid "cloud providers only"
-msgstr "fournisseurs cloud uniquement"
-
-#: src/gui/preferences_assistant.c:761
-msgid "Remove the stored API key for this provider."
-msgstr "Supprime la clé API enregistrée pour ce fournisseur."
 
 #: src/gui/preferences_assistant.c:771
 msgid "verify configuration"
@@ -45193,10 +45065,6 @@ msgstr "préférence de couleur"
 #: src/gui/preferences_assistant.c:933
 msgid "detail preference"
 msgstr "préférence de détail"
-
-#: src/gui/preferences_assistant.c:950
-msgid "By default no image is sent. If 'send preview image' is enabled, a 1280 px JPEG of the current render without metadata is sent to the selected provider. A vision-capable model is required; otherwise the request falls back to text-only."
-msgstr "Par défaut, aucune image n’est envoyée. Si « envoyer l’image d’aperçu » est activé, un JPEG de 1280 px du rendu actuel sans métadonnées est envoyé au fournisseur sélectionné. Un modèle compatible vision est requis ; sinon la requête se rabat sur le texte seul."
 
 #: src/gui/preferences_assistant.c:999
 msgid "Configured model: '%s'. Click detect to verify it is installed."
@@ -45502,14 +45370,6 @@ msgstr "Démarrage du lot…"
 msgid "Batch reverted: %u image(s)."
 msgstr "Lot annulé : %u image(s)."
 
-#: src/libs/ai_assistant.c:2703
-msgid "Attach a 1280 px JPEG preview of the current darkroom render. It contains no metadata and is sent to the selected provider. The model must support vision or the request falls back to text-only."
-msgstr "Joindre un aperçu JPEG de 1280 px du rendu actuel de la chambre noire. Il ne contient aucune métadonnée et est envoyé au fournisseur sélectionné. Le modèle doit gérer la vision, sinon la requête se rabat sur le texte seul."
-
-#: src/libs/ai_assistant.c:2706
-msgid "Vision support is unavailable for this provider."
-msgstr "La vision n’est pas disponible pour ce fournisseur."
-
 #: src/libs/ai_assistant.c:2719
 msgid "New conversation."
 msgstr "Nouvelle conversation."
@@ -45586,10 +45446,6 @@ msgstr "Utilise le sélecteur de sortie cible du pivot d’AGX : règle le pivot
 msgid "Autoapply selection"
 msgstr "Application automatique à la sélection"
 
-#: src/libs/ai_assistant.c:2707
-msgid "No image is sent unless this is enabled. Attach a 1280 px JPEG preview of the current darkroom render. It contains no metadata and is sent to the selected provider. The model must support vision or the request falls back to text-only."
-msgstr "Aucune image n’est envoyée tant que cette option n’est pas activée. Joindre un aperçu JPEG de 1280 px du rendu actuel de la chambre noire. Il ne contient aucune métadonnée et est envoyé au fournisseur sélectionné. Le modèle doit gérer la vision, sinon la requête se rabat sur le texte seul."
-
 #: src/libs/ai_assistant.c:2951
 #: src/libs/ai_assistant.c:2952
 msgid "Revert last batch"
@@ -45643,23 +45499,8 @@ msgstr "Aperçu refusé par ce modèle ; l’envoi des images d’aperçu est d�
 msgid "enable ai assistant"
 msgstr "activer l’assistant IA"
 
-msgid "the assistant is optional and disabled by default. enabling it can send data to the cloud provider you choose."
-msgstr "l’assistant est optionnel et désactivé par défaut. L’activer peut envoyer des données au fournisseur cloud que vous choisissez."
-
-msgid "by default, only text and numbers are sent: camera and lens metadata, slider values, image statistics and your request. file names, gps coordinates and serial numbers are not sent."
-msgstr "par défaut, seuls du texte et des nombres sont envoyés : métadonnées du boîtier et de l’objectif, valeurs des curseurs, statistiques de l’image et votre demande. Les noms de fichiers, coordonnées GPS et numéros de série ne sont pas envoyés."
-
 msgid "if you enable the preview image, a 1280 px jpeg of the current render is sent. it may contain faces, people, documents, screens or location clues."
 msgstr "si vous activez l’image d’aperçu, un JPEG 1280 px du rendu courant est envoyé. Il peut contenir des visages, des personnes, des documents, des écrans ou des indices de lieu."
-
-msgid "cloud calls are billed by the provider on your account. a lighttable batch can process up to 1,000 images (10 by default), and auto-refine can use a second request per image. ollama and local models do not create api charges."
-msgstr "les appels cloud sont facturés par le fournisseur sur votre compte. Un lot en table lumineuse peut traiter jusqu’à 1 000 images (10 par défaut), et le raffinement automatique peut utiliser une seconde requête par image. Ollama et les modèles locaux ne génèrent pas de frais d’API."
-
-msgid "the request goes directly to the provider, not to the developer. api keys stay in the system credential store."
-msgstr "la requête part directement chez le fournisseur, pas chez le développeur. Les clés API restent dans le magasin d’identifiants du système."
-
-msgid "you can disable the assistant at any time. it will be hidden from darkroom and lighttable."
-msgstr "vous pouvez désactiver l’assistant à tout moment. Il sera masqué de la chambre noire et de la table lumineuse."
 
 msgid "i understand the cost and privacy risks"
 msgstr "je comprends les risques de coût et de confidentialité"
@@ -45670,17 +45511,11 @@ msgstr "_activer"
 msgid "enable cloud ai provider"
 msgstr "activer un fournisseur cloud"
 
-msgid "cloud providers receive your request. by default this is text and numbers; if the preview image is enabled, it may contain faces, people, documents, screens or location clues."
-msgstr "les fournisseurs cloud reçoivent votre requête. Par défaut, il s’agit de texte et de nombres ; si l’image d’aperçu est activée, elle peut contenir des visages, des personnes, des documents, des écrans ou des indices de lieu."
-
 msgid "calls are billed by the provider on your account. a batch and auto-refine can multiply requests. monitor your usage."
 msgstr "les appels sont facturés par le fournisseur sur votre compte. Un lot et le raffinement automatique peuvent multiplier les requêtes. Surveillez votre consommation."
 
 msgid "the request goes directly to the provider, not to the developer. you can switch back to Ollama or a local server at any time."
 msgstr "la requête part directement chez le fournisseur, pas chez le développeur. Vous pouvez revenir à Ollama ou à un serveur local à tout moment."
-
-msgid "i understand and accept the cloud costs and privacy risks"
-msgstr "je comprends et j’accepte les coûts cloud et les risques de confidentialité"
 
 msgid "_continue"
 msgstr "_continuer"
@@ -45694,23 +45529,14 @@ msgstr "l’assistant est désactivé et masqué dans la chambre noire et la tab
 msgid "enable the assistant first."
 msgstr "Activez d’abord l’assistant."
 
-msgid "accept the cloud provider warning first."
-msgstr "Acceptez d’abord l’avertissement du fournisseur cloud."
-
 msgid "the ai assistant is disabled."
 msgstr "L’assistant IA est désactivé."
-
-msgid "OpenAI-compatible"
-msgstr "Compatible OpenAI"
 
 msgid "Local server (LM Studio / vLLM / llama.cpp)"
 msgstr "Serveur local (LM Studio / vLLM / llama.cpp)"
 
 msgid "the assistant is disabled"
 msgstr "l’assistant est désactivé"
-
-msgid "cloud provider consent is required"
-msgstr "le consentement du fournisseur cloud est requis"
 
 msgid "choose a preset or type an endpoint. a local endpoint keeps the preview image on this machine."
 msgstr "Choisissez un préréglage ou saisissez un point d’accès. Un point d’accès local garde l’image d’aperçu sur cette machine."
@@ -46083,3 +45909,126 @@ msgstr "Frange"
 #: ../src/iop/opticalbloom.c:97
 msgid "ghost chroma"
 msgstr "Chroma de l'effet optiques"
+
+#: src/gui/preferences_assistant.c
+msgid "The endpoint must be loopback or a private LAN address ending in /api/chat."
+msgstr "L’endpoint doit être une adresse de bouclage ou une adresse privée du réseau local terminée par /api/chat."
+
+#: src/gui/preferences_assistant.c
+msgid "No local model returned by Ollama."
+msgstr "Aucun modèle local renvoyé par Ollama."
+
+#: src/gui/preferences_assistant.c
+msgid "Detected %u model(s). Kept current model '%s' because it is not in the list."
+msgstr "%u modèle(s) détecté(s). Le modèle actuel « %s » est conservé car il n’est pas dans la liste."
+
+#: src/gui/preferences_assistant.c
+msgid "Configuration looks valid.\nModel listing succeeded."
+msgstr "La configuration semble valide.\nLa liste des modèles a été obtenue."
+
+#: src/gui/preferences_assistant.c
+msgid "the assistant is disabled and hidden from darkroom and lighttable. enable it to configure the local model."
+msgstr "l’assistant est désactivé et masqué dans la chambre noire et la table lumineuse. activez-le pour configurer le modèle local."
+
+#: src/gui/preferences_assistant.c
+msgid "By default no image is sent. If 'send preview image' is enabled, a 1280 px JPEG of the current render without metadata is sent to the configured Ollama endpoint. It may contain faces, people, documents, screens or location clues. A vision-capable model is required; otherwise the request falls back to text-only."
+msgstr "Par défaut, aucune image n’est envoyée. Si « envoyer l’image d’aperçu » est activé, un JPEG de 1280 px du rendu actuel, sans métadonnées, est envoyé à l’endpoint Ollama configuré. Il peut contenir des visages, des personnes, des documents, des écrans ou des indices de localisation. Un modèle gérant la vision est requis ; sinon la requête se rabat sur le texte seul."
+
+#: src/gui/preferences_assistant.c
+msgid "enable the local ai assistant"
+msgstr "activer l’assistant IA local"
+
+#: src/gui/preferences_assistant.c
+msgid "by default it shares only text and numbers: camera and lens details, slider values, image statistics and your request. file names, gps coordinates, serial numbers and the original file are never sent."
+msgstr "par défaut, il ne partage que du texte et des nombres : détails de l’appareil et de l’objectif, valeurs des curseurs, statistiques de l’image et votre demande. les noms de fichiers, les coordonnées GPS, les numéros de série et le fichier original ne sont jamais envoyés."
+
+#: src/gui/preferences_assistant.c
+msgid "the preview image is optional and off by default. if you enable it, a 1280 px jpeg stays on your machine, or on your private network if you use a lan server."
+msgstr "l’image d’aperçu est facultative et désactivée par défaut. si vous l’activez, un JPEG de 1280 px reste sur votre machine, ou sur votre réseau privé si vous utilisez un serveur LAN."
+
+#: src/gui/preferences_assistant.c
+msgid "no account, no api key and no subscription. ai suggestions can be wrong, so review them before applying."
+msgstr "aucun compte, aucune clé API et aucun abonnement. les suggestions de l’IA peuvent être erronées ; vérifiez-les avant de les appliquer."
+
+#: src/gui/preferences_assistant.c
+msgid "you can disable the assistant at any time from preferences."
+msgstr "vous pouvez désactiver l’assistant à tout moment dans les préférences."
+
+#: src/gui/preferences_assistant.c
+msgid "i understand these points and want to enable the local assistant"
+msgstr "je comprends ces points et je souhaite activer l’assistant local"
+#: src/common/assistant/assistant_provider.c
+msgid "local system"
+msgstr "système local"
+
+#: src/common/assistant/assistant_provider.c
+msgid "manual endpoint"
+msgstr "endpoint manuel"
+
+#: src/common/assistant/assistant_provider.c
+msgid "detected local model servers. choose one, or type an endpoint below."
+msgstr "serveurs de modèles locaux détectés. choisissez-en un ou saisissez un endpoint ci-dessous."
+
+#: src/common/assistant/assistant_provider.c
+msgid "Searching for local model servers…"
+msgstr "Recherche de serveurs de modèles locaux…"
+
+#: src/common/assistant/assistant_provider.c
+msgid "No local model server found. Start Ollama, LM Studio, vLLM or llama.cpp, then click detect again."
+msgstr "Aucun serveur de modèles local trouvé. Démarrez Ollama, LM Studio, vLLM ou llama.cpp, puis cliquez à nouveau sur détecter."
+
+#: src/common/assistant/assistant_provider.c
+msgid "Local model server only. Use Ollama, LM Studio, vLLM or llama.cpp at a loopback or private LAN address; the endpoint must end in /api/chat or /v1/chat/completions. Cloud models are not listed and are rejected."
+msgstr "Serveur de modèles local uniquement. Utilisez Ollama, LM Studio, vLLM ou llama.cpp sur une adresse de bouclage ou du réseau privé ; l’endpoint doit se terminer par /api/chat ou /v1/chat/completions. Les modèles cloud ne sont pas listés et sont refusés."
+
+#: src/common/assistant/assistant_provider.c
+msgid "the assistant is optional and runs entirely on your computer. it talks only to the local model server you choose (ollama, lm studio, vllm or llama.cpp); your photos and requests never go to the internet."
+msgstr "l’assistant est facultatif et fonctionne entièrement sur votre ordinateur. il ne communique qu’avec le serveur de modèles local que vous choisissez (ollama, lm studio, vllm ou llama.cpp) ; vos photos et vos requêtes ne vont jamais sur Internet."
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local model server did not answer within %d seconds. The model may still be loading, or it may be too large for this machine. Try a smaller model."
+msgstr "le serveur de modèles local n’a pas répondu dans les %d secondes. Le modèle est peut-être encore en cours de chargement, ou trop volumineux pour cette machine. Essayez un modèle plus petit."
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local model server is not reachable at %s. Make sure it is running."
+msgstr "le serveur de modèles local est injoignable à l’adresse %s. Vérifiez qu’il est démarré."
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local model server request failed at %s: %s"
+msgstr "la requête au serveur de modèles local a échoué à l’adresse %s : %s"
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local model server returned HTTP %ld: %s"
+msgstr "le serveur de modèles local a renvoyé HTTP %ld : %s"
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local server does not expose model '%s'. Load it in LM Studio, vLLM or llama.cpp, then click Detect."
+msgstr "le serveur local n’expose pas le modèle « %s ». Chargez-le dans LM Studio, vLLM ou llama.cpp, puis cliquez sur Détecter."
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local server returned invalid JSON"
+msgstr "le serveur local a renvoyé un JSON invalide"
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local server returned an unexpected response"
+msgstr "le serveur local a renvoyé une réponse inattendue"
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local server returned no usable message content"
+msgstr "le serveur local n’a renvoyé aucun contenu de message exploitable"
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local server is not reachable: %s"
+msgstr "le serveur local est injoignable : %s"
+
+#: src/common/assistant/assistant_provider.c
+msgid "the local server returned HTTP %ld: %s"
+msgstr "le serveur local a renvoyé HTTP %ld : %s"
+
+#: src/common/assistant/assistant_provider.c
+msgid "the endpoint must be a loopback or private LAN address ending in /api/chat or /v1/chat/completions"
+msgstr "l’endpoint doit être une adresse de bouclage ou du réseau privé se terminant par /api/chat ou /v1/chat/completions"
+
+#: src/libs/ai_assistant.c
+msgid "No image is sent unless this is enabled. Attach a 1280 px JPEG preview of the current darkroom render. It contains no metadata and is sent only to the configured local model endpoint. The model must support vision or the request falls back to text-only."
+msgstr "Aucune image n’est envoyée tant que cette option est désactivée. Joindre un aperçu JPEG de 1280 px du rendu actuel de la chambre noire. Il ne contient aucune métadonnée et est envoyé uniquement à l’endpoint de modèles local configuré. Le modèle doit gérer la vision, sinon la requête se rabat sur le texte seul."

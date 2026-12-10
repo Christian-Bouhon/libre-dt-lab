@@ -255,14 +255,6 @@ int position(const dt_lib_module_t *self)
   return dt_view_get_current() == DT_VIEW_DARKROOM ? 895 : 0;
 }
 
-static const char *_provider_label(const dt_assistant_config_t *config)
-{
-  if(config->provider == DT_ASSISTANT_PROVIDER_OPENAI && config->preset
-     && config->preset[0])
-    return _(dt_assistant_preset_label(config->preset));
-  return _(dt_assistant_provider_label(config->provider));
-}
-
 static void _result_free(dt_assistant_result_t *result)
 {
   if(!result) return;
@@ -374,8 +366,7 @@ static char *_config_summary(void)
     summary = g_strdup_printf(_("Assistant not configured: %s"),
                               reason ? reason : _("check preferences"));
   else
-    summary = g_strdup_printf("%s · %s", _provider_label(&config),
-                              config.model);
+    summary = g_strdup_printf("Local · %s", config.model);
 
   g_free(reason);
   dt_assistant_config_clear(&config);
@@ -1516,7 +1507,7 @@ static gpointer _worker_thread(gpointer data)
   worker->user_prompt = NULL;
   char *preview = NULL;
 
-  if(worker->config.send_image && worker->config.vision)
+  if(worker->config.send_image)
   {
     char *preview_error = NULL;
     preview = dt_assistant_preview_build(worker->imgid,
@@ -2096,10 +2087,10 @@ static void _start_prompt(dt_lib_ai_assistant_t *d,
 
   char *request_preview = _clip_utf8(request, 300);
   dt_print(DT_DEBUG_AI,
-           "[assistant] request %d: provider=%d model='%s' history=%u "
+           "[assistant] request %d: model='%s' history=%u "
            "intent=0x%x explicit=%s auto_refine=%s refine=%s user='%s' "
            "prompt=%zu bytes",
-           result->request_id, (int)config.provider, config.model ? config.model : "",
+           result->request_id, config.model ? config.model : "",
            d->history ? d->history->len : 0, intent,
            explicit_request ? "yes" : "no", auto_refine ? "yes" : "no",
            refine ? "yes" : "no", request_preview,
@@ -2479,7 +2470,7 @@ static gpointer _batch_thread(gpointer data)
     char *stats = context ? dt_assistant_stats_build(
                             imgid, batch->exposure_bias, NULL) : NULL;
     char *preview = NULL;
-    if(batch->send_image && config->vision)
+    if(batch->send_image)
       preview = dt_assistant_preview_build(imgid, DT_ASSISTANT_PREVIEW_DIM, NULL);
 
     char *first_user_prompt = NULL;
@@ -2611,7 +2602,7 @@ static gpointer _batch_thread(gpointer data)
       char *rstats = rcontext ? dt_assistant_stats_build(
                               imgid, batch->exposure_bias, NULL) : NULL;
       char *rpreview = NULL;
-      if(batch->send_image && config->vision)
+      if(batch->send_image)
         rpreview = dt_assistant_preview_build(imgid, DT_ASSISTANT_PREVIEW_DIM,
                                               NULL);
 
@@ -2907,19 +2898,16 @@ static void _history_changed_callback(gpointer instance, gpointer user_data)
 static void _update_send_image_widget(dt_lib_ai_assistant_t *d)
 {
   dt_assistant_config_t config = dt_assistant_config_load();
-  const gboolean vision = config.vision;
-  d->send_image_available = vision;
+  d->send_image_available = TRUE;
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->send_image),
                                config.send_image);
-  gtk_widget_set_sensitive(d->send_image, vision && !d->batch);
+  gtk_widget_set_sensitive(d->send_image, !d->batch);
   gtk_widget_set_tooltip_text(
     d->send_image,
-    vision
-      ? _("No image is sent unless this is enabled. Attach a 1280 px JPEG "
-          "preview of the current darkroom render. It contains no metadata and "
-          "is sent to the selected provider. The model must support vision or "
-          "the request falls back to text-only.")
-      : _("Vision support is unavailable for this provider."));
+    _("No image is sent unless this is enabled. Attach a 1280 px JPEG "
+      "preview of the current darkroom render. It contains no metadata and "
+      "is sent only to the configured local model endpoint. The model must "
+      "support vision or the request falls back to text-only."));
   dt_assistant_config_clear(&config);
 }
 

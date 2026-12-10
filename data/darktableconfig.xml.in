@@ -4505,21 +4505,14 @@
     <type>bool</type>
     <default>false</default>
     <shortdescription>send a preview image to the assistant</shortdescription>
-    <longdescription>attach a metadata-free JPEG preview when the provider supports vision</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/allow_cloud_models</name>
-    <type>bool</type>
-    <default>false</default>
-    <shortdescription>include Ollama cloud models</shortdescription>
-    <longdescription>list Ollama cloud models during model detection</longdescription>
+    <longdescription>attach a metadata-free JPEG preview when the local model supports vision; it is sent only to the configured Ollama endpoint</longdescription>
   </dtconfig>
   <dtconfig>
     <name>plugins/assistant/enabled</name>
     <type>bool</type>
     <default>false</default>
     <shortdescription>enable the AI assistant</shortdescription>
-    <longdescription>show the assistant panel in darkroom and lighttable. Disabled by default; enabling it requires explicit consent to the cost and privacy risks</longdescription>
+    <longdescription>show the assistant panel in darkroom and lighttable. Disabled by default; enabling it requires accepting the local-only privacy warning</longdescription>
   </dtconfig>
   <dtconfig>
     <name>plugins/assistant/consent_version</name>
@@ -4529,242 +4522,39 @@
     <longdescription>version of the activation warning the user accepted; the panel stays hidden until it matches the current version</longdescription>
   </dtconfig>
   <dtconfig>
-    <name>plugins/assistant/cloud_consent_version</name>
-    <type min="0" max="1000">int</type>
-    <default>0</default>
-    <shortdescription>AI assistant cloud consent version</shortdescription>
-    <longdescription>version of the cloud provider warning the user accepted; cloud requests are blocked until it matches the current version</longdescription>
-  </dtconfig>
-  <dtconfig>
     <name>plugins/assistant/timeout</name>
     <type min="0" max="3600">int</type>
     <default>0</default>
     <shortdescription>assistant request timeout</shortdescription>
-    <longdescription>seconds before a provider request times out; 0 uses the provider default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/provider</name>
-    <type>string</type>
-    <default>ollama</default>
-    <shortdescription>assistant API provider</shortdescription>
-    <longdescription>provider identifier used by the assistant: ollama, openai, gemini or anthropic</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/preset</name>
-    <type>string</type>
-    <default>custom</default>
-    <shortdescription>openai-compatible preset</shortdescription>
-    <longdescription>service preset for the OpenAI-compatible provider; it selects the endpoint, default model and API-key slot</longdescription>
+    <longdescription>seconds before an Ollama request times out; 0 uses the 600 s default</longdescription>
   </dtconfig>
   <dtconfig>
     <name>plugins/assistant/endpoint</name>
     <type>string</type>
     <default></default>
     <shortdescription>legacy assistant endpoint</shortdescription>
-    <longdescription>legacy endpoint kept for migration</longdescription>
+    <longdescription>legacy generic endpoint, read once and removed during the migration to the Ollama-only layout</longdescription>
   </dtconfig>
   <dtconfig>
     <name>plugins/assistant/model</name>
     <type>string</type>
     <default></default>
     <shortdescription>legacy assistant model</shortdescription>
-    <longdescription>legacy model kept for migration</longdescription>
+    <longdescription>legacy generic model, read once and removed during the migration to the Ollama-only layout</longdescription>
   </dtconfig>
   <dtconfig>
     <name>plugins/assistant/ollama/endpoint</name>
     <type>string</type>
     <default></default>
     <shortdescription>assistant ollama endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
+    <longdescription>local model server endpoint; it must be a loopback or private LAN address ending in /api/chat (Ollama) or /v1/chat/completions (LM Studio, vLLM, llama.cpp); empty uses http://localhost:11434/api/chat</longdescription>
   </dtconfig>
   <dtconfig>
     <name>plugins/assistant/ollama/model</name>
     <type>string</type>
     <default></default>
     <shortdescription>assistant ollama model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/deepseek/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant deepseek endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/deepseek/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant deepseek model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/openai_gpt/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant openai_gpt endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/openai_gpt/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant openai_gpt model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/openrouter/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant openrouter endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/openrouter/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant openrouter model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/groq/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant groq endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/groq/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant groq model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/mistral/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant mistral endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/mistral/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant mistral model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/xai/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant xai endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/xai/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant xai model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/together/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant together endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/together/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant together model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/fireworks/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant fireworks endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/fireworks/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant fireworks model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/perplexity/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant perplexity endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/perplexity/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant perplexity model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/local_openai/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant local_openai endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/local_openai/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant local_openai model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/gemini/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant gemini endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/gemini/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant gemini model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/anthropic/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant anthropic endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/anthropic/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant anthropic model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/custom/endpoint</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant custom endpoint</shortdescription>
-    <longdescription>endpoint for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
-  </dtconfig>
-  <dtconfig>
-    <name>plugins/assistant/custom/model</name>
-    <type>string</type>
-    <default></default>
-    <shortdescription>assistant custom model</shortdescription>
-    <longdescription>model for the assistant provider or OpenAI-compatible preset; empty uses the built-in default</longdescription>
+    <longdescription>local model name; cloud models are not allowed; empty asks for a model detection</longdescription>
   </dtconfig>
   <dtconfig>
     <name>plugins/assistant/batch_max_images</name>

@@ -28,555 +28,95 @@
 #include <curl/urlapi.h>
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
-#include <math.h>
 #include <string.h>
 
-static gboolean _is_loopback_host(const char *host);
+#define DT_ASSISTANT_HTTP_ATTEMPTS 3
+#define DT_ASSISTANT_NET_ATTEMPTS 2
 
-static const dt_assistant_provider_def_t _provider_defs[] = {
-  { DT_ASSISTANT_PROVIDER_OLLAMA, "ollama", N_("Ollama (local)"),
-    DT_ASSISTANT_API_OLLAMA, "http://localhost:11434/api/chat", "", FALSE, FALSE, TRUE },
-  { DT_ASSISTANT_PROVIDER_OPENAI, "openai", N_("OpenAI-compatible"),
-    DT_ASSISTANT_API_OPENAI, "", "", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_GEMINI, "gemini", N_("Google Gemini"),
-    DT_ASSISTANT_API_GEMINI,
-    "https://generativelanguage.googleapis.com/v1beta",
-    "gemini-3.8-flash", TRUE, TRUE, TRUE },
-  { DT_ASSISTANT_PROVIDER_ANTHROPIC, "anthropic", N_("Anthropic Claude"),
-    DT_ASSISTANT_API_ANTHROPIC, "https://api.anthropic.com/v1/messages",
-    "", TRUE, TRUE, TRUE },
+/* keyring slots written by the former cloud providers; cleared once on the
+   first start after the upgrade */
+static const char *const _legacy_key_slots[] = {
+  "ai_assistant",       "ai_assistant_ollama",     "ai_assistant_openai",
+  "ai_assistant_gemini", "ai_assistant_anthropic", "ai_assistant_openai_gpt",
+  "ai_assistant_deepseek", "ai_assistant_openrouter", "ai_assistant_groq",
+  "ai_assistant_mistral", "ai_assistant_xai",      "ai_assistant_together",
+  "ai_assistant_fireworks", "ai_assistant_perplexity",
+  "ai_assistant_local_openai", "ai_assistant_custom", NULL
 };
 
-/* the presets share the OpenAI-compatible adapter. their ids are also the
-   config and keyring slots, which keeps endpoints, models and API keys from
-   the former one-provider-per-service layout. */
-static const dt_assistant_preset_def_t _preset_defs[] = {
-  { "openai_gpt", N_("OpenAI"),
-    "https://api.openai.com/v1/chat/completions", "gpt-4.1-mini", TRUE, TRUE, TRUE },
-  { "deepseek", N_("DeepSeek"),
-    "https://api.deepseek.com/chat/completions", "deepseek-chat", TRUE, TRUE, TRUE },
-  { "openrouter", N_("OpenRouter"),
-    "https://openrouter.ai/api/v1/chat/completions", "", TRUE, TRUE, TRUE },
-  { "groq", N_("Groq"),
-    "https://api.groq.com/openai/v1/chat/completions",
-    "llama-3.3-70b-versatile", TRUE, TRUE, TRUE },
-  { "mistral", N_("Mistral"),
-    "https://api.mistral.ai/v1/chat/completions",
-    "mistral-small-latest", TRUE, TRUE, TRUE },
-  { "xai", N_("xAI Grok"),
-    "https://api.x.ai/v1/chat/completions", "", TRUE, TRUE, TRUE },
-  { "together", N_("Together AI"),
-    "https://api.together.xyz/v1/chat/completions", "", TRUE, TRUE, TRUE },
-  { "fireworks", N_("Fireworks AI"),
-    "https://api.fireworks.ai/inference/v1/chat/completions", "", TRUE, TRUE, TRUE },
-  { "perplexity", N_("Perplexity"),
-    "https://api.perplexity.ai/chat/completions", "", TRUE, TRUE, TRUE },
-  { "local_openai", N_("Local server (LM Studio / vLLM / llama.cpp)"),
-    "http://localhost:1234/v1/chat/completions", "", FALSE, FALSE, TRUE },
-  { "custom", N_("Custom API"), "", "", FALSE, FALSE, TRUE },
+/* config keys of the former providers and presets */
+static const char *const _legacy_config_keys[] = {
+  "plugins/assistant/provider",
+  "plugins/assistant/preset",
+  "plugins/assistant/allow_cloud_models",
+  "plugins/assistant/cloud_consent_version",
+  "plugins/assistant/openai/endpoint", "plugins/assistant/openai/model",
+  "plugins/assistant/openai_gpt/endpoint", "plugins/assistant/openai_gpt/model",
+  "plugins/assistant/deepseek/endpoint", "plugins/assistant/deepseek/model",
+  "plugins/assistant/openrouter/endpoint", "plugins/assistant/openrouter/model",
+  "plugins/assistant/groq/endpoint", "plugins/assistant/groq/model",
+  "plugins/assistant/mistral/endpoint", "plugins/assistant/mistral/model",
+  "plugins/assistant/xai/endpoint", "plugins/assistant/xai/model",
+  "plugins/assistant/together/endpoint", "plugins/assistant/together/model",
+  "plugins/assistant/fireworks/endpoint", "plugins/assistant/fireworks/model",
+  "plugins/assistant/perplexity/endpoint", "plugins/assistant/perplexity/model",
+  "plugins/assistant/local_openai/endpoint", "plugins/assistant/local_openai/model",
+  "plugins/assistant/gemini/endpoint", "plugins/assistant/gemini/model",
+  "plugins/assistant/anthropic/endpoint", "plugins/assistant/anthropic/model",
+  "plugins/assistant/custom/endpoint", "plugins/assistant/custom/model",
+  NULL
 };
 
-static const dt_assistant_provider_def_t *_def(dt_assistant_provider_t provider)
-{
-  for(guint i = 0; i < G_N_ELEMENTS(_provider_defs); i++)
-    if(_provider_defs[i].provider == provider) return &_provider_defs[i];
-  return &_provider_defs[0];
-}
-
-static const dt_assistant_preset_def_t *_preset(const char *preset)
-{
-  if(preset)
-    for(guint i = 0; i < G_N_ELEMENTS(_preset_defs); i++)
-      if(!g_ascii_strcasecmp(preset, _preset_defs[i].id))
-        return &_preset_defs[i];
-  return &_preset_defs[G_N_ELEMENTS(_preset_defs) - 1];
-}
-
-int dt_assistant_provider_count(void)
-{
-  return (int)G_N_ELEMENTS(_provider_defs);
-}
-
-dt_assistant_provider_t dt_assistant_provider_from_index(const int index)
-{
-  if(index < 0 || index >= (int)G_N_ELEMENTS(_provider_defs))
-    return DT_ASSISTANT_PROVIDER_OLLAMA;
-  return _provider_defs[index].provider;
-}
-
-const char *dt_assistant_provider_id(const dt_assistant_provider_t provider)
-{
-  return _def(provider)->id;
-}
-
-const char *dt_assistant_provider_label(const dt_assistant_provider_t provider)
-{
-  return _def(provider)->label;
-}
-
-dt_assistant_api_t dt_assistant_provider_api(const dt_assistant_provider_t provider)
-{
-  return _def(provider)->api;
-}
-
-gboolean dt_assistant_provider_is_cloud(const dt_assistant_provider_t provider)
-{
-  return _def(provider)->cloud;
-}
-
-gboolean dt_assistant_provider_needs_key(const dt_assistant_provider_t provider)
-{
-  return _def(provider)->needs_key;
-}
-
-gboolean dt_assistant_provider_supports_vision(const dt_assistant_provider_t provider)
-{
-  return _def(provider)->vision;
-}
-
-char *dt_assistant_provider_conf_key(const dt_assistant_provider_t provider,
-                                     const char *name)
-{
-  return g_strdup_printf("plugins/assistant/%s/%s",
-                         dt_assistant_provider_id(provider), name);
-}
-
-char *dt_assistant_preset_conf_key(const char *preset, const char *name)
-{
-  return g_strdup_printf("plugins/assistant/%s/%s",
-                         _preset(preset)->id, name);
-}
-
-int dt_assistant_preset_count(void)
-{
-  return (int)G_N_ELEMENTS(_preset_defs);
-}
-
-const char *dt_assistant_preset_id_from_index(const int index)
-{
-  if(index < 0 || index >= (int)G_N_ELEMENTS(_preset_defs))
-    return _preset_defs[0].id;
-  return _preset_defs[index].id;
-}
-
-const char *dt_assistant_preset_label_from_index(const int index)
-{
-  if(index < 0 || index >= (int)G_N_ELEMENTS(_preset_defs))
-    return _preset_defs[0].label;
-  return _preset_defs[index].label;
-}
-
-const char *dt_assistant_preset_label(const char *preset)
-{
-  return _preset(preset)->label;
-}
-
-const char *dt_assistant_preset_endpoint(const char *preset)
-{
-  return _preset(preset)->endpoint;
-}
-
-const char *dt_assistant_preset_model(const char *preset)
-{
-  return _preset(preset)->model;
-}
-
-gboolean dt_assistant_preset_is_cloud(const char *preset)
-{
-  return _preset(preset)->cloud;
-}
-
-gboolean dt_assistant_preset_needs_key(const char *preset)
-{
-  return _preset(preset)->needs_key;
-}
-
-gboolean dt_assistant_preset_supports_vision(const char *preset)
-{
-  return _preset(preset)->vision;
-}
-
-const char *dt_assistant_preset_from_legacy_provider(const char *provider)
-{
-  if(!provider || !provider[0]
-     || !g_ascii_strcasecmp(provider, "openai")
-     || !g_ascii_strcasecmp(provider, "ollama")
-     || !g_ascii_strcasecmp(provider, "gemini")
-     || !g_ascii_strcasecmp(provider, "anthropic"))
-    return "custom";
-
-  for(guint i = 0; i < G_N_ELEMENTS(_preset_defs); i++)
-    if(!g_ascii_strcasecmp(provider, _preset_defs[i].id))
-      return _preset_defs[i].id;
-  return "custom";
-}
-
-dt_assistant_provider_t dt_assistant_provider_from_string(const char *value)
-{
-  if(!value || !value[0]) return DT_ASSISTANT_PROVIDER_OLLAMA;
-  if(!g_ascii_strcasecmp(value, "gemini"))
-    return DT_ASSISTANT_PROVIDER_GEMINI;
-  if(!g_ascii_strcasecmp(value, "anthropic"))
-    return DT_ASSISTANT_PROVIDER_ANTHROPIC;
-  if(!g_ascii_strcasecmp(value, "ollama"))
-    return DT_ASSISTANT_PROVIDER_OLLAMA;
-
-  /* "openai" and every former service id share the OpenAI-compatible
-     adapter. The preset keeps the service-specific endpoint and model. */
-  for(guint i = 0; i < G_N_ELEMENTS(_preset_defs); i++)
-    if(!g_ascii_strcasecmp(value, _preset_defs[i].id))
-      return DT_ASSISTANT_PROVIDER_OPENAI;
-  if(!g_ascii_strcasecmp(value, "openai"))
-    return DT_ASSISTANT_PROVIDER_OPENAI;
-  return DT_ASSISTANT_PROVIDER_OLLAMA;
-}
-
-const char *dt_assistant_provider_to_string(const dt_assistant_provider_t provider)
-{
-  return dt_assistant_provider_id(provider);
-}
-
-void dt_assistant_provider_defaults(const dt_assistant_provider_t provider,
-                                    char **endpoint,
-                                    char **model)
-{
-  const dt_assistant_provider_def_t *def = _def(provider);
-  if(endpoint) *endpoint = g_strdup(def->endpoint ? def->endpoint : "");
-  if(model) *model = g_strdup(def->model ? def->model : "");
-}
-
-gboolean dt_assistant_is_enabled(void)
-{
-  return dt_conf_get_bool(DT_ASSISTANT_CONF_ENABLED)
-         && dt_conf_get_int(DT_ASSISTANT_CONF_CONSENT)
-              >= DT_ASSISTANT_CONSENT_VERSION;
-}
-
-gboolean dt_assistant_is_cloud_consented(void)
-{
-  return dt_conf_get_int(DT_ASSISTANT_CONF_CLOUD_CONSENT)
-         >= DT_ASSISTANT_CLOUD_CONSENT_VERSION;
-}
-
-void dt_assistant_set_enabled(const gboolean enabled)
-{
-  dt_conf_set_bool(DT_ASSISTANT_CONF_ENABLED, enabled);
-  /* disabling withdraws the consent: re-enabling goes through the risk screen
-     again, and a hand-edited config cannot reopen the panel by itself. */
-  if(!enabled)
-  {
-    dt_conf_set_int(DT_ASSISTANT_CONF_CONSENT, 0);
-    dt_conf_set_int(DT_ASSISTANT_CONF_CLOUD_CONSENT, 0);
-  }
-}
-
-void dt_assistant_accept_consent(void)
-{
-  dt_conf_set_int(DT_ASSISTANT_CONF_CONSENT, DT_ASSISTANT_CONSENT_VERSION);
-}
-
-void dt_assistant_accept_cloud_consent(void)
-{
-  dt_conf_set_int(DT_ASSISTANT_CONF_CLOUD_CONSENT,
-                  DT_ASSISTANT_CLOUD_CONSENT_VERSION);
-}
-
-static GMutex _key_lock;
-static GHashTable *_session_keys; // key id -> key
-
-static char *_key_id(const dt_assistant_provider_t provider,
-                     const char *preset)
-{
-  if(provider == DT_ASSISTANT_PROVIDER_OPENAI)
-    return g_strdup(preset && preset[0] ? preset : "custom");
-  return g_strdup(dt_assistant_provider_id(provider));
-}
-
-static char *_clean_key(const char *key)
-{
-  char *result = g_strdup(key ? key : "");
-  g_strstrip(result);
-  const gsize len = strlen(result);
-  if(len >= 2
-     && ((result[0] == '"' && result[len - 1] == '"')
-         || (result[0] == '\'' && result[len - 1] == '\'')))
-  {
-    result[len - 1] = '\0';
-    memmove(result, result + 1, len - 1);
-  }
-  return result;
-}
-
-void dt_assistant_set_runtime_key(const dt_assistant_provider_t provider,
-                                  const char *preset,
-                                  const char *key)
-{
-  if((guint)provider >= (guint)DT_ASSISTANT_PROVIDER_COUNT) return;
-  char *id = _key_id(provider, preset);
-  g_mutex_lock(&_key_lock);
-  if(!_session_keys)
-    _session_keys = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
-  g_hash_table_replace(_session_keys, g_strdup(id), g_strdup(key ? key : ""));
-  g_mutex_unlock(&_key_lock);
-  g_free(id);
-}
-
-static char *_get_runtime_key(const dt_assistant_provider_t provider,
-                              const char *preset)
-{
-  if((guint)provider >= (guint)DT_ASSISTANT_PROVIDER_COUNT) return NULL;
-  char *id = _key_id(provider, preset);
-  g_mutex_lock(&_key_lock);
-  const char *stored = _session_keys
-                         ? g_hash_table_lookup(_session_keys, id) : NULL;
-  char *key = stored ? g_strdup(stored) : NULL;
-  g_mutex_unlock(&_key_lock);
-  g_free(id);
-  return key;
-}
-
-gboolean dt_assistant_has_runtime_key(const dt_assistant_provider_t provider,
-                                      const char *preset)
-{
-  char *key = _get_runtime_key(provider, preset);
-  const gboolean has = key && key[0];
-  g_free(key);
-  return has;
-}
-
-gboolean dt_assistant_secure_storage_available(void)
+static gboolean _secure_storage_available(void)
 {
   return darktable.pwstorage
          && darktable.pwstorage->pw_storage_backend != PW_STORAGE_BACKEND_NONE;
 }
 
-static char *_key_pw_slot(const dt_assistant_provider_t provider,
-                          const char *preset)
+static void _purge_legacy_keys(void)
 {
-  char *id = _key_id(provider, preset);
-  char *slot = g_strdup_printf("ai_assistant_%s", id);
-  g_free(id);
-  return slot;
-}
+  static gboolean done = FALSE;
+  if(done) return;
+  done = TRUE;
+  if(!_secure_storage_available()) return;
 
-gboolean dt_assistant_store_key(const dt_assistant_provider_t provider,
-                                const char *preset,
-                                const char *key,
-                                char **error)
-{
-  if(error) *error = NULL;
-
-  char *clean = _clean_key(key);
-  if(strpbrk(clean, "\r\n"))
+  for(int i = 0; _legacy_key_slots[i]; i++)
   {
-    g_free(clean);
-    if(error) *error = g_strdup(_("API key contains invalid characters"));
-    return FALSE;
-  }
-
-  dt_assistant_set_runtime_key(provider, preset, clean);
-  if(!dt_assistant_secure_storage_available())
-  {
-    if(error && clean[0])
-      *error = g_strdup(_("secure storage is unavailable; the key is kept for this session only"));
-    g_free(clean);
-    return FALSE;
-  }
-
-  char *slot = _key_pw_slot(provider, preset);
-  GHashTable *table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
-  g_hash_table_insert(table, g_strdup(DT_ASSISTANT_PW_KEY), g_strdup(clean));
-  const gboolean stored = dt_pwstorage_set(slot, table);
-  g_hash_table_destroy(table);
-  g_free(slot);
-
-  if(stored && provider == DT_ASSISTANT_PROVIDER_OPENAI
-     && !g_strcmp0(preset, "custom") && !clean[0])
-  {
-    table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
-    g_hash_table_insert(table, g_strdup(DT_ASSISTANT_PW_KEY), g_strdup(""));
-    dt_pwstorage_set(DT_ASSISTANT_PW_SLOT, table);
-    g_hash_table_destroy(table);
-  }
-  g_free(clean);
-
-  if(!stored && error)
-    *error = g_strdup(_("secure storage is unavailable; the key is kept for this session only"));
-  return stored;
-}
-
-gboolean dt_assistant_has_stored_key(const dt_assistant_provider_t provider,
-                                     const char *preset)
-{
-  if(!dt_assistant_secure_storage_available()) return FALSE;
-  char *slot = _key_pw_slot(provider, preset);
-  GHashTable *table = dt_pwstorage_get(slot);
-  g_free(slot);
-  gboolean has_key = FALSE;
-  if(table)
-  {
+    GHashTable *table = dt_pwstorage_get(_legacy_key_slots[i]);
+    if(!table) continue;
     const char *key = g_hash_table_lookup(table, DT_ASSISTANT_PW_KEY);
-    has_key = key && key[0];
+    const gboolean has_key = key && key[0];
     g_hash_table_destroy(table);
-  }
+    if(!has_key) continue;
 
-  if(!has_key && provider == DT_ASSISTANT_PROVIDER_OPENAI
-     && !g_strcmp0(preset, "custom"))
-  {
-    table = dt_pwstorage_get(DT_ASSISTANT_PW_SLOT);
-    if(table)
-    {
-      const char *key = g_hash_table_lookup(table, DT_ASSISTANT_PW_KEY);
-      has_key = key && key[0];
-      g_hash_table_destroy(table);
-    }
+    GHashTable *empty
+      = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    g_hash_table_insert(empty, g_strdup(DT_ASSISTANT_PW_KEY), g_strdup(""));
+    dt_pwstorage_set(_legacy_key_slots[i], empty);
+    g_hash_table_destroy(empty);
   }
-  return has_key;
 }
 
-static char *_stored_key(const dt_assistant_provider_t provider,
-                         const char *preset,
-                         const gboolean allow_legacy)
+static gboolean _is_private_address(GInetAddress *address)
 {
-  char *slot = _key_pw_slot(provider, preset);
-  GHashTable *table = dt_assistant_secure_storage_available()
-                        ? dt_pwstorage_get(slot) : NULL;
-  g_free(slot);
-  char *key = NULL;
-  if(table)
-  {
-    const char *stored = g_hash_table_lookup(table, DT_ASSISTANT_PW_KEY);
-    if(stored && stored[0]) key = _clean_key(stored);
-    g_hash_table_destroy(table);
-  }
+  const guint8 *bytes = g_inet_address_to_bytes(address);
+  if(!bytes) return FALSE;
 
-  if(!key && allow_legacy && dt_assistant_secure_storage_available())
-  {
-    table = dt_pwstorage_get(DT_ASSISTANT_PW_SLOT);
-    if(table)
-    {
-      const char *stored = g_hash_table_lookup(table, DT_ASSISTANT_PW_KEY);
-      if(stored && stored[0]) key = _clean_key(stored);
-      g_hash_table_destroy(table);
-    }
-  }
-  return key;
+  if(g_inet_address_get_family(address) == G_SOCKET_FAMILY_IPV4)
+    return bytes[0] == 10
+           || (bytes[0] == 172 && (bytes[1] & 0xF0) == 16)
+           || (bytes[0] == 192 && bytes[1] == 168);
+
+  if(g_inet_address_get_family(address) == G_SOCKET_FAMILY_IPV6)
+    return (bytes[0] & 0xFE) == 0xFC; // fc00::/7
+
+  return FALSE;
 }
 
-dt_assistant_config_t dt_assistant_config_load(void)
-{
-  dt_assistant_config_t config = { 0 };
-
-  const char *provider_value
-    = dt_conf_get_string_const(DT_ASSISTANT_CONF_PROVIDER);
-  const gboolean legacy_openai
-    = provider_value && !g_ascii_strcasecmp(provider_value, "openai");
-
-  config.provider = dt_assistant_provider_from_string(provider_value);
-  config.api = dt_assistant_provider_api(config.provider);
-
-  const char *legacy_endpoint = dt_conf_get_string_const(DT_ASSISTANT_CONF_ENDPOINT);
-  const char *legacy_model = dt_conf_get_string_const(DT_ASSISTANT_CONF_MODEL);
-
-  if(config.provider == DT_ASSISTANT_PROVIDER_OPENAI)
-  {
-    const char *stored_preset
-      = dt_conf_get_string_const(DT_ASSISTANT_CONF_PRESET);
-    config.preset
-      = g_strdup(dt_assistant_preset_from_legacy_provider(
-          stored_preset && stored_preset[0] ? stored_preset : provider_value));
-
-    const dt_assistant_preset_def_t *preset = _preset(config.preset);
-    char *endpoint_key = dt_assistant_preset_conf_key(config.preset, "endpoint");
-    char *model_key = dt_assistant_preset_conf_key(config.preset, "model");
-    const char *endpoint = dt_conf_get_string_const(endpoint_key);
-    const char *model = dt_conf_get_string_const(model_key);
-
-    if(!endpoint || !endpoint[0]) endpoint = legacy_endpoint;
-    if(!model || !model[0]) model = legacy_model;
-
-    config.endpoint = g_strdup(endpoint && endpoint[0] ? endpoint : preset->endpoint);
-    config.model = g_strdup(model && model[0] ? model : preset->model);
-    config.cloud = preset->cloud;
-    config.needs_key = preset->needs_key;
-    config.vision = preset->vision;
-
-    g_free(endpoint_key);
-    g_free(model_key);
-  }
-  else
-  {
-    const dt_assistant_provider_def_t *def = _def(config.provider);
-    char *endpoint_key = dt_assistant_provider_conf_key(config.provider, "endpoint");
-    char *model_key = dt_assistant_provider_conf_key(config.provider, "model");
-    const char *endpoint = dt_conf_get_string_const(endpoint_key);
-    const char *model = dt_conf_get_string_const(model_key);
-
-    config.preset = g_strdup("");
-    config.endpoint = g_strdup(endpoint && endpoint[0] ? endpoint : def->endpoint);
-    config.model = g_strdup(model && model[0] ? model : def->model);
-    config.cloud = def->cloud;
-    config.needs_key = def->needs_key;
-    config.vision = def->vision;
-
-    g_free(endpoint_key);
-    g_free(model_key);
-  }
-
-  /* ollama cloud models share the local endpoint but leave the machine. treat
-     them as cloud for the consent gate. */
-  if(config.provider == DT_ASSISTANT_PROVIDER_OLLAMA && config.model
-     && (g_str_has_suffix(config.model, "-cloud")
-         || g_str_has_suffix(config.model, ":cloud")))
-    config.cloud = TRUE;
-
-  const gboolean local_endpoint
-    = dt_assistant_endpoint_is_local(config.endpoint);
-  if(local_endpoint)
-  {
-    config.cloud = FALSE;
-    config.needs_key = FALSE;
-  }
-  else
-  {
-    config.cloud = TRUE;
-    if(config.provider == DT_ASSISTANT_PROVIDER_OPENAI
-       && config.preset && !g_strcmp0(config.preset, "local_openai"))
-      config.needs_key = TRUE;
-  }
-
-  int timeout = dt_conf_get_int(DT_ASSISTANT_CONF_TIMEOUT);
-  if(timeout <= 0)
-    timeout = config.provider == DT_ASSISTANT_PROVIDER_OLLAMA ? 600 : 180;
-  config.timeout_s = timeout;
-  config.send_image = dt_conf_get_bool(DT_ASSISTANT_CONF_SEND_IMAGE);
-
-  config.api_key = _stored_key(config.provider, config.preset, legacy_openai);
-  char *runtime = _get_runtime_key(config.provider, config.preset);
-  if(runtime)
-  {
-    g_free(config.api_key);
-    config.api_key = _clean_key(runtime);
-    g_free(runtime);
-  }
-
-  return config;
-}
-
-void dt_assistant_config_clear(dt_assistant_config_t *config)
-{
-  if(!config) return;
-  g_free(config->preset);
-  g_free(config->endpoint);
-  g_free(config->model);
-  g_free(config->api_key);
-  memset(config, 0, sizeof(*config));
-}
-
-/* Only the literal names localhost and IPv4/IPv6 loopback literals are
- * considered local. Host names that merely resolve to a loopback address
- * are not accepted. */
-static gboolean _is_loopback_host(const char *host)
+/* Only localhost and literal loopback, RFC1918 or ULA addresses are accepted.
+   Host names are rejected so a DNS answer cannot move the request to the
+   public Internet after validation. */
+static gboolean _is_allowed_host(const char *host)
 {
   if(!host || !host[0]) return FALSE;
   if(!g_ascii_strcasecmp(host, "localhost")) return TRUE;
@@ -590,94 +130,252 @@ static gboolean _is_loopback_host(const char *host)
   }
 
   GInetAddress *address = g_inet_address_new_from_string(host);
-  const gboolean loopback = address && g_inet_address_get_is_loopback(address);
+  const gboolean allowed
+    = address
+      && (g_inet_address_get_is_loopback(address)
+          || _is_private_address(address));
   if(address) g_object_unref(address);
   g_free(unbracketed);
-  return loopback;
+  return allowed;
 }
 
-gboolean dt_assistant_endpoint_is_local(const char *endpoint)
+static char *_canonical_endpoint(const char *endpoint)
+{
+  if(!endpoint || !endpoint[0]) return NULL;
+
+  CURLU *url = curl_url();
+  if(!url) return NULL;
+  if(curl_url_set(url, CURLUPART_URL, endpoint, 0) != CURLUE_OK)
+  {
+    curl_url_cleanup(url);
+    return NULL;
+  }
+
+  char *host = NULL;
+  if(curl_url_get(url, CURLUPART_HOST, &host, 0) == CURLUE_OK && host
+     && !g_ascii_strcasecmp(host, "localhost"))
+    curl_url_set(url, CURLUPART_HOST, "127.0.0.1", 0);
+  curl_free(host);
+
+  char *path = NULL;
+  if(curl_url_get(url, CURLUPART_PATH, &path, 0) == CURLUE_OK && path)
+  {
+    size_t len = strlen(path);
+    while(len > 0 && path[len - 1] == '/') len--;
+    if(len != strlen(path))
+    {
+      path[len] = '\0';
+      curl_url_set(url, CURLUPART_PATH, path, 0);
+    }
+  }
+  curl_free(path);
+
+  char *normalized = NULL;
+  char *result = NULL;
+  if(curl_url_get(url, CURLUPART_URL, &normalized, 0) == CURLUE_OK
+     && normalized)
+  {
+    result = g_strdup(normalized);
+    curl_free(normalized);
+  }
+  curl_url_cleanup(url);
+  return result;
+}
+
+gboolean dt_assistant_endpoint_is_allowed(const char *endpoint)
 {
   if(!endpoint || !endpoint[0]) return FALSE;
 
   CURLU *url = curl_url();
   if(!url) return FALSE;
-
-  gboolean local = FALSE;
-  char *host = NULL;
-  if(curl_url_set(url, CURLUPART_URL, endpoint, 0) == CURLUE_OK
-     && curl_url_get(url, CURLUPART_HOST, &host, 0) == CURLUE_OK
-     && host)
-    local = _is_loopback_host(host);
-
-  curl_free(host);
-  curl_url_cleanup(url);
-  return local;
-}
-
-/* GLib's GUri is newer than the minimum GLib version this project supports,
- * so use libcurl's URL parser, which is already a hard dependency. It splits
- * the scheme, host, path and query, so a localhost-looking path cannot make a
- * remote endpoint pass validation. */
-static gboolean _validate_endpoint_url(const char *endpoint, char **reason)
-{
-  CURLU *url = curl_url();
-  if(!url)
+  if(curl_url_set(url, CURLUPART_URL, endpoint, 0) != CURLUE_OK)
   {
-    if(reason) *reason = g_strdup(_("could not initialize the URL parser"));
-    return FALSE;
-  }
-
-  const CURLUcode parse_result
-    = curl_url_set(url, CURLUPART_URL, endpoint, 0);
-  if(parse_result != CURLUE_OK)
-  {
-    if(reason) *reason = g_strdup(_("endpoint is not a valid URL"));
     curl_url_cleanup(url);
     return FALSE;
   }
 
   char *scheme = NULL;
   char *host = NULL;
-  gboolean valid = FALSE;
+  char *path = NULL;
+  gboolean allowed = FALSE;
 
   if(curl_url_get(url, CURLUPART_SCHEME, &scheme, 0) != CURLUE_OK
-     || !scheme || !scheme[0])
-  {
-    if(reason) *reason = g_strdup(_("endpoint must use http:// or https://"));
+     || !scheme
+     || (g_ascii_strcasecmp(scheme, "http")
+         && g_ascii_strcasecmp(scheme, "https")))
     goto cleanup;
-  }
-
-  const gboolean is_http = !g_ascii_strcasecmp(scheme, "http");
-  const gboolean is_https = !g_ascii_strcasecmp(scheme, "https");
-  if(!is_http && !is_https)
-  {
-    if(reason) *reason = g_strdup(_("endpoint must use http:// or https://"));
-    goto cleanup;
-  }
 
   if(curl_url_get(url, CURLUPART_HOST, &host, 0) != CURLUE_OK
-     || !host || !host[0])
-  {
-    if(reason) *reason = g_strdup(_("endpoint has no host"));
+     || !host || !_is_allowed_host(host))
     goto cleanup;
+
+  char *user = NULL;
+  char *password = NULL;
+  char *query = NULL;
+  char *fragment = NULL;
+  const gboolean has_credentials
+    = curl_url_get(url, CURLUPART_USER, &user, 0) == CURLUE_OK && user
+      && user[0];
+  const gboolean has_password
+    = curl_url_get(url, CURLUPART_PASSWORD, &password, 0) == CURLUE_OK
+      && password && password[0];
+  const gboolean has_query
+    = curl_url_get(url, CURLUPART_QUERY, &query, 0) == CURLUE_OK && query
+      && query[0];
+  const gboolean has_fragment
+    = curl_url_get(url, CURLUPART_FRAGMENT, &fragment, 0) == CURLUE_OK
+      && fragment && fragment[0];
+  curl_free(user);
+  curl_free(password);
+  curl_free(query);
+  curl_free(fragment);
+  if(has_credentials || has_password || has_query || has_fragment)
+    goto cleanup;
+
+  char *port = NULL;
+  if(curl_url_get(url, CURLUPART_PORT, &port, 0) == CURLUE_OK && port)
+  {
+    char *end = NULL;
+    const long value = strtol(port, &end, 10);
+    const gboolean valid_port = end && !*end && value >= 1 && value <= 65535;
+    curl_free(port);
+    if(!valid_port) goto cleanup;
   }
 
-  if(is_http && !_is_loopback_host(host))
-  {
-    if(reason)
-      *reason = g_strdup(_("http endpoints are allowed only for localhost or a "
-                           "loopback address; use https:// for remote endpoints"));
+  if(curl_url_get(url, CURLUPART_PATH, &path, 0) != CURLUE_OK || !path)
     goto cleanup;
-  }
 
-  valid = TRUE;
+  size_t path_len = strlen(path);
+  while(path_len > 0 && path[path_len - 1] == '/') path_len--;
+  allowed = (path_len == strlen("/api/chat")
+             && !strncmp(path, "/api/chat", path_len))
+            || (path_len == strlen("/v1/chat/completions")
+                && !strncmp(path, "/v1/chat/completions", path_len));
 
 cleanup:
   curl_free(scheme);
   curl_free(host);
+  curl_free(path);
   curl_url_cleanup(url);
-  return valid;
+  return allowed;
+}
+
+dt_assistant_backend_t dt_assistant_backend_from_endpoint(const char *endpoint)
+{
+  if(!endpoint) return DT_ASSISTANT_BACKEND_OLLAMA;
+  size_t len = strlen(endpoint);
+  while(len > 0 && endpoint[len - 1] == '/') len--;
+  static const char *const openai_suffix = "/v1/chat/completions";
+  const size_t suffix_len = strlen(openai_suffix);
+  if(len >= suffix_len
+     && !strncmp(endpoint + len - suffix_len, openai_suffix, suffix_len))
+    return DT_ASSISTANT_BACKEND_OPENAI;
+  return DT_ASSISTANT_BACKEND_OLLAMA;
+}
+
+gboolean dt_assistant_model_is_local(const char *model)
+{
+  if(!model || !model[0]) return FALSE;
+  return !g_str_has_suffix(model, "-cloud")
+         && !g_str_has_suffix(model, ":cloud");
+}
+
+static void _migrate_legacy_config(void)
+{
+  _purge_legacy_keys();
+
+  char *new_endpoint
+    = g_strdup(dt_conf_get_string_const(DT_ASSISTANT_CONF_ENDPOINT));
+  if(!new_endpoint || !new_endpoint[0]
+     || !dt_assistant_endpoint_is_allowed(new_endpoint))
+  {
+    char *legacy
+      = g_strdup(dt_conf_get_string_const(DT_ASSISTANT_LEGACY_ENDPOINT));
+    char *canonical = legacy && legacy[0] ? _canonical_endpoint(legacy) : NULL;
+    dt_conf_set_string(DT_ASSISTANT_CONF_ENDPOINT,
+                       canonical && dt_assistant_endpoint_is_allowed(canonical)
+                         ? canonical
+                         : DT_ASSISTANT_DEFAULT_ENDPOINT);
+    g_free(canonical);
+    g_free(legacy);
+  }
+  g_free(new_endpoint);
+  if(dt_conf_key_exists(DT_ASSISTANT_LEGACY_ENDPOINT))
+    dt_conf_remove_key(DT_ASSISTANT_LEGACY_ENDPOINT);
+
+  char *new_model
+    = g_strdup(dt_conf_get_string_const(DT_ASSISTANT_CONF_MODEL));
+  if(!new_model || !new_model[0]
+     || !dt_assistant_model_is_local(new_model))
+  {
+    char *legacy
+      = g_strdup(dt_conf_get_string_const(DT_ASSISTANT_LEGACY_MODEL));
+    dt_conf_set_string(DT_ASSISTANT_CONF_MODEL,
+                       legacy && dt_assistant_model_is_local(legacy) ? legacy
+                                                                     : "");
+    g_free(legacy);
+  }
+  g_free(new_model);
+  if(dt_conf_key_exists(DT_ASSISTANT_LEGACY_MODEL))
+    dt_conf_remove_key(DT_ASSISTANT_LEGACY_MODEL);
+
+  for(int i = 0; _legacy_config_keys[i]; i++)
+    if(dt_conf_key_exists(_legacy_config_keys[i]))
+      dt_conf_remove_key(_legacy_config_keys[i]);
+}
+
+gboolean dt_assistant_is_enabled(void)
+{
+  return dt_conf_get_bool(DT_ASSISTANT_CONF_ENABLED)
+         && dt_conf_get_int(DT_ASSISTANT_CONF_CONSENT)
+              >= DT_ASSISTANT_CONSENT_VERSION;
+}
+
+void dt_assistant_set_enabled(const gboolean enabled)
+{
+  dt_conf_set_bool(DT_ASSISTANT_CONF_ENABLED, enabled);
+  /* disabling withdraws the consent: re-enabling goes through the local-only
+     warning again, and a hand-edited config cannot reopen the panel */
+  if(!enabled) dt_conf_set_int(DT_ASSISTANT_CONF_CONSENT, 0);
+}
+
+void dt_assistant_accept_consent(void)
+{
+  dt_conf_set_int(DT_ASSISTANT_CONF_CONSENT, DT_ASSISTANT_CONSENT_VERSION);
+}
+
+dt_assistant_config_t dt_assistant_config_load(void)
+{
+  _migrate_legacy_config();
+
+  dt_assistant_config_t config = { 0 };
+
+  const char *stored_endpoint
+    = dt_conf_get_string_const(DT_ASSISTANT_CONF_ENDPOINT);
+  char *canonical = _canonical_endpoint(stored_endpoint);
+  config.endpoint = canonical && dt_assistant_endpoint_is_allowed(canonical)
+                      ? canonical
+                      : g_strdup(DT_ASSISTANT_DEFAULT_ENDPOINT);
+  if(config.endpoint != canonical) g_free(canonical);
+
+  const char *stored_model = dt_conf_get_string_const(DT_ASSISTANT_CONF_MODEL);
+  config.model = g_strdup(stored_model && dt_assistant_model_is_local(stored_model)
+                            ? stored_model
+                            : "");
+
+  const int timeout = dt_conf_get_int(DT_ASSISTANT_CONF_TIMEOUT);
+  config.timeout_s = timeout > 0 ? timeout : 600;
+  config.send_image = dt_conf_get_bool(DT_ASSISTANT_CONF_SEND_IMAGE);
+  config.backend = dt_assistant_backend_from_endpoint(config.endpoint);
+  return config;
+}
+
+void dt_assistant_config_clear(dt_assistant_config_t *config)
+{
+  if(!config) return;
+  g_free(config->endpoint);
+  g_free(config->model);
+  memset(config, 0, sizeof(*config));
 }
 
 gboolean dt_assistant_config_is_ready(const dt_assistant_config_t *config,
@@ -696,26 +394,22 @@ gboolean dt_assistant_config_is_ready(const dt_assistant_config_t *config,
     if(reason) *reason = g_strdup(_("endpoint is empty"));
     return FALSE;
   }
+  if(!dt_assistant_endpoint_is_allowed(config->endpoint))
+  {
+    if(reason)
+      *reason = g_strdup(_("the endpoint must be a loopback or private LAN "
+                           "address ending in /api/chat or /v1/chat/completions"));
+    return FALSE;
+  }
   if(!config->model || !config->model[0])
   {
     if(reason) *reason = g_strdup(_("model is empty; use detect or type a model"));
     return FALSE;
   }
-  if(!_validate_endpoint_url(config->endpoint, reason))
-    return FALSE;
-  if(config->api_key && strpbrk(config->api_key, "\r\n"))
+  if(!dt_assistant_model_is_local(config->model))
   {
-    if(reason) *reason = g_strdup(_("API key contains invalid characters"));
-    return FALSE;
-  }
-  if(config->needs_key && (!config->api_key || !config->api_key[0]))
-  {
-    if(reason) *reason = g_strdup(_("API key is required for this provider"));
-    return FALSE;
-  }
-  if(config->cloud && !dt_assistant_is_cloud_consented())
-  {
-    if(reason) *reason = g_strdup(_("cloud provider consent is required"));
+    if(reason)
+      *reason = g_strdup(_("cloud models are not allowed; choose a local model"));
     return FALSE;
   }
   return TRUE;
@@ -783,7 +477,7 @@ static void _add_enum_member(JsonBuilder *builder,
   json_builder_end_array(builder);
 }
 
-static void _add_plan_tool_schema(JsonBuilder *builder)
+static void _add_plan_schema(JsonBuilder *builder)
 {
   GPtrArray *ops = g_ptr_array_new_with_free_func(g_free);
   GPtrArray *params = g_ptr_array_new_with_free_func(g_free);
@@ -860,90 +554,10 @@ static void _add_plan_tool_schema(JsonBuilder *builder)
   g_ptr_array_free(params, TRUE);
 }
 
-// Gemini uses its own OpenAPI-like schema names (uppercase types) and rejects
-// additionalProperties, so the plan schema is built separately.
-static void _add_plan_gemini_schema(JsonBuilder *builder)
-{
-  GPtrArray *ops = g_ptr_array_new_with_free_func(g_free);
-  GPtrArray *params = g_ptr_array_new_with_free_func(g_free);
-  _collect_plan_names(ops, params);
-
-  json_builder_begin_object(builder);
-  json_builder_set_member_name(builder, "type");
-  json_builder_add_string_value(builder, "OBJECT");
-  json_builder_set_member_name(builder, "properties");
-  json_builder_begin_object(builder);
-
-  json_builder_set_member_name(builder, "summary");
-  json_builder_begin_object(builder);
-  json_builder_set_member_name(builder, "type");
-  json_builder_add_string_value(builder, "STRING");
-  json_builder_end_object(builder);
-
-  json_builder_set_member_name(builder, "changes");
-  json_builder_begin_object(builder);
-  json_builder_set_member_name(builder, "type");
-  json_builder_add_string_value(builder, "ARRAY");
-  json_builder_set_member_name(builder, "items");
-  json_builder_begin_object(builder);
-  json_builder_set_member_name(builder, "type");
-  json_builder_add_string_value(builder, "OBJECT");
-  json_builder_set_member_name(builder, "properties");
-  json_builder_begin_object(builder);
-
-  json_builder_set_member_name(builder, "operation");
-  json_builder_begin_object(builder);
-  json_builder_set_member_name(builder, "type");
-  json_builder_add_string_value(builder, "STRING");
-  _add_enum_member(builder, "enum", ops);
-  json_builder_end_object(builder);
-
-  json_builder_set_member_name(builder, "param");
-  json_builder_begin_object(builder);
-  json_builder_set_member_name(builder, "type");
-  json_builder_add_string_value(builder, "STRING");
-  _add_enum_member(builder, "enum", params);
-  json_builder_end_object(builder);
-
-  json_builder_set_member_name(builder, "value");
-  json_builder_begin_object(builder);
-  json_builder_set_member_name(builder, "type");
-  json_builder_add_string_value(builder, "NUMBER");
-  json_builder_end_object(builder);
-
-  json_builder_set_member_name(builder, "reason");
-  json_builder_begin_object(builder);
-  json_builder_set_member_name(builder, "type");
-  json_builder_add_string_value(builder, "STRING");
-  json_builder_end_object(builder);
-
-  json_builder_end_object(builder);
-  json_builder_set_member_name(builder, "required");
-  json_builder_begin_array(builder);
-  json_builder_add_string_value(builder, "operation");
-  json_builder_add_string_value(builder, "param");
-  json_builder_add_string_value(builder, "value");
-  json_builder_add_string_value(builder, "reason");
-  json_builder_end_array(builder);
-  json_builder_end_object(builder);
-  json_builder_end_object(builder);
-
-  json_builder_set_member_name(builder, "required");
-  json_builder_begin_array(builder);
-  json_builder_add_string_value(builder, "summary");
-  json_builder_add_string_value(builder, "changes");
-  json_builder_end_array(builder);
-  json_builder_end_object(builder);
-
-  g_ptr_array_free(ops, TRUE);
-  g_ptr_array_free(params, TRUE);
-}
-
-static void _add_messages(JsonBuilder *builder,
-                          const char *system_prompt,
-                          const char *user_prompt,
-                          const char *image_base64,
-                          const dt_assistant_api_t api)
+static void _add_messages_ollama(JsonBuilder *builder,
+                                 const char *system_prompt,
+                                 const char *user_prompt,
+                                 const char *image_base64)
 {
   const gboolean has_image = image_base64 && image_base64[0];
 
@@ -961,8 +575,40 @@ static void _add_messages(JsonBuilder *builder,
   json_builder_set_member_name(builder, "role");
   json_builder_add_string_value(builder, "user");
   json_builder_set_member_name(builder, "content");
+  json_builder_add_string_value(builder, user_prompt);
+  if(has_image)
+  {
+    json_builder_set_member_name(builder, "images");
+    json_builder_begin_array(builder);
+    json_builder_add_string_value(builder, image_base64);
+    json_builder_end_array(builder);
+  }
+  json_builder_end_object(builder);
+  json_builder_end_array(builder);
+}
 
-  if(has_image && api == DT_ASSISTANT_API_OPENAI)
+static void _add_messages_openai(JsonBuilder *builder,
+                                 const char *system_prompt,
+                                 const char *user_prompt,
+                                 const char *image_base64)
+{
+  const gboolean has_image = image_base64 && image_base64[0];
+
+  json_builder_set_member_name(builder, "messages");
+  json_builder_begin_array(builder);
+
+  json_builder_begin_object(builder);
+  json_builder_set_member_name(builder, "role");
+  json_builder_add_string_value(builder, "system");
+  json_builder_set_member_name(builder, "content");
+  json_builder_add_string_value(builder, system_prompt);
+  json_builder_end_object(builder);
+
+  json_builder_begin_object(builder);
+  json_builder_set_member_name(builder, "role");
+  json_builder_add_string_value(builder, "user");
+  json_builder_set_member_name(builder, "content");
+  if(has_image)
   {
     json_builder_begin_array(builder);
     json_builder_begin_object(builder);
@@ -971,6 +617,7 @@ static void _add_messages(JsonBuilder *builder,
     json_builder_set_member_name(builder, "text");
     json_builder_add_string_value(builder, user_prompt);
     json_builder_end_object(builder);
+
     json_builder_begin_object(builder);
     json_builder_set_member_name(builder, "type");
     json_builder_add_string_value(builder, "image_url");
@@ -986,15 +633,6 @@ static void _add_messages(JsonBuilder *builder,
   }
   else
     json_builder_add_string_value(builder, user_prompt);
-
-  if(has_image && api == DT_ASSISTANT_API_OLLAMA)
-  {
-    json_builder_set_member_name(builder, "images");
-    json_builder_begin_array(builder);
-    json_builder_add_string_value(builder, image_base64);
-    json_builder_end_array(builder);
-  }
-
   json_builder_end_object(builder);
   json_builder_end_array(builder);
 }
@@ -1027,203 +665,72 @@ static char *_build_request_body(const dt_assistant_config_t *config,
   JsonBuilder *builder = json_builder_new();
   json_builder_begin_object(builder);
 
-  if(config->api != DT_ASSISTANT_API_GEMINI)
+  json_builder_set_member_name(builder, "model");
+  json_builder_add_string_value(builder, config->model);
+
+  if(config->backend == DT_ASSISTANT_BACKEND_OLLAMA)
   {
-    json_builder_set_member_name(builder, "model");
-    json_builder_add_string_value(builder, config->model);
+    _add_messages_ollama(builder, system_prompt, user_prompt, image_base64);
+
+    json_builder_set_member_name(builder, "stream");
+    json_builder_add_boolean_value(builder, FALSE);
+
+    if(structured == DT_ASSISTANT_STRUCTURED_SCHEMA)
+    {
+      json_builder_set_member_name(builder, "format");
+      _add_plan_schema(builder);
+    }
+    else if(structured == DT_ASSISTANT_STRUCTURED_JSON)
+    {
+      json_builder_set_member_name(builder, "format");
+      json_builder_add_string_value(builder, "json");
+    }
+
+    json_builder_set_member_name(builder, "options");
+    json_builder_begin_object(builder);
+    json_builder_set_member_name(builder, "temperature");
+    json_builder_add_double_value(builder, 0.2);
+    json_builder_set_member_name(builder, "num_ctx");
+    json_builder_add_int_value(builder, 8192);
+    json_builder_set_member_name(builder, "num_predict");
+    json_builder_add_int_value(builder, token_limit);
+    json_builder_end_object(builder);
   }
-
-  switch(config->api)
+  else
   {
-    case DT_ASSISTANT_API_OLLAMA:
+    _add_messages_openai(builder, system_prompt, user_prompt, image_base64);
+
+    json_builder_set_member_name(builder, "temperature");
+    json_builder_add_double_value(builder, 0.2);
+    json_builder_set_member_name(builder, "max_tokens");
+    json_builder_add_int_value(builder, token_limit);
+    json_builder_set_member_name(builder, "stream");
+    json_builder_add_boolean_value(builder, FALSE);
+
+    if(structured == DT_ASSISTANT_STRUCTURED_SCHEMA)
     {
-      _add_messages(builder, system_prompt, user_prompt, image_base64, config->api);
-      json_builder_set_member_name(builder, "stream");
-      json_builder_add_boolean_value(builder, FALSE);
-      if(structured == DT_ASSISTANT_STRUCTURED_SCHEMA)
-      {
-        json_builder_set_member_name(builder, "format");
-        _add_plan_tool_schema(builder);
-      }
-      else if(structured == DT_ASSISTANT_STRUCTURED_JSON)
-      {
-        json_builder_set_member_name(builder, "format");
-        json_builder_add_string_value(builder, "json");
-      }
-      json_builder_set_member_name(builder, "options");
+      json_builder_set_member_name(builder, "response_format");
       json_builder_begin_object(builder);
-      json_builder_set_member_name(builder, "temperature");
-      json_builder_add_double_value(builder, 0.2);
-      json_builder_set_member_name(builder, "num_ctx");
-      json_builder_add_int_value(builder, 8192);
-      json_builder_set_member_name(builder, "num_predict");
-      json_builder_add_int_value(builder, token_limit);
+      json_builder_set_member_name(builder, "type");
+      json_builder_add_string_value(builder, "json_schema");
+      json_builder_set_member_name(builder, "json_schema");
+      json_builder_begin_object(builder);
+      json_builder_set_member_name(builder, "name");
+      json_builder_add_string_value(builder, "assistant_plan");
+      json_builder_set_member_name(builder, "strict");
+      json_builder_add_boolean_value(builder, TRUE);
+      json_builder_set_member_name(builder, "schema");
+      _add_plan_schema(builder);
       json_builder_end_object(builder);
-      break;
+      json_builder_end_object(builder);
     }
-
-    case DT_ASSISTANT_API_OPENAI:
+    else if(structured == DT_ASSISTANT_STRUCTURED_JSON)
     {
-      _add_messages(builder, system_prompt, user_prompt, image_base64, config->api);
-      json_builder_set_member_name(builder, "temperature");
-      json_builder_add_double_value(builder, 0.2);
-      json_builder_set_member_name(builder, "max_tokens");
-      json_builder_add_int_value(builder, token_limit);
-      if(structured == DT_ASSISTANT_STRUCTURED_SCHEMA)
-      {
-        json_builder_set_member_name(builder, "response_format");
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "type");
-        json_builder_add_string_value(builder, "json_schema");
-        json_builder_set_member_name(builder, "json_schema");
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "name");
-        json_builder_add_string_value(builder, "assistant_plan");
-        json_builder_set_member_name(builder, "strict");
-        json_builder_add_boolean_value(builder, TRUE);
-        json_builder_set_member_name(builder, "schema");
-        _add_plan_tool_schema(builder);
-        json_builder_end_object(builder);
-        json_builder_end_object(builder);
-      }
-      else if(structured == DT_ASSISTANT_STRUCTURED_JSON)
-      {
-        json_builder_set_member_name(builder, "response_format");
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "type");
-        json_builder_add_string_value(builder, "json_object");
-        json_builder_end_object(builder);
-      }
-      break;
-    }
-
-    case DT_ASSISTANT_API_ANTHROPIC:
-    {
-      json_builder_set_member_name(builder, "max_tokens");
-      json_builder_add_int_value(builder, token_limit);
-      json_builder_set_member_name(builder, "temperature");
-      json_builder_add_double_value(builder, 0.2);
-      json_builder_set_member_name(builder, "system");
-      json_builder_add_string_value(builder, system_prompt);
-      json_builder_set_member_name(builder, "messages");
-      json_builder_begin_array(builder);
+      json_builder_set_member_name(builder, "response_format");
       json_builder_begin_object(builder);
-      json_builder_set_member_name(builder, "role");
-      json_builder_add_string_value(builder, "user");
-      json_builder_set_member_name(builder, "content");
-      if(image_base64 && image_base64[0])
-      {
-        json_builder_begin_array(builder);
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "type");
-        json_builder_add_string_value(builder, "image");
-        json_builder_set_member_name(builder, "source");
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "type");
-        json_builder_add_string_value(builder, "base64");
-        json_builder_set_member_name(builder, "media_type");
-        json_builder_add_string_value(builder, "image/jpeg");
-        json_builder_set_member_name(builder, "data");
-        json_builder_add_string_value(builder, image_base64);
-        json_builder_end_object(builder);
-        json_builder_end_object(builder);
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "type");
-        json_builder_add_string_value(builder, "text");
-        json_builder_set_member_name(builder, "text");
-        json_builder_add_string_value(builder, user_prompt);
-        json_builder_end_object(builder);
-        json_builder_end_array(builder);
-      }
-      else
-        json_builder_add_string_value(builder, user_prompt);
+      json_builder_set_member_name(builder, "type");
+      json_builder_add_string_value(builder, "json_object");
       json_builder_end_object(builder);
-      json_builder_end_array(builder);
-      if(structured == DT_ASSISTANT_STRUCTURED_SCHEMA)
-      {
-        json_builder_set_member_name(builder, "tools");
-        json_builder_begin_array(builder);
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "name");
-        json_builder_add_string_value(builder, "submit_plan");
-        json_builder_set_member_name(builder, "description");
-        json_builder_add_string_value(builder,
-                                     "Submit the final photography slider plan.");
-        json_builder_set_member_name(builder, "input_schema");
-        _add_plan_tool_schema(builder);
-        json_builder_end_object(builder);
-        json_builder_end_array(builder);
-        json_builder_set_member_name(builder, "tool_choice");
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "type");
-        json_builder_add_string_value(builder, "tool");
-        json_builder_set_member_name(builder, "name");
-        json_builder_add_string_value(builder, "submit_plan");
-        json_builder_end_object(builder);
-      }
-      break;
-    }
-
-    case DT_ASSISTANT_API_GEMINI:
-    {
-      json_builder_set_member_name(builder, "systemInstruction");
-      json_builder_begin_object(builder);
-      json_builder_set_member_name(builder, "parts");
-      json_builder_begin_array(builder);
-      json_builder_begin_object(builder);
-      json_builder_set_member_name(builder, "text");
-      json_builder_add_string_value(builder, system_prompt);
-      json_builder_end_object(builder);
-      json_builder_end_array(builder);
-      json_builder_end_object(builder);
-
-      json_builder_set_member_name(builder, "contents");
-      json_builder_begin_array(builder);
-      json_builder_begin_object(builder);
-      json_builder_set_member_name(builder, "role");
-      json_builder_add_string_value(builder, "user");
-      json_builder_set_member_name(builder, "parts");
-      json_builder_begin_array(builder);
-      if(image_base64 && image_base64[0])
-      {
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "inlineData");
-        json_builder_begin_object(builder);
-        json_builder_set_member_name(builder, "mimeType");
-        json_builder_add_string_value(builder, "image/jpeg");
-        json_builder_set_member_name(builder, "data");
-        json_builder_add_string_value(builder, image_base64);
-        json_builder_end_object(builder);
-        json_builder_end_object(builder);
-      }
-      json_builder_begin_object(builder);
-      json_builder_set_member_name(builder, "text");
-      json_builder_add_string_value(builder, user_prompt);
-      json_builder_end_object(builder);
-      json_builder_end_array(builder);
-      json_builder_end_object(builder);
-      json_builder_end_array(builder);
-
-      json_builder_set_member_name(builder, "generationConfig");
-      json_builder_begin_object(builder);
-      json_builder_set_member_name(builder, "temperature");
-      json_builder_add_double_value(builder, 0.2);
-      json_builder_set_member_name(builder, "maxOutputTokens");
-      json_builder_add_int_value(builder, token_limit);
-      if(structured == DT_ASSISTANT_STRUCTURED_SCHEMA)
-      {
-        json_builder_set_member_name(builder, "responseMimeType");
-        json_builder_add_string_value(builder, "application/json");
-        json_builder_set_member_name(builder, "responseSchema");
-        _add_plan_gemini_schema(builder);
-      }
-      else if(structured == DT_ASSISTANT_STRUCTURED_JSON)
-      {
-        json_builder_set_member_name(builder, "responseMimeType");
-        json_builder_add_string_value(builder, "application/json");
-      }
-      json_builder_end_object(builder);
-      break;
     }
   }
 
@@ -1322,25 +829,8 @@ static gboolean _is_non_chat_model(const char *name)
   return FALSE;
 }
 
-static char *_models_url(const char *endpoint, const char *suffix)
-{
-  if(!endpoint || !endpoint[0]) return g_strdup("");
-  char *base = NULL;
-  if(suffix && suffix[0] && g_str_has_suffix(endpoint, suffix))
-    base = g_strndup(endpoint, strlen(endpoint) - strlen(suffix));
-  else
-  {
-    base = g_strdup(endpoint);
-    while(base[0] && base[strlen(base) - 1] == '/')
-      base[strlen(base) - 1] = '\0';
-  }
-  char *url = g_strdup_printf("%s/models", base);
-  g_free(base);
-  return url;
-}
-
 static gboolean _perform_model_get(const char *url,
-                                   struct curl_slist *headers,
+                                   const long timeout_s,
                                    GString **response,
                                    long *http_code,
                                    char **error)
@@ -1355,14 +845,14 @@ static gboolean _perform_model_get(const char *url,
   dt_curl_init(curl, FALSE);
   GString *body = g_string_new(NULL);
   curl_easy_setopt(curl, CURLOPT_URL, url);
-  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_cb);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, body);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-  // model listing goes through the same slow cloud/CDN paths as the chat;
-  // leave room for slow TLS/DNS setups instead of failing at 5 s.
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);
+  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+  curl_easy_setopt(curl, CURLOPT_PROXY, "");
+  curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, timeout_s);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
 
   const CURLcode result = curl_easy_perform(curl);
   *http_code = 0;
@@ -1379,103 +869,12 @@ static gboolean _perform_model_get(const char *url,
   return TRUE;
 }
 
-static GPtrArray *_parse_models_array(const char *body,
-                                      const char *array_name,
-                                      const gboolean gemini,
+static GPtrArray *_list_models_ollama(const char *endpoint,
+                                      const long timeout_s,
                                       char **error)
 {
-  JsonParser *parser = json_parser_new();
-  if(!json_parser_load_from_data(parser, body, -1, NULL))
-  {
-    if(error) *error = g_strdup(_("invalid JSON response"));
-    g_object_unref(parser);
-    return NULL;
-  }
-
-  JsonNode *root = json_parser_get_root(parser);
-  if(!root || !JSON_NODE_HOLDS_OBJECT(root))
-  {
-    g_object_unref(parser);
-    if(error) *error = g_strdup(_("unexpected model list response"));
-    return NULL;
-  }
-
-  GPtrArray *models = g_ptr_array_new_with_free_func(g_free);
-  GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-  JsonObject *obj = json_node_get_object(root);
-  if(json_object_has_member(obj, array_name))
-  {
-    JsonNode *node = json_object_get_member(obj, array_name);
-    if(node && JSON_NODE_HOLDS_ARRAY(node))
-    {
-      JsonArray *array = json_node_get_array(node);
-      for(guint i = 0; i < json_array_get_length(array); i++)
-      {
-        JsonNode *item = json_array_get_element(array, i);
-        if(!item || !JSON_NODE_HOLDS_OBJECT(item)) continue;
-        JsonObject *model = json_node_get_object(item);
-        const char *name = NULL;
-        if(json_object_has_member(model, "id"))
-          name = json_object_get_string_member(model, "id");
-        if((!name || !name[0]) && json_object_has_member(model, "name"))
-          name = json_object_get_string_member(model, "name");
-        if((!name || !name[0]) && json_object_has_member(model, "model"))
-          name = json_object_get_string_member(model, "model");
-        if(!name || !name[0]) continue;
-
-        if(gemini)
-        {
-          if(g_str_has_prefix(name, "models/")) name += strlen("models/");
-          if(json_object_has_member(model, "supportedGenerationMethods"))
-          {
-            JsonNode *methods_node
-              = json_object_get_member(model, "supportedGenerationMethods");
-            gboolean supports = FALSE;
-            if(methods_node && JSON_NODE_HOLDS_ARRAY(methods_node))
-            {
-              JsonArray *methods = json_node_get_array(methods_node);
-              for(guint j = 0; j < json_array_get_length(methods); j++)
-              {
-                const char *method = json_array_get_string_element(methods, j);
-                if(!g_strcmp0(method, "generateContent"))
-                {
-                  supports = TRUE;
-                  break;
-                }
-              }
-            }
-            if(!supports) continue;
-          }
-        }
-
-        if(_is_non_chat_model(name) || g_hash_table_contains(seen, name))
-          continue;
-        g_hash_table_add(seen, g_strdup(name));
-        g_ptr_array_add(models, g_strdup(name));
-      }
-    }
-  }
-
-  g_hash_table_destroy(seen);
-  g_object_unref(parser);
-  g_ptr_array_sort(models, _compare_model_names);
-  return models;
-}
-
-static GPtrArray *_list_ollama_models(const char *endpoint,
-                                      const gboolean include_cloud,
-                                      char **error)
-{
-  if(!endpoint || !endpoint[0])
-  {
-    if(error) *error = g_strdup(_("invalid Ollama endpoint"));
-    return NULL;
-  }
-  // Strip the API call path but keep any reverse-proxy prefix: the default
-  // endpoint ends in /api/chat, while http://host/ollama/api/chat must list
-  // http://host/ollama/api/tags.
   char *base = g_strdup(endpoint);
-  char *api = g_strstr_len(base, -1, "/api/");
+  char *api = g_strstr_len(base, -1, "/api/chat");
   if(api)
     *api = '\0';
   else
@@ -1489,7 +888,7 @@ static GPtrArray *_list_ollama_models(const char *endpoint,
   GString *response = NULL;
   long http_code = 0;
   char *net_error = NULL;
-  if(!_perform_model_get(url, NULL, &response, &http_code, &net_error))
+  if(!_perform_model_get(url, timeout_s, &response, &http_code, &net_error))
   {
     if(error)
       *error = g_strdup_printf(_("Ollama is not reachable: %s"),
@@ -1542,10 +941,9 @@ static GPtrArray *_list_ollama_models(const char *endpoint,
           else if(json_object_has_member(model, "model"))
             name = json_object_get_string_member(model, "model");
           if(!name || !name[0]) continue;
-          const gboolean cloud = g_str_has_suffix(name, "-cloud")
-                                 || g_str_has_suffix(name, ":cloud");
-          if(include_cloud || !cloud)
-            g_ptr_array_add(models, g_strdup(name));
+          if(!dt_assistant_model_is_local(name) || _is_non_chat_model(name))
+            continue;
+          g_ptr_array_add(models, g_strdup(name));
         }
       }
     }
@@ -1557,125 +955,245 @@ static GPtrArray *_list_ollama_models(const char *endpoint,
   return models;
 }
 
-static GPtrArray *_list_cloud_models(const dt_assistant_provider_t provider,
-                                     const char *endpoint,
-                                     const char *api_key,
-                                     char **error)
+static GPtrArray *_list_models_openai(const char *endpoint,
+                                      const long timeout_s,
+                                      char **error)
 {
-  const dt_assistant_api_t api = dt_assistant_provider_api(provider);
-  char *url = NULL;
-  if(api == DT_ASSISTANT_API_GEMINI)
-    url = _models_url(endpoint, NULL);
-  else if(api == DT_ASSISTANT_API_ANTHROPIC)
-    url = _models_url(endpoint, "/messages");
+  char *base = g_strdup(endpoint);
+  char *suffix = g_strstr_len(base, -1, "/v1/chat/completions");
+  if(suffix)
+    *suffix = '\0';
   else
-    url = _models_url(endpoint, "/chat/completions");
-
-  if(!url || !url[0] || !g_str_has_prefix(url, "http"))
   {
-    g_free(url);
-    if(error) *error = g_strdup(_("invalid endpoint"));
-    return NULL;
+    while(base[0] && base[strlen(base) - 1] == '/')
+      base[strlen(base) - 1] = '\0';
   }
-
-  struct curl_slist *headers = NULL;
-  if(api == DT_ASSISTANT_API_OPENAI)
-  {
-    if(api_key && api_key[0])
-    {
-      char *auth = g_strdup_printf("Authorization: Bearer %s", api_key);
-      headers = curl_slist_append(headers, auth);
-      g_free(auth);
-    }
-  }
-  else if(api == DT_ASSISTANT_API_ANTHROPIC)
-  {
-    if(api_key && api_key[0])
-    {
-      char *auth = g_strdup_printf("x-api-key: %s", api_key);
-      headers = curl_slist_append(headers, auth);
-      g_free(auth);
-    }
-    headers = curl_slist_append(headers, "anthropic-version: 2023-06-01");
-  }
-  else if(api == DT_ASSISTANT_API_GEMINI)
-  {
-    if(api_key && api_key[0])
-    {
-      char *auth = g_strdup_printf("x-goog-api-key: %s", api_key);
-      headers = curl_slist_append(headers, auth);
-      g_free(auth);
-    }
-  }
-  headers = curl_slist_append(headers, "Accept: application/json");
+  char *url = g_strdup_printf("%s/v1/models", base);
+  g_free(base);
 
   GString *response = NULL;
   long http_code = 0;
   char *net_error = NULL;
-  if(!_perform_model_get(url, headers, &response, &http_code, &net_error))
+  if(!_perform_model_get(url, timeout_s, &response, &http_code, &net_error))
   {
     if(error)
-      *error = g_strdup_printf(_("%s is not reachable: %s"),
-                               dt_assistant_provider_label(provider),
+      *error = g_strdup_printf(_("the local server is not reachable: %s"),
                                net_error ? net_error : _("network error"));
     g_free(net_error);
-    curl_slist_free_all(headers);
     g_free(url);
     return NULL;
   }
-  curl_slist_free_all(headers);
   g_free(url);
 
   if(http_code < 200 || http_code >= 300)
   {
     char *detail = _error_from_body(response->str);
     if(error)
-      *error = g_strdup_printf(_("%s returned HTTP %ld: %s"),
-                               dt_assistant_provider_label(provider),
+      *error = g_strdup_printf(_("the local server returned HTTP %ld: %s"),
                                http_code, detail ? detail : "");
     g_free(detail);
     g_string_free(response, TRUE);
     return NULL;
   }
 
-  char *parse_error = NULL;
-  GPtrArray *models = NULL;
-  if(api == DT_ASSISTANT_API_GEMINI)
-    models = _parse_models_array(response->str, "models", TRUE, &parse_error);
-  else
-    models = _parse_models_array(response->str, "data", FALSE, &parse_error);
+  JsonParser *parser = json_parser_new();
+  if(!json_parser_load_from_data(parser, response->str, -1, NULL))
+  {
+    if(error) *error = g_strdup(_("the local server returned invalid JSON"));
+    g_object_unref(parser);
+    g_string_free(response, TRUE);
+    return NULL;
+  }
 
-  if(!models && error)
-    *error = g_strdup_printf(_("%s returned an invalid model list: %s"),
-                             dt_assistant_provider_label(provider),
-                             parse_error ? parse_error : _("parse error"));
-  g_free(parse_error);
+  GPtrArray *models = g_ptr_array_new_with_free_func(g_free);
+  JsonNode *root = json_parser_get_root(parser);
+  if(root && JSON_NODE_HOLDS_OBJECT(root))
+  {
+    JsonObject *obj = json_node_get_object(root);
+    if(json_object_has_member(obj, "data"))
+    {
+      JsonNode *node = json_object_get_member(obj, "data");
+      if(node && JSON_NODE_HOLDS_ARRAY(node))
+      {
+        JsonArray *array = json_node_get_array(node);
+        for(guint i = 0; i < json_array_get_length(array); i++)
+        {
+          JsonNode *item = json_array_get_element(array, i);
+          if(!item || !JSON_NODE_HOLDS_OBJECT(item)) continue;
+          JsonObject *model = json_node_get_object(item);
+          const char *name = NULL;
+          if(json_object_has_member(model, "id"))
+            name = json_object_get_string_member(model, "id");
+          if(!name || !name[0]) continue;
+          if(!dt_assistant_model_is_local(name) || _is_non_chat_model(name))
+            continue;
+          g_ptr_array_add(models, g_strdup(name));
+        }
+      }
+    }
+  }
+
+  g_object_unref(parser);
   g_string_free(response, TRUE);
+  g_ptr_array_sort(models, _compare_model_names);
   return models;
 }
 
-GPtrArray *dt_assistant_list_models(dt_assistant_provider_t provider,
-                                    const char *endpoint,
-                                    const char *api_key,
-                                    gboolean include_ollama_cloud,
-                                    char **error)
+GPtrArray *dt_assistant_list_models(const char *endpoint, char **error)
 {
   if(error) *error = NULL;
-  if(provider == DT_ASSISTANT_PROVIDER_OLLAMA)
-    return _list_ollama_models(endpoint, include_ollama_cloud, error);
-  return _list_cloud_models(provider, endpoint, api_key, error);
+  if(!dt_assistant_endpoint_is_allowed(endpoint))
+  {
+    if(error)
+      *error = g_strdup(_("the endpoint must be a loopback or private LAN "
+                          "address ending in /api/chat or /v1/chat/completions"));
+    return NULL;
+  }
+  return dt_assistant_backend_from_endpoint(endpoint)
+             == DT_ASSISTANT_BACKEND_OLLAMA
+           ? _list_models_ollama(endpoint, 60, error)
+           : _list_models_openai(endpoint, 60, error);
 }
 
-static char *_node_to_json(JsonNode *node)
+static char *_ollama_host_endpoint(void)
 {
-  JsonGenerator *generator = json_generator_new();
-  json_generator_set_root(generator, node);
-  char *text = json_generator_to_data(generator, NULL);
-  g_object_unref(generator);
-  return text;
+  const char *env = g_getenv("OLLAMA_HOST");
+  if(!env || !env[0]) return NULL;
+
+  char *value = g_strdup(env);
+  char *host = value;
+  char *scheme = strstr(host, "://");
+  if(scheme) host = scheme + 3;
+  char *slash = strchr(host, '/');
+  if(slash) *slash = '\0';
+
+  char *port = NULL;
+  if(host[0] == '[')
+  {
+    char *close = strchr(host, ']');
+    if(!close)
+    {
+      g_free(value);
+      return NULL;
+    }
+    host++;
+    *close = '\0';
+    if(close[1] == ':') port = close + 2;
+  }
+  else
+  {
+    char *colon = strrchr(host, ':');
+    const gboolean multiple_colons = colon && strchr(host, ':') != colon;
+    if(colon && !multiple_colons && colon[1]
+       && strspn(colon + 1, "0123456789") == strlen(colon + 1))
+    {
+      *colon = '\0';
+      port = colon + 1;
+    }
+  }
+
+  if(!g_strcmp0(host, "0.0.0.0")) host = "127.0.0.1";
+  else if(!g_strcmp0(host, "::")) host = "::1";
+
+  const gboolean ipv6 = strchr(host, ':') != NULL;
+  char *url = g_strdup_printf(ipv6 ? "http://[%s]:%s/api/chat"
+                                   : "http://%s:%s/api/chat",
+                              host, port ? port : "11434");
+  g_free(value);
+  if(!dt_assistant_endpoint_is_allowed(url))
+  {
+    g_free(url);
+    return NULL;
+  }
+  return url;
 }
 
-// TRUE when the member exists, is a string and equals `value`.
+static void _local_server_free(gpointer ptr)
+{
+  dt_assistant_local_server_t *server = ptr;
+  if(!server) return;
+  g_free(server->id);
+  g_free(server->label);
+  g_free(server->endpoint);
+  g_free(server);
+}
+
+static gboolean _server_endpoint_exists(GPtrArray *servers, const char *endpoint)
+{
+  for(guint i = 0; i < servers->len; i++)
+  {
+    const dt_assistant_local_server_t *server = g_ptr_array_index(servers, i);
+    if(!g_strcmp0(server->endpoint, endpoint)) return TRUE;
+  }
+  return FALSE;
+}
+
+GPtrArray *dt_assistant_detect_local_servers(char **error)
+{
+  if(error) *error = NULL;
+
+  static const struct
+  {
+    const char *id;
+    const char *label;
+    const char *endpoint;
+  } candidates[] = {
+    { "ollama", "Ollama", "http://127.0.0.1:11434/api/chat" },
+    { "lmstudio", "LM Studio", "http://127.0.0.1:1234/v1/chat/completions" },
+    { "vllm", "vLLM", "http://127.0.0.1:8000/v1/chat/completions" },
+    { "llamacpp", "llama.cpp", "http://127.0.0.1:8080/v1/chat/completions" },
+  };
+
+  GPtrArray *servers = g_ptr_array_new_with_free_func(_local_server_free);
+
+  for(guint i = 0; i < G_N_ELEMENTS(candidates); i++)
+  {
+    if(!dt_assistant_endpoint_is_allowed(candidates[i].endpoint))
+      continue;
+
+    GPtrArray *models
+      = dt_assistant_backend_from_endpoint(candidates[i].endpoint)
+            == DT_ASSISTANT_BACKEND_OLLAMA
+          ? _list_models_ollama(candidates[i].endpoint, 2, NULL)
+          : _list_models_openai(candidates[i].endpoint, 2, NULL);
+    if(!models) continue;
+    g_ptr_array_free(models, TRUE);
+
+    if(_server_endpoint_exists(servers, candidates[i].endpoint)) continue;
+    dt_assistant_local_server_t *server
+      = g_new0(dt_assistant_local_server_t, 1);
+    server->id = g_strdup(candidates[i].id);
+    server->label = g_strdup(candidates[i].label);
+    server->endpoint = g_strdup(candidates[i].endpoint);
+    g_ptr_array_add(servers, server);
+  }
+
+  char *from_env = _ollama_host_endpoint();
+  if(from_env)
+  {
+    GPtrArray *models = _list_models_ollama(from_env, 2, NULL);
+    if(models)
+    {
+      g_ptr_array_free(models, TRUE);
+      if(!_server_endpoint_exists(servers, from_env))
+      {
+        dt_assistant_local_server_t *server
+          = g_new0(dt_assistant_local_server_t, 1);
+        server->id = g_strdup("ollama-env");
+        server->label = g_strdup("Ollama (OLLAMA_HOST)");
+        server->endpoint = g_strdup(from_env);
+        g_ptr_array_add(servers, server);
+      }
+    }
+    g_free(from_env);
+  }
+
+  if(servers->len == 0 && error)
+    *error = g_strdup(_("No local model server found. Start Ollama, LM Studio, "
+                        "vLLM or llama.cpp, then click detect again."));
+  return servers;
+}
+
 static gboolean _member_is_string(JsonObject *object,
                                   const char *key,
                                   const char *value)
@@ -1699,35 +1217,19 @@ static JsonObject *_first_element(JsonObject *object, const char *array_key)
   return json_node_get_object(first);
 }
 
-// TRUE when the provider reports that the answer hit its token limit and was
-// cut short (OpenAI `finish_reason`, Anthropic `stop_reason`, Gemini
-// `finishReason`, Ollama `done_reason`).
-static gboolean _finish_reason_hit_limit(const dt_assistant_api_t api,
+static gboolean _finish_reason_hit_limit(dt_assistant_backend_t backend,
                                          JsonObject *obj)
 {
-  switch(api)
-  {
-    case DT_ASSISTANT_API_OLLAMA:
-      return _member_is_string(obj, "done_reason", "length")
-             || _member_is_string(obj, "done_reason", "max_tokens");
-    case DT_ASSISTANT_API_OPENAI:
-    {
-      JsonObject *choice = _first_element(obj, "choices");
-      return _member_is_string(choice, "finish_reason", "length")
-             || _member_is_string(choice, "finish_reason", "max_tokens");
-    }
-    case DT_ASSISTANT_API_ANTHROPIC:
-      return _member_is_string(obj, "stop_reason", "max_tokens");
-    case DT_ASSISTANT_API_GEMINI:
-    {
-      JsonObject *candidate = _first_element(obj, "candidates");
-      return _member_is_string(candidate, "finishReason", "MAX_TOKENS");
-    }
-  }
-  return FALSE;
+  if(backend == DT_ASSISTANT_BACKEND_OLLAMA)
+    return _member_is_string(obj, "done_reason", "length")
+           || _member_is_string(obj, "done_reason", "max_tokens");
+
+  JsonObject *choice = _first_element(obj, "choices");
+  return _member_is_string(choice, "finish_reason", "length")
+         || _member_is_string(choice, "finish_reason", "max_tokens");
 }
 
-static char *_parse_response(const dt_assistant_api_t api,
+static char *_parse_response(dt_assistant_backend_t backend,
                              const char *body,
                              gboolean *truncated,
                              char **error)
@@ -1736,7 +1238,7 @@ static char *_parse_response(const dt_assistant_api_t api,
   JsonParser *parser = json_parser_new();
   if(!json_parser_load_from_data(parser, body, -1, NULL))
   {
-    if(error) *error = g_strdup(_("provider returned invalid JSON"));
+    if(error) *error = g_strdup(_("the local server returned invalid JSON"));
     g_object_unref(parser);
     return NULL;
   }
@@ -1744,191 +1246,79 @@ static char *_parse_response(const dt_assistant_api_t api,
   JsonNode *root = json_parser_get_root(parser);
   if(!root || !JSON_NODE_HOLDS_OBJECT(root))
   {
-    if(error) *error = g_strdup(_("provider returned an unexpected response"));
+    if(error)
+      *error = g_strdup(_("the local server returned an unexpected response"));
     g_object_unref(parser);
     return NULL;
   }
 
   JsonObject *obj = json_node_get_object(root);
-  const gboolean cut_off = _finish_reason_hit_limit(api, obj);
+  const gboolean cut_off = _finish_reason_hit_limit(backend, obj);
   if(truncated) *truncated = cut_off;
-  char *result = NULL;
 
-  if(api == DT_ASSISTANT_API_OLLAMA)
+  char *result = NULL;
+  if(backend == DT_ASSISTANT_BACKEND_OLLAMA)
   {
-    if(json_object_has_member(obj, "message"))
+    JsonObject *message = json_object_get_object_member(obj, "message");
+    if(message && json_object_has_member(message, "content"))
     {
-      JsonNode *message_node = json_object_get_member(obj, "message");
-      if(message_node && JSON_NODE_HOLDS_OBJECT(message_node))
+      JsonNode *content_node = json_object_get_member(message, "content");
+      if(content_node && JSON_NODE_HOLDS_VALUE(content_node)
+         && json_node_get_value_type(content_node) == G_TYPE_STRING)
       {
-        JsonObject *message = json_node_get_object(message_node);
-        if(json_object_has_member(message, "content"))
+        const char *content = json_node_get_string(content_node);
+        if(content) result = g_strdup(content);
+      }
+    }
+  }
+  else
+  {
+    JsonObject *choice = _first_element(obj, "choices");
+    if(choice && json_object_has_member(choice, "message"))
+    {
+      JsonObject *message = json_object_get_object_member(choice, "message");
+      if(message && json_object_has_member(message, "content"))
+      {
+        JsonNode *content_node = json_object_get_member(message, "content");
+        if(content_node && JSON_NODE_HOLDS_VALUE(content_node)
+           && json_node_get_value_type(content_node) == G_TYPE_STRING)
         {
-          const char *content = json_object_get_string_member(message, "content");
+          const char *content = json_node_get_string(content_node);
           if(content) result = g_strdup(content);
         }
-      }
-    }
-  }
-  else if(api == DT_ASSISTANT_API_OPENAI)
-  {
-    if(json_object_has_member(obj, "choices"))
-    {
-      JsonNode *choices_node = json_object_get_member(obj, "choices");
-      if(choices_node && JSON_NODE_HOLDS_ARRAY(choices_node))
-      {
-        JsonArray *choices = json_node_get_array(choices_node);
-        if(json_array_get_length(choices) > 0)
+        else if(content_node && JSON_NODE_HOLDS_ARRAY(content_node))
         {
-          JsonNode *choice_node = json_array_get_element(choices, 0);
-          if(choice_node && JSON_NODE_HOLDS_OBJECT(choice_node))
+          GString *text = g_string_new(NULL);
+          JsonArray *parts = json_node_get_array(content_node);
+          for(guint i = 0; i < json_array_get_length(parts); i++)
           {
-            JsonObject *choice = json_node_get_object(choice_node);
-            if(json_object_has_member(choice, "message"))
+            JsonNode *part_node = json_array_get_element(parts, i);
+            if(!part_node || !JSON_NODE_HOLDS_OBJECT(part_node)) continue;
+            JsonObject *part = json_node_get_object(part_node);
+            if(json_object_has_member(part, "text"))
             {
-              JsonNode *message_node = json_object_get_member(choice, "message");
-              if(message_node && JSON_NODE_HOLDS_OBJECT(message_node))
-              {
-                JsonObject *message = json_node_get_object(message_node);
-                if(json_object_has_member(message, "content"))
-                {
-                  const char *content = json_object_get_string_member(message, "content");
-                  if(content) result = g_strdup(content);
-                }
-              }
+              JsonNode *text_node = json_object_get_member(part, "text");
+              if(text_node && JSON_NODE_HOLDS_VALUE(text_node)
+                 && json_node_get_value_type(text_node) == G_TYPE_STRING)
+                g_string_append(text, json_node_get_string(text_node));
             }
           }
-        }
-      }
-    }
-  }
-  else if(api == DT_ASSISTANT_API_ANTHROPIC)
-  {
-    GString *text = g_string_new(NULL);
-    if(json_object_has_member(obj, "content"))
-    {
-      JsonNode *content_node = json_object_get_member(obj, "content");
-      if(content_node && JSON_NODE_HOLDS_ARRAY(content_node))
-      {
-        JsonArray *content = json_node_get_array(content_node);
-        for(guint i = 0; i < json_array_get_length(content); i++)
-        {
-          JsonNode *block_node = json_array_get_element(content, i);
-          if(!block_node || !JSON_NODE_HOLDS_OBJECT(block_node)) continue;
-          JsonObject *block = json_node_get_object(block_node);
-          const char *type = json_object_has_member(block, "type")
-                               ? json_object_get_string_member(block, "type") : NULL;
-          const char *name = json_object_has_member(block, "name")
-                               ? json_object_get_string_member(block, "name") : NULL;
-          if(!g_strcmp0(type, "tool_use") && !g_strcmp0(name, "submit_plan")
-             && json_object_has_member(block, "input"))
-          {
-            JsonNode *input = json_object_get_member(block, "input");
-            if(input)
-            {
-              result = _node_to_json(input);
-              break;
-            }
-          }
-          if(!g_strcmp0(type, "text") && json_object_has_member(block, "text"))
-          {
-            const char *part = json_object_get_string_member(block, "text");
-            if(part) g_string_append(text, part);
-          }
-        }
-      }
-    }
-    if(!result && text->len) result = g_string_free(text, FALSE);
-    else g_string_free(text, TRUE);
-  }
-  else if(api == DT_ASSISTANT_API_GEMINI)
-  {
-    GString *text = g_string_new(NULL);
-    if(json_object_has_member(obj, "candidates"))
-    {
-      JsonNode *candidates_node = json_object_get_member(obj, "candidates");
-      if(candidates_node && JSON_NODE_HOLDS_ARRAY(candidates_node))
-      {
-        JsonArray *candidates = json_node_get_array(candidates_node);
-        if(json_array_get_length(candidates) > 0)
-        {
-          JsonNode *candidate_node = json_array_get_element(candidates, 0);
-          if(candidate_node && JSON_NODE_HOLDS_OBJECT(candidate_node))
-          {
-            JsonObject *candidate = json_node_get_object(candidate_node);
-            if(json_object_has_member(candidate, "content"))
-            {
-              JsonNode *content_node = json_object_get_member(candidate, "content");
-              if(content_node && JSON_NODE_HOLDS_OBJECT(content_node))
-              {
-                JsonObject *content = json_node_get_object(content_node);
-                if(json_object_has_member(content, "parts"))
-                {
-                  JsonNode *parts_node = json_object_get_member(content, "parts");
-                  if(parts_node && JSON_NODE_HOLDS_ARRAY(parts_node))
-                  {
-                    JsonArray *parts = json_node_get_array(parts_node);
-                    for(guint i = 0; i < json_array_get_length(parts); i++)
-                    {
-                      JsonNode *part_node = json_array_get_element(parts, i);
-                      if(!part_node || !JSON_NODE_HOLDS_OBJECT(part_node)) continue;
-                      JsonObject *part = json_node_get_object(part_node);
-                      if(json_object_has_member(part, "text"))
-                      {
-                        const char *value = json_object_get_string_member(part, "text");
-                        if(value) g_string_append(text, value);
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    if(text->len) result = g_string_free(text, FALSE);
-    else g_string_free(text, TRUE);
-
-    if(!result && json_object_has_member(obj, "promptFeedback"))
-    {
-      JsonNode *feedback_node = json_object_get_member(obj, "promptFeedback");
-      if(feedback_node && JSON_NODE_HOLDS_OBJECT(feedback_node))
-      {
-        JsonObject *feedback = json_node_get_object(feedback_node);
-        if(json_object_has_member(feedback, "blockReason"))
-        {
-          const char *reason = json_object_get_string_member(feedback, "blockReason");
-          if(error)
-            *error = g_strdup_printf(_("Gemini blocked the request: %s"),
-                                     reason ? reason : _("unknown reason"));
+          if(text->len) result = g_string_free(text, FALSE);
+          else g_string_free(text, TRUE);
         }
       }
     }
   }
 
-  if(!result && error && !*error)
+  if(!result && error)
     *error = cut_off
-               ? g_strdup(_("the provider stopped before the answer was "
-                            "complete (token limit reached)"))
-               : g_strdup(_("provider returned no usable message content"));
+               ? g_strdup(_("the model stopped before the answer was complete "
+                            "(token limit reached)"))
+               : g_strdup(_("the local server returned no usable message "
+                            "content"));
 
   g_object_unref(parser);
   return result;
-}
-
-static char *_gemini_chat_url(const char *endpoint, const char *model)
-{
-  char *base = g_strdup(endpoint ? endpoint : "");
-  while(base[0] && base[strlen(base) - 1] == '/')
-    base[strlen(base) - 1] = '\0';
-  const char *model_id = model ? model : "";
-  if(g_str_has_prefix(model_id, "models/")) model_id += strlen("models/");
-  char *escaped = g_uri_escape_string(model_id, NULL, FALSE);
-  char *url = g_strdup_printf("%s/models/%s:generateContent", base, escaped);
-  g_free(escaped);
-  g_free(base);
-  return url;
 }
 
 static gboolean _contains_ascii_ci(const char *text, const char *needle)
@@ -1969,9 +1359,6 @@ gboolean dt_assistant_error_is_vision_rejected(const char *error)
          || _contains_ascii_ci(error, "media");
 }
 
-#define DT_ASSISTANT_HTTP_ATTEMPTS 3
-#define DT_ASSISTANT_NET_ATTEMPTS 2
-
 // Interruptible backoff between two attempts of the same request.
 static void _assistant_backoff(volatile gint *cancel, const int seconds)
 {
@@ -1980,6 +1367,11 @@ static void _assistant_backoff(volatile gint *cancel, const int seconds)
     if(cancel && g_atomic_int_get(cancel)) return;
     g_usleep(100000); // 100 ms
   }
+}
+
+static const char *_backend_label(dt_assistant_backend_t backend)
+{
+  return backend == DT_ASSISTANT_BACKEND_OPENAI ? "openai" : "ollama";
 }
 
 char *dt_assistant_chat(const dt_assistant_config_t *config,
@@ -2008,42 +1400,10 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
 
   dt_curl_init(curl, FALSE);
 
-  char *url = config->api == DT_ASSISTANT_API_GEMINI
-                ? _gemini_chat_url(config->endpoint, config->model)
-                : g_strdup(config->endpoint);
-
+  const char *url = config->endpoint;
   GString *response = g_string_new(NULL);
   struct curl_slist *headers = NULL;
   headers = curl_slist_append(headers, "Content-Type: application/json");
-  if(config->api == DT_ASSISTANT_API_OPENAI)
-  {
-    if(config->api_key && config->api_key[0])
-    {
-      char *authorization
-        = g_strdup_printf("Authorization: Bearer %s", config->api_key);
-      headers = curl_slist_append(headers, authorization);
-      g_free(authorization);
-    }
-  }
-  else if(config->api == DT_ASSISTANT_API_ANTHROPIC)
-  {
-    if(config->api_key && config->api_key[0])
-    {
-      char *authorization = g_strdup_printf("x-api-key: %s", config->api_key);
-      headers = curl_slist_append(headers, authorization);
-      g_free(authorization);
-    }
-    headers = curl_slist_append(headers, "anthropic-version: 2023-06-01");
-  }
-  else if(config->api == DT_ASSISTANT_API_GEMINI)
-  {
-    if(config->api_key && config->api_key[0])
-    {
-      char *authorization = g_strdup_printf("x-goog-api-key: %s", config->api_key);
-      headers = curl_slist_append(headers, authorization);
-      g_free(authorization);
-    }
-  }
 
   curl_easy_setopt(curl, CURLOPT_URL, url);
   curl_easy_setopt(curl, CURLOPT_POST, 1L);
@@ -2051,6 +1411,9 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_cb);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, response);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+  curl_easy_setopt(curl, CURLOPT_PROXY, "");
+  curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
   curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
   curl_easy_setopt(curl, CURLOPT_TIMEOUT, (long)config->timeout_s);
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
@@ -2058,18 +1421,18 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
   curl_easy_setopt(curl, CURLOPT_XFERINFODATA, cancel);
 
   dt_print(DT_DEBUG_AI,
-           "[assistant] chat: provider=%s api=%d model='%s' timeout=%ds "
+           "[assistant] chat: backend=%s model='%s' endpoint=%s timeout=%ds "
            "prompt=%zu bytes image=%s (%zu b64 bytes)",
-           dt_assistant_provider_label(config->provider), (int)config->api,
-           config->model ? config->model : "", config->timeout_s,
-           user_prompt ? strlen(user_prompt) : 0,
+           _backend_label(config->backend),
+           config->model ? config->model : "", config->endpoint,
+           config->timeout_s, user_prompt ? strlen(user_prompt) : 0,
            image_base64 ? "yes" : "no",
            image_base64 ? strlen(image_base64) : 0);
 
-  // Transient failures (rate limits, server errors, timeouts) are retried
-  // with a short backoff, an answer cut short by the token limit is retried
-  // once with a larger budget, and structured output is dropped when the
-  // provider rejects it with HTTP 400.
+  // Transient failures (server errors, timeouts) are retried with a short
+  // backoff, an answer cut short by the token limit is retried once with a
+  // larger budget, and structured output is dropped when the model rejects it
+  // with HTTP 400.
   char *text = NULL;
   _structured_mode_t structured = DT_ASSISTANT_STRUCTURED_SCHEMA;
   gboolean wide_limits = FALSE;
@@ -2121,19 +1484,13 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
     }
     else if(result == CURLE_OPERATION_TIMEDOUT)
     {
-      // a slow answer often means the model is still loading: try once more
       limit = DT_ASSISTANT_NET_ATTEMPTS;
       if(error)
-      {
-        if(config->provider == DT_ASSISTANT_PROVIDER_OLLAMA)
-          *error = g_strdup_printf(_("Ollama did not answer within %d seconds. "
-                                     "The model may still be loading, or it may be "
-                                     "too large for this machine. Try a smaller model."),
-                                   config->timeout_s);
-        else
-          *error = g_strdup_printf(_("the provider did not answer within %d seconds"),
-                                   config->timeout_s);
-      }
+        *error = g_strdup_printf(_("the local model server did not answer within "
+                                   "%d seconds. The model may still be loading, or "
+                                   "it may be too large for this machine. Try a "
+                                   "smaller model."),
+                                 config->timeout_s);
     }
     else if(result == CURLE_COULDNT_CONNECT
             || result == CURLE_COULDNT_RESOLVE_HOST
@@ -2142,33 +1499,22 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
     {
       limit = DT_ASSISTANT_NET_ATTEMPTS;
       if(error)
-      {
-        if(config->provider == DT_ASSISTANT_PROVIDER_OLLAMA)
-          *error = g_strdup_printf(_("Ollama is not reachable at %s. "
-                                     "Make sure it is running."),
-                                   config->endpoint);
-        else
-          *error = g_strdup_printf(_("network error: %s"),
-                                   curl_easy_strerror(result));
-      }
+        *error = g_strdup_printf(_("the local model server is not reachable at "
+                                   "%s. Make sure it is running."),
+                                 config->endpoint);
     }
     else if(result != CURLE_OK)
     {
       if(error)
-      {
-        if(config->provider == DT_ASSISTANT_PROVIDER_OLLAMA)
-          *error = g_strdup_printf(_("Ollama request failed at %s: %s"),
-                                   config->endpoint, curl_easy_strerror(result));
-        else
-          *error = g_strdup_printf(_("network error: %s"),
-                                   curl_easy_strerror(result));
-      }
+        *error = g_strdup_printf(_("the local model server request failed at "
+                                   "%s: %s"),
+                                 config->endpoint, curl_easy_strerror(result));
       break;
     }
     else if(http_code >= 200 && http_code < 300)
     {
       gboolean truncated = FALSE;
-      text = _parse_response(config->api, response->str, &truncated, error);
+      text = _parse_response(config->backend, response->str, &truncated, error);
       if(text)
       {
         char *preview = _truncate_utf8(text, 600);
@@ -2184,7 +1530,6 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
         dt_print(DT_DEBUG_AI,
                  "[assistant] answer hit the token limit; retrying with a "
                  "larger budget");
-        // the answer hit the token limit: ask again with a larger budget
         wide_limits = TRUE;
         g_free(text);
         text = NULL;
@@ -2198,8 +1543,7 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
             && attempt < DT_ASSISTANT_HTTP_ATTEMPTS)
     {
       // Prefer a schema, then fall back to JSON mode, then to plain text with
-      // the prompt/validator. This keeps picky OpenAI-compatible and Ollama
-      // servers usable while still constraining capable ones.
+      // the prompt/validator. Some local models do not accept a schema.
       const _structured_mode_t next
         = (structured == DT_ASSISTANT_STRUCTURED_SCHEMA)
             ? DT_ASSISTANT_STRUCTURED_JSON
@@ -2215,8 +1559,7 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
       if(error)
       {
         char *detail = _error_from_body(response->str);
-        *error = g_strdup_printf(_("%s returned HTTP %ld: %s"),
-                                 dt_assistant_provider_label(config->provider),
+        *error = g_strdup_printf(_("the local model server returned HTTP %ld: %s"),
                                  http_code, detail ? detail : "");
         g_free(detail);
       }
@@ -2227,19 +1570,17 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
       if(error)
       {
         char *detail = _error_from_body(response->str);
-        if(config->provider == DT_ASSISTANT_PROVIDER_OLLAMA && http_code == 404)
+        if(http_code == 404 && config->backend == DT_ASSISTANT_BACKEND_OLLAMA)
           *error = g_strdup_printf(_("Ollama model '%s' is not installed. "
                                      "Open Preferences > Assistant and click Detect."),
                                    config->model);
-        else if(http_code == 401 || http_code == 403)
-          *error = g_strdup_printf(_("authentication failed for %s (HTTP %ld): %s. "
-                                     "Check that the API key belongs to this provider "
-                                     "and is the secret key, not its identifier."),
-                                   dt_assistant_provider_label(config->provider),
-                                   http_code, detail ? detail : "");
+        else if(http_code == 404)
+          *error = g_strdup_printf(_("the local server does not expose model "
+                                     "'%s'. Load it in LM Studio, vLLM or "
+                                     "llama.cpp, then click Detect."),
+                                   config->model);
         else
-          *error = g_strdup_printf(_("%s returned HTTP %ld: %s"),
-                                   dt_assistant_provider_label(config->provider),
+          *error = g_strdup_printf(_("the local model server returned HTTP %ld: %s"),
                                    http_code, detail ? detail : "");
         g_free(detail);
       }
@@ -2263,7 +1604,6 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
 
   curl_slist_free_all(headers);
   curl_easy_cleanup(curl);
-  g_free(url);
   g_string_free(response, TRUE);
 
   if(!text && error && !*error)

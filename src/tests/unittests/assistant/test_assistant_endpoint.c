@@ -45,160 +45,121 @@ static int _setup(void **state)
   return 0;
 }
 
-static gboolean _check_endpoint(const char *endpoint, char **reason)
+static void _enable(void)
 {
   dt_assistant_accept_consent();
   dt_assistant_set_enabled(TRUE);
+}
 
+static dt_assistant_config_t _config(const char *endpoint, const char *model)
+{
   dt_assistant_config_t config = { 0 };
-  config.provider = DT_ASSISTANT_PROVIDER_OPENAI;
-  config.preset = g_strdup("custom");
   config.endpoint = g_strdup(endpoint);
-  config.model = g_strdup("test-model");
-  config.cloud = FALSE;
-  config.needs_key = FALSE;
-  if(reason) *reason = NULL;
-  const gboolean ready = dt_assistant_config_is_ready(&config, reason);
-  dt_assistant_config_clear(&config);
-  return ready;
+  config.model = g_strdup(model);
+  config.timeout_s = 600;
+  return config;
 }
 
-static gboolean _endpoint_ready(const char *endpoint)
-{
-  char *reason = NULL;
-  const gboolean ready = _check_endpoint(endpoint, &reason);
-  g_free(reason);
-  return ready;
-}
-
-static void test_http_localhost(void **state)
+static void test_endpoint_allowed(void **state)
 {
   (void)state;
-  assert_true(_endpoint_ready("http://localhost:11434/api/chat"));
+  const char *const allowed[] = {
+    "http://localhost:11434/api/chat",
+    "http://127.0.0.1:11434/api/chat",
+    "http://127.2.3.4:8080/api/chat",
+    "http://[::1]:11434/api/chat",
+    "https://[::1]/api/chat",
+    "http://192.168.2.143:11434/api/chat",
+    "http://192.168.2.143:11434/api/chat/",
+    "http://10.0.0.5:11434/api/chat",
+    "http://172.16.0.1:11434/api/chat",
+    "http://172.31.255.254:11434/api/chat",
+    "http://[fd00::1]:11434/api/chat",
+    "http://127.0.0.1:1234/v1/chat/completions",
+    "http://127.0.0.1:1234/v1/chat/completions/",
+    "http://192.168.2.143:8000/v1/chat/completions",
+    "http://[::1]:8080/v1/chat/completions",
+    "http://10.0.0.5:1234/v1/chat/completions",
+  };
+  for(size_t i = 0; i < G_N_ELEMENTS(allowed); i++)
+    assert_true(dt_assistant_endpoint_is_allowed(allowed[i]));
 }
 
-static void test_http_ipv4_loopback(void **state)
+static void test_endpoint_rejected(void **state)
 {
   (void)state;
-  assert_true(_endpoint_ready("http://127.0.0.1:8080/v1/chat/completions"));
-  assert_true(_endpoint_ready("http://127.2.3.4/v1/chat/completions"));
-}
-
-static void test_http_ipv6_loopback(void **state)
-{
-  (void)state;
-  assert_true(_endpoint_ready("http://[::1]:8080/v1/chat/completions"));
-}
-
-static void test_http_remote_rejected(void **state)
-{
-  (void)state;
-  assert_false(_endpoint_ready("http://example.com/v1/chat/completions"));
-}
-
-static void test_http_remote_path_localhost_rejected(void **state)
-{
-  (void)state;
-  assert_false(_endpoint_ready("http://example.com/http://localhost/v1/chat"));
-}
-
-static void test_http_remote_query_localhost_rejected(void **state)
-{
-  (void)state;
-  assert_false(_endpoint_ready("http://example.com/v1/chat?target=http://localhost"));
-}
-
-static void test_malformed_rejected(void **state)
-{
-  (void)state;
-  const char *const malformed[] = {
+  const char *const rejected[] = {
+    NULL,
+    "",
     "http://",
     "http://[::1",
     "not a URL",
+    "http://example.com/api/chat",
+    "https://example.com/api/chat",
+    "https://api.openai.com/api/chat",
+    "https://8.8.8.8/api/chat",
+    "http://172.32.0.1:11434/api/chat",
+    "http://0.0.0.0:11434/api/chat",
+    "http://169.254.1.1:11434/api/chat",
+    "http://[fe80::1]:11434/api/chat",
+    "http://localhost.example.com/api/chat",
+    "http://localhost@example.com/api/chat",
+    "http://192.168.2.143:11434/api/tags",
+    "http://192.168.2.143:11434/v1/chat",
+    "http://192.168.2.143:11434/v1/models",
+    "http://192.168.2.143:11434/v1/chat/completions/extra",
+    "http://192.168.2.143:11434/api/chat?x=1",
+    "http://192.168.2.143:11434/api/chat#frag",
+    "http://user:pass@192.168.2.143:11434/api/chat",
+    "http://192.168.2.143:0/api/chat",
+    "http://192.168.2.143:70000/api/chat",
   };
-
-  for(size_t i = 0; i < G_N_ELEMENTS(malformed); i++)
-  {
-    char *reason = NULL;
-    assert_false(_check_endpoint(malformed[i], &reason));
-    assert_non_null(reason);
-    assert_true(reason[0] != '\0');
-    g_free(reason);
-  }
+  for(size_t i = 0; i < G_N_ELEMENTS(rejected); i++)
+    assert_false(dt_assistant_endpoint_is_allowed(rejected[i]));
 }
 
-static void test_https_remote_allowed(void **state)
+static void test_backend_from_endpoint(void **state)
 {
   (void)state;
-  assert_true(_endpoint_ready("https://example.com/v1/chat/completions"));
+  assert_int_equal(dt_assistant_backend_from_endpoint(
+                     "http://127.0.0.1:11434/api/chat"),
+                   DT_ASSISTANT_BACKEND_OLLAMA);
+  assert_int_equal(dt_assistant_backend_from_endpoint(
+                     "http://127.0.0.1:1234/v1/chat/completions"),
+                   DT_ASSISTANT_BACKEND_OPENAI);
+  assert_int_equal(dt_assistant_backend_from_endpoint(
+                     "http://127.0.0.1:1234/v1/chat/completions/"),
+                   DT_ASSISTANT_BACKEND_OPENAI);
+  assert_int_equal(dt_assistant_backend_from_endpoint(NULL),
+                   DT_ASSISTANT_BACKEND_OLLAMA);
 }
 
-static void test_lookalike_localhost_rejected(void **state)
+static void test_model_locality(void **state)
 {
   (void)state;
-  assert_false(_endpoint_ready("http://localhost.example.com/v1/chat"));
-}
-
-static void test_userinfo_does_not_hide_remote_host(void **state)
-{
-  (void)state;
-  assert_false(_endpoint_ready("http://localhost@example.com/v1/chat"));
+  assert_true(dt_assistant_model_is_local("qwen2.5:7b"));
+  assert_true(dt_assistant_model_is_local("llama3.1:8b"));
+  assert_true(dt_assistant_model_is_local("gemma3:4b"));
+  assert_false(dt_assistant_model_is_local("gpt-oss:120b-cloud"));
+  assert_false(dt_assistant_model_is_local("foo:cloud"));
+  assert_false(dt_assistant_model_is_local(""));
+  assert_false(dt_assistant_model_is_local(NULL));
 }
 
 static void test_vision_rejection_classification(void **state)
 {
   (void)state;
   assert_true(dt_assistant_error_is_vision_rejected(
-    "OpenAI returned HTTP 400: this model does not support image input"));
+    "Ollama returned HTTP 400: this model does not support image input"));
   assert_true(dt_assistant_error_is_vision_rejected(
-    "Anthropic returned HTTP 400: multimodal content is not supported"));
+    "Ollama returned HTTP 400: multimodal content is not supported"));
   assert_true(dt_assistant_error_is_vision_rejected(
-    "Custom returned HTTP 422: This Model Does Not Support Image Input"));
+    "Ollama returned HTTP 422: This Model Does Not Support Image Input"));
   assert_false(dt_assistant_error_is_vision_rejected(
-    "provider returned HTTP 413: request entity too large"));
+    "Ollama returned HTTP 413: request entity too large"));
   assert_false(dt_assistant_error_is_vision_rejected(
-    "authentication failed for OpenAI (HTTP 401): bad key"));
+    "Ollama returned HTTP 401: bad key"));
   assert_false(dt_assistant_error_is_vision_rejected("network error"));
-}
-
-static void test_legacy_providers_map_to_openai_presets(void **state)
-{
-  (void)state;
-  assert_int_equal(dt_assistant_provider_from_string("deepseek"),
-                   DT_ASSISTANT_PROVIDER_OPENAI);
-  assert_string_equal(dt_assistant_preset_from_legacy_provider("deepseek"),
-                      "deepseek");
-  assert_int_equal(dt_assistant_provider_from_string("openrouter"),
-                   DT_ASSISTANT_PROVIDER_OPENAI);
-  assert_string_equal(dt_assistant_preset_from_legacy_provider("openrouter"),
-                      "openrouter");
-  assert_string_equal(dt_assistant_preset_from_legacy_provider("openai"),
-                      "custom");
-  assert_int_equal(dt_assistant_provider_from_string("gemini"),
-                   DT_ASSISTANT_PROVIDER_GEMINI);
-  assert_int_equal(dt_assistant_provider_from_string("anthropic"),
-                   DT_ASSISTANT_PROVIDER_ANTHROPIC);
-}
-
-static void test_preset_conf_keys_preserve_existing_slots(void **state)
-{
-  (void)state;
-  char *key = dt_assistant_preset_conf_key("deepseek", "endpoint");
-  assert_string_equal(key, "plugins/assistant/deepseek/endpoint");
-  g_free(key);
-  key = dt_assistant_preset_conf_key("openai_gpt", "model");
-  assert_string_equal(key, "plugins/assistant/openai_gpt/model");
-  g_free(key);
-}
-
-static void test_endpoint_locality(void **state)
-{
-  (void)state;
-  assert_true(dt_assistant_endpoint_is_local("http://localhost:11434/api/chat"));
-  assert_true(dt_assistant_endpoint_is_local("http://127.0.0.1:8080/v1/chat"));
-  assert_true(dt_assistant_endpoint_is_local("https://[::1]/v1/chat"));
-  assert_false(dt_assistant_endpoint_is_local("https://api.openai.com/v1/chat"));
-  assert_false(dt_assistant_endpoint_is_local(NULL));
 }
 
 static void test_disabled_assistant_blocks_requests(void **state)
@@ -206,14 +167,8 @@ static void test_disabled_assistant_blocks_requests(void **state)
   (void)state;
   dt_assistant_set_enabled(FALSE);
 
-  dt_assistant_config_t config = { 0 };
-  config.provider = DT_ASSISTANT_PROVIDER_OPENAI;
-  config.preset = g_strdup("custom");
-  config.endpoint = g_strdup("https://example.com/v1/chat/completions");
-  config.model = g_strdup("test-model");
-  config.cloud = FALSE;
-  config.needs_key = FALSE;
-
+  dt_assistant_config_t config
+    = _config("http://127.0.0.1:11434/api/chat", "qwen2.5:7b");
   char *reason = NULL;
   assert_false(dt_assistant_config_is_ready(&config, &reason));
   assert_non_null(reason);
@@ -222,23 +177,109 @@ static void test_disabled_assistant_blocks_requests(void **state)
   dt_assistant_config_clear(&config);
 }
 
-static void test_legacy_config_loads_as_preset(void **state)
+static void test_config_ready_local(void **state)
 {
   (void)state;
-  dt_conf_set_string(DT_ASSISTANT_CONF_PROVIDER, "deepseek");
-  dt_conf_set_string(DT_ASSISTANT_CONF_PRESET, "");
-  dt_conf_set_string("plugins/assistant/deepseek/endpoint",
-                     "https://api.deepseek.com/chat/completions");
-  dt_conf_set_string("plugins/assistant/deepseek/model", "deepseek-chat");
+  _enable();
+  dt_assistant_config_t config
+    = _config("http://192.168.2.143:11434/api/chat", "qwen2.5:7b");
+  char *reason = NULL;
+  assert_true(dt_assistant_config_is_ready(&config, &reason));
+  assert_null(reason);
+  dt_assistant_config_clear(&config);
+
+  config = _config("http://192.168.2.143:1234/v1/chat/completions",
+                   "local-model");
+  reason = NULL;
+  assert_true(dt_assistant_config_is_ready(&config, &reason));
+  assert_null(reason);
+  dt_assistant_config_clear(&config);
+}
+
+static void test_config_rejects_public_and_cloud(void **state)
+{
+  (void)state;
+  _enable();
+  dt_assistant_config_t config
+    = _config("https://example.com/api/chat", "qwen2.5:7b");
+  char *reason = NULL;
+  assert_false(dt_assistant_config_is_ready(&config, &reason));
+  assert_non_null(reason);
+  g_free(reason);
+  dt_assistant_config_clear(&config);
+
+  config = _config("http://127.0.0.1:11434/api/chat", "gpt-oss:120b-cloud");
+  reason = NULL;
+  assert_false(dt_assistant_config_is_ready(&config, &reason));
+  assert_non_null(reason);
+  g_free(reason);
+  dt_assistant_config_clear(&config);
+}
+
+static void test_config_defaults_and_canonical_host(void **state)
+{
+  (void)state;
+  _enable();
+  dt_conf_set_string(DT_ASSISTANT_CONF_ENDPOINT,
+                     "http://localhost:11434/api/chat");
+  dt_conf_set_string(DT_ASSISTANT_CONF_MODEL, "qwen2.5:7b");
 
   dt_assistant_config_t config = dt_assistant_config_load();
-  assert_int_equal(config.provider, DT_ASSISTANT_PROVIDER_OPENAI);
-  assert_string_equal(config.preset, "deepseek");
+  assert_string_equal(config.endpoint, "http://127.0.0.1:11434/api/chat");
+  assert_string_equal(config.model, "qwen2.5:7b");
+  dt_assistant_config_clear(&config);
+}
+
+static void test_legacy_config_migrates(void **state)
+{
+  (void)state;
+  _enable();
+  dt_conf_remove_key(DT_ASSISTANT_CONF_ENDPOINT);
+  dt_conf_remove_key(DT_ASSISTANT_CONF_MODEL);
+  dt_conf_set_string(DT_ASSISTANT_LEGACY_ENDPOINT,
+                     "http://192.168.2.50:11434/api/chat");
+  dt_conf_set_string(DT_ASSISTANT_LEGACY_MODEL, "llama3.1:8b");
+
+  dt_assistant_config_t config = dt_assistant_config_load();
+  assert_string_equal(config.endpoint, "http://192.168.2.50:11434/api/chat");
+  assert_string_equal(config.model, "llama3.1:8b");
+  dt_assistant_config_clear(&config);
+
+  assert_string_equal(dt_conf_get_string_const(DT_ASSISTANT_CONF_ENDPOINT),
+                      "http://192.168.2.50:11434/api/chat");
+  assert_string_equal(dt_conf_get_string_const(DT_ASSISTANT_CONF_MODEL),
+                      "llama3.1:8b");
+  assert_false(dt_conf_key_exists(DT_ASSISTANT_LEGACY_ENDPOINT));
+  assert_false(dt_conf_key_exists(DT_ASSISTANT_LEGACY_MODEL));
+}
+
+static void test_legacy_public_endpoint_falls_back(void **state)
+{
+  (void)state;
+  _enable();
+  dt_conf_remove_key(DT_ASSISTANT_CONF_ENDPOINT);
+  dt_conf_remove_key(DT_ASSISTANT_CONF_MODEL);
+  dt_conf_set_string(DT_ASSISTANT_LEGACY_ENDPOINT,
+                     "https://api.deepseek.com/chat/completions");
+  dt_conf_set_string(DT_ASSISTANT_LEGACY_MODEL, "deepseek-chat");
+
+  dt_assistant_config_t config = dt_assistant_config_load();
   assert_string_equal(config.endpoint,
-                      "https://api.deepseek.com/chat/completions");
+                      "http://127.0.0.1:11434/api/chat");
   assert_string_equal(config.model, "deepseek-chat");
-  assert_true(config.cloud);
-  assert_true(config.needs_key);
+  dt_assistant_config_clear(&config);
+}
+
+static void test_legacy_cloud_model_is_cleared(void **state)
+{
+  (void)state;
+  _enable();
+  dt_conf_set_string(DT_ASSISTANT_CONF_ENDPOINT,
+                     "http://127.0.0.1:11434/api/chat");
+  dt_conf_set_string(DT_ASSISTANT_CONF_MODEL, "gpt-oss:120b-cloud");
+
+  dt_assistant_config_t config = dt_assistant_config_load();
+  assert_string_equal(config.model, "");
   dt_assistant_config_clear(&config);
 }
 
@@ -247,22 +288,18 @@ int main(int argc, char *argv[])
   (void)argc;
   (void)argv;
   const struct CMUnitTest tests[] = {
-    cmocka_unit_test(test_http_localhost),
-    cmocka_unit_test(test_http_ipv4_loopback),
-    cmocka_unit_test(test_http_ipv6_loopback),
-    cmocka_unit_test(test_http_remote_rejected),
-    cmocka_unit_test(test_http_remote_path_localhost_rejected),
-    cmocka_unit_test(test_http_remote_query_localhost_rejected),
-    cmocka_unit_test(test_malformed_rejected),
-    cmocka_unit_test(test_https_remote_allowed),
-    cmocka_unit_test(test_lookalike_localhost_rejected),
-    cmocka_unit_test(test_userinfo_does_not_hide_remote_host),
+    cmocka_unit_test(test_endpoint_allowed),
+    cmocka_unit_test(test_endpoint_rejected),
+    cmocka_unit_test(test_backend_from_endpoint),
+    cmocka_unit_test(test_model_locality),
     cmocka_unit_test(test_vision_rejection_classification),
-    cmocka_unit_test(test_legacy_providers_map_to_openai_presets),
-    cmocka_unit_test(test_preset_conf_keys_preserve_existing_slots),
-    cmocka_unit_test(test_endpoint_locality),
     cmocka_unit_test(test_disabled_assistant_blocks_requests),
-    cmocka_unit_test(test_legacy_config_loads_as_preset),
+    cmocka_unit_test(test_config_ready_local),
+    cmocka_unit_test(test_config_rejects_public_and_cloud),
+    cmocka_unit_test(test_config_defaults_and_canonical_host),
+    cmocka_unit_test(test_legacy_config_migrates),
+    cmocka_unit_test(test_legacy_public_endpoint_falls_back),
+    cmocka_unit_test(test_legacy_cloud_model_is_cleared),
   };
 
   return cmocka_run_group_tests(tests, _setup, NULL);
