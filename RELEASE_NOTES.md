@@ -186,6 +186,8 @@ changes (where available).
 
 - Fixed a bug that left OpenCL AMD devices disabled on Windows
   systems.
+- Fixed the assistant preferences showing a corrupted endpoint and reporting
+  invalid UTF-8 after the local server detection completed.
 
 - Fixed a bug in demosaic module resulting from bad green
   equilibration data.
