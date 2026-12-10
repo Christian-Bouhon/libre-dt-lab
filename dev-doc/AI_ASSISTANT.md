@@ -114,6 +114,29 @@ time remaining, reports applied, failed and unchanged images, and keeps the
 existing stop and revert controls. Images the fast path cannot judge fall back
 to the model.
 
+### Group pre-processing (hidden)
+
+Setting `plugins/assistant/batch_enabled` to true adds a **group
+pre-processing** button next to the lighttable batch controls. The key is off
+by default and has no Preferences entry.
+
+The button groups the selection by capture time (20 minutes), camera, lens,
+ISO octave and, when known, median luminance. Each group is planned once on
+its median reference: the local fast path first, then a single model call when
+the fast path finds nothing. Every image then receives the group plan plus
+bounded offsets: 0.3 EV of exposure, 0.15 of highlight or shadow correction.
+The result is validated against the target image before it is applied.
+
+Applied images are tagged `assistant|pretreated`. The run writes a versioned
+job file under `~/.cache/libre-dt-lab/assistant/jobs/` with one state per
+image (`pending`, `done`, `failed`, `skipped`), so an interrupted run can be
+resumed later. The existing Revert last batch control still removes the
+applied history steps; the tag remains and can be removed by hand.
+
+The group path does not use the 3DCF/AGX auto controls, the preview image or
+auto-refine. It is deliberately text-only and plans once per group, not once
+per image.
+
 ### Optional preview image
 
 A persisted checkbox **send preview image** is available in both the darkroom

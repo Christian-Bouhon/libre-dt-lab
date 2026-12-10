@@ -4570,4 +4570,11 @@
     <shortdescription>maximum images per batch</shortdescription>
     <longdescription>maximum number of selected images processed by one lighttable batch; each image costs one assistant request, or two with auto-refine</longdescription>
   </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/batch_enabled</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>enable group pre-processing</shortdescription>
+    <longdescription>show the group pre-processing button in the lighttable assistant panel. it plans once per capture group and applies bounded per-image offsets</longdescription>
+  </dtconfig>
 </dtconfiglist>

@@ -21,12 +21,15 @@
 #include "common/assistant/assistant_catalog.h"
 #include "common/assistant/assistant_context.h"
 #include "common/assistant/assistant_image.h"
+#include "common/assistant/assistant_job.h"
 #include "common/assistant/assistant_provider.h"
+#include "common/assistant/assistant_series.h"
 #include "common/assistant/assistant_stats.h"
 #include "common/darktable.h"
 #include "common/history_snapshot.h"
 #include "common/image.h"
 #include "common/selection.h"
+#include "common/tags.h"
 #include "control/control.h"
 #include "control/signal.h"
 #include "develop/develop.h"
@@ -83,6 +86,7 @@ typedef struct
   dt_assistant_agx_ctx_t *auto_agx_ctx;
 
   GtkWidget *batch_button;
+  GtkWidget *series_button;
   GtkWidget *batch_revert_button;
   GtkWidget *batch_stop_button;
   GtkWidget *batch_box;
@@ -199,6 +203,10 @@ struct dt_assistant_batch_t
   float exposure_bias;
   dt_assistant_auto_config_t auto_cfg;
   gboolean send_image;
+  gboolean series;
+  dt_assistant_job_t *job;
+  guint groups;
+  GList *pretreated;
 };
 
 static gpointer _worker_thread(gpointer data);
@@ -459,6 +467,13 @@ static void _update_buttons(dt_lib_ai_assistant_t *d)
       !d->batch && idle && d->batch_revert && d->batch_revert->len > 0);
     if(d->batch_stop_button)
       gtk_widget_set_sensitive(d->batch_stop_button, d->batch != NULL);
+  }
+  if(d->series_button)
+  {
+    gtk_widget_set_visible(d->series_button,
+                           dt_conf_get_bool(DT_ASSISTANT_CONF_BATCH_ENABLED));
+    gtk_widget_set_sensitive(d->series_button,
+                             lighttable && !d->batch && idle);
   }
   if(d->plan_grid)
     gtk_widget_set_sensitive(d->plan_grid, !d->busy && !d->applied);
@@ -2372,6 +2387,8 @@ static void _batch_unref(struct dt_assistant_batch_t *batch)
   g_list_free(batch->images);
   g_free(batch->request);
   dt_assistant_config_clear(&batch->config);
+  dt_assistant_job_free(batch->job);
+  g_list_free(batch->pretreated);
   if(batch->results) g_ptr_array_free(batch->results, TRUE);
   g_free(batch);
 }
@@ -2415,13 +2432,23 @@ static gboolean _batch_progress_idle(gpointer data)
               : g_strdup(_("less than a minute remaining"));
     }
 
-    char *msg = eta
-                  ? g_strdup_printf(_("Batch %u/%u: image %d, %s"),
-                                    batch->current, batch->total,
-                                    batch->current_imgid, eta)
-                  : g_strdup_printf(_("Batch %u/%u: image %d"),
-                                    batch->current, batch->total,
-                                    batch->current_imgid);
+    char *msg;
+    if(batch->series)
+      msg = eta
+              ? g_strdup_printf(_("Group batch %u/%u: image %d, %s"),
+                                batch->current, batch->total,
+                                batch->current_imgid, eta)
+              : g_strdup_printf(_("Group batch %u/%u: image %d"),
+                                batch->current, batch->total,
+                                batch->current_imgid);
+    else
+      msg = eta
+              ? g_strdup_printf(_("Batch %u/%u: image %d, %s"),
+                                batch->current, batch->total,
+                                batch->current_imgid, eta)
+              : g_strdup_printf(_("Batch %u/%u: image %d"),
+                                batch->current, batch->total,
+                                batch->current_imgid);
     _set_status(d, msg);
     g_free(msg);
     g_free(eta);
@@ -2461,9 +2488,27 @@ static gboolean _batch_done_idle(gpointer data)
     batch->results = NULL;
     d->batch = NULL;
 
-    char *msg = g_strdup_printf(
-      _("Batch finished: %u applied, %u failed, %u unchanged, %u processed."),
-      applied, failed, unchanged, batch->current);
+    if(batch->series && batch->pretreated)
+    {
+      dt_tag_attach_string_list("assistant|pretreated", batch->pretreated,
+                                FALSE);
+      char *line = g_strdup_printf(
+        _("Tagged %u applied image(s) with assistant|pretreated."),
+        g_list_length(batch->pretreated));
+      _log_append(d, line);
+      g_free(line);
+    }
+
+    char *msg;
+    if(batch->series)
+      msg = g_strdup_printf(
+        _("Group batch finished: %u applied, %u failed, %u unchanged, "
+          "%u groups, %u processed."),
+        applied, failed, unchanged, batch->groups, batch->current);
+    else
+      msg = g_strdup_printf(
+        _("Batch finished: %u applied, %u failed, %u unchanged, %u processed."),
+        applied, failed, unchanged, batch->current);
     _set_status(d, msg);
     _log_append(d, msg);
     g_free(msg);
@@ -2802,6 +2847,324 @@ static gpointer _batch_thread(gpointer data)
 
   g_idle_add(_batch_done_idle, batch);
   return NULL;
+}
+
+static char *_series_reference_plan(const dt_assistant_config_t *config,
+                                    dt_develop_t *dev,
+                                    const char *stats,
+                                    const char *request,
+                                    const guint intent,
+                                    const char *language,
+                                    volatile gint *cancel)
+{
+  if(!config || !dev || !dt_assistant_config_is_ready(config, NULL))
+    return NULL;
+
+  char *context = dt_assistant_context_build_for_dev(dev, NULL);
+  if(!context) return NULL;
+
+  char *system = dt_assistant_system_prompt_for_dev(dev, intent);
+  char *prompt = g_strdup_printf(
+    "User interface language: %s\n\nUser request:\n%s\n\n"
+    "Image context (JSON):\n%s%s%s",
+    language, request, context,
+    stats ? "\n\nImage statistics (JSON):\n" : "",
+    stats ? stats : "");
+  char *text = dt_assistant_chat(config, system, prompt, NULL, cancel, NULL);
+  g_free(system);
+  g_free(prompt);
+  g_free(context);
+  if(!text) return NULL;
+
+  dt_assistant_plan_t *plan = dt_assistant_plan_parse(text, NULL);
+  if(!plan)
+  {
+    g_free(text);
+    return NULL;
+  }
+
+  dt_assistant_plan_sanitize(plan, NULL);
+  if(intent) dt_assistant_plan_limit_to_intent(plan, intent, NULL);
+  const gboolean usable = plan->changes->len > 0;
+  dt_assistant_plan_free(plan);
+  if(!usable)
+  {
+    g_free(text);
+    return NULL;
+  }
+
+  // The model may wrap the object in a markdown fence. The offset pass parses
+  // the plan directly, so keep only the JSON object.
+  const char *start = strchr(text, '{');
+  const char *end = strrchr(text, '}');
+  if(!start || !end || end < start)
+  {
+    g_free(text);
+    return NULL;
+  }
+  char *clean = g_strndup(start, (gsize)(end - start + 1));
+  g_free(text);
+  return clean;
+}
+
+static gpointer _series_thread(gpointer data)
+{
+  struct dt_assistant_batch_t *batch = data;
+  const gboolean explicit_request = batch->request && batch->request[0];
+  const char *request = explicit_request ? batch->request
+                                         : _batch_default_request();
+  const guint intent = batch->intent;
+  const gchar *const *languages = g_get_language_names();
+  const char *language = (languages && languages[0]) ? languages[0] : "en";
+  const gboolean use_candidates
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH);
+
+  char *error = NULL;
+  GPtrArray *items = dt_assistant_series_items_from_images(batch->images,
+                                                           &error);
+  if(!items)
+  {
+    dt_print(DT_DEBUG_AI, "[assistant] series: no items: %s",
+             error ? error : "unknown error");
+    g_free(error);
+    g_idle_add(_batch_done_idle, batch);
+    return NULL;
+  }
+
+  GPtrArray *groups = dt_assistant_series_group(items, &error);
+  g_ptr_array_free(items, TRUE);
+  if(!groups)
+  {
+    dt_print(DT_DEBUG_AI, "[assistant] series: grouping failed: %s",
+             error ? error : "unknown error");
+    g_free(error);
+    g_idle_add(_batch_done_idle, batch);
+    return NULL;
+  }
+  g_free(error);
+
+  batch->groups = groups->len;
+  batch->job = dt_assistant_job_new(batch->images);
+  if(batch->job) dt_assistant_job_save(batch->job, NULL, NULL);
+
+  for(guint g = 0; g < groups->len && !g_atomic_int_get(&batch->cancel); g++)
+  {
+    const dt_assistant_series_group_t *group
+      = g_ptr_array_index(groups, g);
+    const dt_imgid_t refid = group->reference;
+
+    char *base_json = NULL;
+    char *refstats = NULL;
+    if(dt_is_valid_imgid(refid))
+    {
+      dt_develop_t refdev;
+      dt_dev_init(&refdev, FALSE);
+      dt_dev_load_image(&refdev, refid);
+      dt_dev_pop_history_items_ext(&refdev, refdev.history_end);
+
+      refstats = dt_assistant_stats_build(refid, batch->exposure_bias, NULL);
+      if(use_candidates && refstats)
+        base_json = dt_assistant_candidates_json_for_dev(&refdev, refstats,
+                                                         intent, NULL);
+      if(!base_json)
+        base_json = _series_reference_plan(&batch->config, &refdev, refstats,
+                                           request, intent, language,
+                                           &batch->cancel);
+      dt_dev_cleanup(&refdev);
+    }
+
+    if(!base_json)
+    {
+      for(guint i = 0; i < group->items->len; i++)
+      {
+        const dt_assistant_series_item_t *item
+          = g_ptr_array_index(group->items, i);
+        dt_assistant_batch_item_t *result
+          = g_new0(dt_assistant_batch_item_t, 1);
+        result->imgid = item->imgid;
+        result->note = g_strdup(_("no group plan"));
+        g_ptr_array_add(batch->results, result);
+
+        batch->current++;
+        batch->current_imgid = item->imgid;
+        g_idle_add(_batch_progress_idle, batch);
+        if(batch->job)
+          dt_assistant_job_mark(batch->job, item->imgid,
+                                DT_ASSISTANT_JOB_SKIPPED,
+                                _("no group plan"));
+      }
+      g_free(refstats);
+      continue;
+    }
+
+    for(guint i = 0; i < group->items->len
+                   && !g_atomic_int_get(&batch->cancel); i++)
+    {
+      const dt_assistant_series_item_t *item
+        = g_ptr_array_index(group->items, i);
+      const dt_imgid_t imgid = item->imgid;
+
+      batch->current++;
+      batch->current_imgid = imgid;
+      g_idle_add(_batch_progress_idle, batch);
+
+      dt_assistant_batch_item_t *result
+        = g_new0(dt_assistant_batch_item_t, 1);
+      result->imgid = imgid;
+
+      dt_develop_t dev;
+      dt_dev_init(&dev, FALSE);
+      dt_dev_load_image(&dev, imgid);
+      dt_dev_pop_history_items_ext(&dev, dev.history_end);
+
+      char *stats = dt_assistant_stats_build(imgid, batch->exposure_bias, NULL);
+      char *plan_json = stats
+                          ? dt_assistant_series_offset_json(base_json, stats,
+                                                            refstats, NULL)
+                          : NULL;
+      dt_assistant_plan_t *plan
+        = plan_json ? dt_assistant_plan_parse(plan_json, &result->note) : NULL;
+
+      gboolean applied = FALSE;
+      gboolean skipped = FALSE;
+      if(plan)
+      {
+        dt_assistant_plan_sanitize(plan, NULL);
+        if(intent) dt_assistant_plan_limit_to_intent(plan, intent, NULL);
+
+        char *trim_note = NULL;
+        if(dt_assistant_plan_trim_for_dev(&dev, plan, &trim_note) > 0)
+          dt_print(DT_DEBUG_AI, "[assistant] series %d: trimmed plan: %s",
+                   imgid, trim_note ? trim_note : "no detail");
+        g_free(trim_note);
+        dt_assistant_plan_clamp_values_for_dev(&dev, plan, NULL);
+
+        char *validate_error = NULL;
+        if(!dt_assistant_plan_validate_for_dev(&dev, plan, &validate_error))
+        {
+          result->note = validate_error ? validate_error
+                                        : g_strdup(_("invalid group plan"));
+        }
+        else if(plan->changes->len == 0)
+        {
+          result->note = g_strdup(_("no change proposed"));
+          skipped = TRUE;
+        }
+        else
+        {
+          int snap_id = 0;
+          int history_end = 0;
+          char *apply_error = NULL;
+          if(dt_assistant_apply_plan_to_image(imgid, plan, &snap_id,
+                                              &history_end, &apply_error))
+          {
+            result->applied = TRUE;
+            result->snap_id = snap_id;
+            result->history_end = history_end;
+            batch->pretreated
+              = g_list_prepend(batch->pretreated, GINT_TO_POINTER(imgid));
+            applied = TRUE;
+          }
+          else
+            result->note = apply_error ? apply_error
+                                       : g_strdup(_("could not apply the plan"));
+        }
+        dt_assistant_plan_free(plan);
+      }
+      else if(!result->note)
+        result->note = g_strdup(stats ? _("could not build the plan")
+                                      : _("image statistics unavailable"));
+
+      g_free(plan_json);
+      g_free(stats);
+      dt_dev_cleanup(&dev);
+      g_ptr_array_add(batch->results, result);
+
+      if(batch->job)
+        dt_assistant_job_mark(batch->job, imgid,
+                              applied ? DT_ASSISTANT_JOB_DONE
+                                      : (skipped ? DT_ASSISTANT_JOB_SKIPPED
+                                                 : DT_ASSISTANT_JOB_FAILED),
+                              result->note);
+      if(batch->job) dt_assistant_job_save(batch->job, NULL, NULL);
+    }
+
+    g_free(base_json);
+    g_free(refstats);
+  }
+
+  if(batch->job) dt_assistant_job_save(batch->job, NULL, NULL);
+  g_ptr_array_free(groups, TRUE);
+  g_idle_add(_batch_done_idle, batch);
+  return NULL;
+}
+
+static void _series_clicked(GtkButton *button, gpointer user_data)
+{
+  (void)button;
+  dt_lib_module_t *self = (dt_lib_module_t *)user_data;
+  dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
+  if(!dt_assistant_is_enabled())
+  {
+    _set_status(d, _("the ai assistant is disabled."));
+    return;
+  }
+  if(!dt_conf_get_bool(DT_ASSISTANT_CONF_BATCH_ENABLED)) return;
+  if(d->batch || d->busy || d->pending) return;
+  if(dt_view_get_current() != DT_VIEW_LIGHTTABLE) return;
+
+  GList *selection = dt_selection_get_list(darktable.selection, TRUE, TRUE);
+  if(!selection)
+  {
+    _log_append(d, _("No images selected."));
+    return;
+  }
+
+  const guint selected = g_list_length(selection);
+  const int configured_max = dt_conf_get_int(DT_ASSISTANT_CONF_BATCH_MAX);
+  const guint max_images = (guint)CLAMP(configured_max, 1, 1000);
+  GList *images = NULL;
+  guint total = 0;
+  for(GList *l = selection; l && total < max_images; l = g_list_next(l))
+  {
+    images = g_list_append(images, l->data);
+    total++;
+  }
+  g_list_free(selection);
+  if(!images) return;
+
+  if(total < selected)
+  {
+    char *line = g_strdup_printf(
+      _("%u images selected; only the first %u will be processed."), selected,
+      total);
+    _log_append(d, line);
+    g_free(line);
+  }
+
+  struct dt_assistant_batch_t *batch = g_new0(struct dt_assistant_batch_t, 1);
+  batch->panel = d;
+  batch->images = images;
+  batch->total = total;
+  batch->series = TRUE;
+  batch->request = g_strdup(gtk_entry_get_text(GTK_ENTRY(d->entry)));
+  const gboolean explicit_request = batch->request && batch->request[0];
+  const char *request = explicit_request ? batch->request
+                                         : _batch_default_request();
+  batch->intent = explicit_request ? dt_assistant_request_intent(request) : 0;
+  batch->config = dt_assistant_config_load();
+  batch->send_image = FALSE;
+  batch->auto_refine = FALSE;
+  batch->exposure_bias
+    = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
+  batch->results = g_ptr_array_new_with_free_func(_batch_item_free);
+  batch->refs = 2;
+  batch->started_us = g_get_monotonic_time();
+  d->batch = batch;
+  _set_status(d, _("Starting group pre-processing…"));
+  _update_buttons(d);
+  GThread *thread = g_thread_new("ai-assistant-series", _series_thread, batch);
+  g_thread_unref(thread);
 }
 
 static void _batch_clicked(GtkButton *button, gpointer user_data)
@@ -3264,6 +3627,14 @@ void gui_init(dt_lib_module_t *self)
 
   GtkWidget *batch_box = dt_gui_hbox();
   d->batch_box = batch_box;
+  d->series_button = gtk_button_new_with_label(_("Group pre-processing"));
+  gtk_widget_set_tooltip_text(
+    d->series_button,
+    _("Plan once per capture group, apply bounded per-image offsets, and tag "
+      "the applied images with assistant|pretreated. The maximum number of "
+      "images is set in Preferences > Assistant."));
+  g_signal_connect(d->series_button, "clicked",
+                   G_CALLBACK(_series_clicked), self);
   d->batch_button = gtk_button_new_with_label(_("Autoapply selection"));
   gtk_widget_set_tooltip_text(
     d->batch_button,
@@ -3280,9 +3651,11 @@ void gui_init(dt_lib_module_t *self)
                    G_CALLBACK(_batch_revert_clicked), self);
   g_signal_connect(d->batch_stop_button, "clicked",
                    G_CALLBACK(_stop_clicked), self);
-  dt_gui_box_add(batch_box, d->batch_button, d->batch_revert_button,
-                 d->batch_stop_button);
+  dt_gui_box_add(batch_box, d->series_button, d->batch_button,
+                 d->batch_revert_button, d->batch_stop_button);
   dt_gui_box_add(box, batch_box);
+  gtk_widget_set_visible(d->series_button,
+                         dt_conf_get_bool(DT_ASSISTANT_CONF_BATCH_ENABLED));
 
   dt_gui_box_add(box, d->settings_button);
 
