@@ -617,10 +617,11 @@ static gpointer _model_query_thread(gpointer ptr)
     target = DT_ASSISTANT_DEFAULT_ENDPOINT;
 
   ctx->models = dt_assistant_list_models(target, &ctx->error);
-  if(ctx->models)
+  if(ctx->models && g_strcmp0(ctx->endpoint, target))
   {
+    char *resolved = g_strdup(target);
     g_free(ctx->endpoint);
-    ctx->endpoint = g_strdup(target);
+    ctx->endpoint = resolved;
   }
   else if(ctx->servers && ctx->servers->len == 0)
   {
