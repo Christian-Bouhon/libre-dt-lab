@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include <cmocka.h>
+#include <json-glib/json-glib.h>
 
 #include "common/assistant/assistant_series.h"
 
@@ -120,6 +121,116 @@ static void test_empty(void **state)
   g_ptr_array_free(groups, TRUE);
 }
 
+static gboolean _find_value(const char *json, const char *operation,
+                            const char *param, double *value)
+{
+  JsonParser *parser = json_parser_new();
+  if(!json_parser_load_from_data(parser, json, -1, NULL))
+  {
+    g_object_unref(parser);
+    return FALSE;
+  }
+
+  gboolean found = FALSE;
+  JsonNode *root = json_parser_get_root(parser);
+  if(root && JSON_NODE_HOLDS_OBJECT(root))
+  {
+    JsonObject *object = json_node_get_object(root);
+    if(json_object_has_member(object, "changes"))
+    {
+      JsonArray *changes = json_object_get_array_member(object, "changes");
+      for(guint i = 0; i < json_array_get_length(changes); i++)
+      {
+        JsonObject *change = json_array_get_object_element(changes, i);
+        if(change
+           && !g_strcmp0(json_object_get_string_member(change, "operation"),
+                         operation)
+           && !g_strcmp0(json_object_get_string_member(change, "param"), param))
+        {
+          if(value) *value = json_object_get_double_member(change, "value");
+          found = TRUE;
+          break;
+        }
+      }
+    }
+  }
+  g_object_unref(parser);
+  return found;
+}
+
+static void test_offsets(void **state)
+{
+  (void)state;
+  const char *base
+    = "{\"summary\":\"group\",\"changes\":["
+      "{\"operation\":\"exposure\",\"param\":\"exposure\",\"value\":0.4},"
+      "{\"operation\":\"toneequal\",\"param\":\"highlights\",\"value\":-0.2},"
+      "{\"operation\":\"toneequal\",\"param\":\"shadows\",\"value\":0.2}]}";
+  const char *reference
+    = "{\"suggested_exposure_ev\":0.1,\"clip_high_pct\":0.0,"
+      "\"luma_p5\":0.10}";
+  const char *image
+    = "{\"suggested_exposure_ev\":0.4,\"clip_high_pct\":2.0,"
+      "\"luma_p5\":0.02}";
+
+  char *error = NULL;
+  char *json = dt_assistant_series_offset_json(base, image, reference, &error);
+  assert_non_null(json);
+  assert_null(error);
+
+  double value = 0.0;
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.7) < 1e-5);
+  assert_true(_find_value(json, "toneequal", "highlights", &value));
+  assert_true(fabs(value - (-0.35)) < 1e-5);
+  assert_true(_find_value(json, "toneequal", "shadows", &value));
+  assert_true(fabs(value - 0.24) < 1e-5);
+
+  g_free(json);
+}
+
+static void test_offsets_cap(void **state)
+{
+  (void)state;
+  const char *base
+    = "{\"changes\":[{\"operation\":\"exposure\",\"param\":\"exposure\","
+      "\"value\":0.4}]}";
+  const char *reference = "{\"suggested_exposure_ev\":0.0}";
+  const char *image = "{\"suggested_exposure_ev\":2.0}";
+
+  char *json = dt_assistant_series_offset_json(base, image, reference, NULL);
+  assert_non_null(json);
+  double value = 0.0;
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.7) < 1e-5); // capped at +0.3
+  g_free(json);
+}
+
+static void test_offsets_without_stats(void **state)
+{
+  (void)state;
+  const char *base
+    = "{\"changes\":[{\"operation\":\"exposure\",\"param\":\"exposure\","
+      "\"value\":0.4}]}";
+
+  char *json = dt_assistant_series_offset_json(base, NULL, NULL, NULL);
+  assert_non_null(json);
+  double value = 0.0;
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.4) < 1e-5);
+  g_free(json);
+}
+
+static void test_offsets_invalid(void **state)
+{
+  (void)state;
+  char *error = NULL;
+  char *json = dt_assistant_series_offset_json("{", NULL, NULL, &error);
+  assert_null(json);
+  assert_non_null(error);
+  g_free(error);
+}
+
 int main(int argc, char *argv[])
 {
   (void)argc;
@@ -130,6 +241,10 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_camera_lens_iso),
     cmocka_unit_test(test_luma_gap),
     cmocka_unit_test(test_empty),
+    cmocka_unit_test(test_offsets),
+    cmocka_unit_test(test_offsets_cap),
+    cmocka_unit_test(test_offsets_without_stats),
+    cmocka_unit_test(test_offsets_invalid),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

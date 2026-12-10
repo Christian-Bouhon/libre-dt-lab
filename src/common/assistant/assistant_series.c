@@ -22,6 +22,7 @@
 #include "common/image_cache.h"
 
 #include <float.h>
+#include <json-glib/json-glib.h>
 #include <math.h>
 #include <string.h>
 
@@ -253,6 +254,148 @@ GPtrArray *dt_assistant_series_group(const GPtrArray *items, char **error)
   for(guint i = 0; i < groups->len; i++)
     _finalize_group(g_ptr_array_index(groups, i));
   return groups;
+}
+
+// The group plan is the look. The per-image offset only follows the capture
+// differences that the reference image cannot represent: exposure, highlight
+// headroom and shadow level. It is deliberately smaller than the group plan.
+#define SERIES_EXPOSURE_OFFSET 0.3
+#define SERIES_TONE_OFFSET 0.15
+
+typedef struct
+{
+  double exposure_ev;
+  double clip_high_pct;
+  double luma_p5;
+  gboolean has_exposure;
+  gboolean has_clip;
+  gboolean has_p5;
+} _series_stats_t;
+
+static gboolean _stats_double(JsonObject *object, const char *key, double *out)
+{
+  if(!object || !key || !out) return FALSE;
+  if(!json_object_has_member(object, key)) return FALSE;
+  JsonNode *node = json_object_get_member(object, key);
+  if(!node || !JSON_NODE_HOLDS_VALUE(node)) return FALSE;
+  const GType type = json_node_get_value_type(node);
+  if(type != G_TYPE_DOUBLE && type != G_TYPE_INT64 && type != G_TYPE_INT)
+    return FALSE;
+  *out = json_node_get_double(node);
+  return TRUE;
+}
+
+static void _read_stats(const char *json, _series_stats_t *out)
+{
+  memset(out, 0, sizeof(*out));
+  if(!json) return;
+
+  JsonParser *parser = json_parser_new();
+  if(!json_parser_load_from_data(parser, json, -1, NULL))
+  {
+    g_object_unref(parser);
+    return;
+  }
+
+  JsonNode *root = json_parser_get_root(parser);
+  if(root && JSON_NODE_HOLDS_OBJECT(root))
+  {
+    JsonObject *object = json_node_get_object(root);
+    out->has_exposure
+      = _stats_double(object, "suggested_exposure_ev", &out->exposure_ev);
+    out->has_clip
+      = _stats_double(object, "clip_high_pct", &out->clip_high_pct);
+    out->has_p5 = _stats_double(object, "luma_p5", &out->luma_p5);
+  }
+  g_object_unref(parser);
+}
+
+char *dt_assistant_series_offset_json(const char *base_json,
+                                      const char *image_stats,
+                                      const char *reference_stats,
+                                      char **error)
+{
+  if(error) *error = NULL;
+  if(!base_json || !base_json[0])
+  {
+    if(error) *error = g_strdup("no group plan");
+    return NULL;
+  }
+
+  JsonParser *parser = json_parser_new();
+  if(!json_parser_load_from_data(parser, base_json, -1, NULL))
+  {
+    g_object_unref(parser);
+    if(error) *error = g_strdup("the group plan is not valid JSON");
+    return NULL;
+  }
+
+  JsonNode *root = json_parser_get_root(parser);
+  if(!root || !JSON_NODE_HOLDS_OBJECT(root))
+  {
+    g_object_unref(parser);
+    if(error) *error = g_strdup("the group plan is not a JSON object");
+    return NULL;
+  }
+
+  JsonObject *object = json_node_get_object(root);
+  if(!json_object_has_member(object, "changes")
+     || !JSON_NODE_HOLDS_ARRAY(json_object_get_member(object, "changes")))
+  {
+    g_object_unref(parser);
+    if(error) *error = g_strdup("the group plan has no changes array");
+    return NULL;
+  }
+
+  _series_stats_t image = { 0 };
+  _series_stats_t reference = { 0 };
+  _read_stats(image_stats, &image);
+  _read_stats(reference_stats, &reference);
+
+  JsonArray *changes = json_object_get_array_member(object, "changes");
+  for(guint i = 0; i < json_array_get_length(changes); i++)
+  {
+    JsonObject *change = json_array_get_object_element(changes, i);
+    if(!change || !json_object_has_member(change, "operation")
+       || !json_object_has_member(change, "param")
+       || !json_object_has_member(change, "value"))
+      continue;
+
+    const char *operation
+      = json_object_get_string_member(change, "operation");
+    const char *param = json_object_get_string_member(change, "param");
+    if(!operation || !param) continue;
+
+    double delta = 0.0;
+    if(!g_strcmp0(operation, "exposure") && !g_strcmp0(param, "exposure")
+       && image.has_exposure && reference.has_exposure)
+      delta = CLAMP(image.exposure_ev - reference.exposure_ev,
+                    -SERIES_EXPOSURE_OFFSET, SERIES_EXPOSURE_OFFSET);
+    else if(!g_strcmp0(operation, "toneequal"))
+    {
+      const gboolean highlight
+        = !g_strcmp0(param, "highlights") || !g_strcmp0(param, "whites");
+      const gboolean shadow
+        = !g_strcmp0(param, "deep_blacks") || !g_strcmp0(param, "shadows");
+      if(highlight && image.has_clip && reference.has_clip)
+        delta = CLAMP((reference.clip_high_pct - image.clip_high_pct) * 0.08,
+                      -SERIES_TONE_OFFSET, SERIES_TONE_OFFSET);
+      else if(shadow && image.has_p5 && reference.has_p5)
+        delta = CLAMP((reference.luma_p5 - image.luma_p5) * 0.5,
+                      -SERIES_TONE_OFFSET, SERIES_TONE_OFFSET);
+    }
+
+    if(fabs(delta) < 1e-6) continue;
+    const double value = json_object_get_double_member(change, "value");
+    json_object_set_double_member(change, "value", value + delta);
+  }
+
+  JsonGenerator *generator = json_generator_new();
+  json_generator_set_root(generator, root);
+  char *result = json_generator_to_data(generator, NULL);
+  g_object_unref(generator);
+  g_object_unref(parser);
+  return result;
 }
 
 // clang-format off

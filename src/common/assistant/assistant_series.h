@@ -57,6 +57,15 @@ GPtrArray *dt_assistant_series_items_from_images(const GList *imgids,
 GPtrArray *dt_assistant_series_group(const GPtrArray *items, char **error);
 void dt_assistant_series_group_free(gpointer data);
 
+// Adjust a group plan for one image: exposure follows the difference in
+// suggested exposure, tone bands follow the clipping and shadow differences.
+// The adjustment is bounded; the caller still validates the result against the
+// target image. Returns a new JSON string.
+char *dt_assistant_series_offset_json(const char *base_json,
+                                      const char *image_stats,
+                                      const char *reference_stats,
+                                      char **error);
+
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
 // vim: shiftwidth=2 expandtab tabstop=2 cindent
