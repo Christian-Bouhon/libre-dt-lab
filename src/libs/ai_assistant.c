@@ -25,6 +25,7 @@
 #include "common/assistant/assistant_provider.h"
 #include "common/assistant/assistant_series.h"
 #include "common/assistant/assistant_stats.h"
+#include "common/colorlabels.h"
 #include "common/darktable.h"
 #include "common/history_snapshot.h"
 #include "common/image.h"
@@ -2492,8 +2493,10 @@ static gboolean _batch_done_idle(gpointer data)
     {
       dt_tag_attach_string_list("assistant|pretreated", batch->pretreated,
                                 FALSE);
+      dt_colorlabels_set_labels(batch->pretreated, DT_COLORLABELS_GREEN,
+                                FALSE, FALSE);
       char *line = g_strdup_printf(
-        _("Tagged %u applied image(s) with assistant|pretreated."),
+        _("Tagged and labeled %u applied image(s) with assistant|pretreated."),
         g_list_length(batch->pretreated));
       _log_append(d, line);
       g_free(line);

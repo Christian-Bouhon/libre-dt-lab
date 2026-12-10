@@ -127,11 +127,12 @@ the fast path finds nothing. Every image then receives the group plan plus
 bounded offsets: 0.3 EV of exposure, 0.15 of highlight or shadow correction.
 The result is validated against the target image before it is applied.
 
-Applied images are tagged `assistant|pretreated`. The run writes a versioned
-job file under `~/.cache/libre-dt-lab/assistant/jobs/` with one state per
-image (`pending`, `done`, `failed`, `skipped`), so an interrupted run can be
-resumed later. The existing Revert last batch control still removes the
-applied history steps; the tag remains and can be removed by hand.
+Applied images are tagged `assistant|pretreated` and receive the green color
+label. The run writes a versioned job file under
+`~/.cache/libre-dt-lab/assistant/jobs/` with one state per image (`pending`,
+`done`, `failed`, `skipped`), so an interrupted run can be resumed later. The
+existing Revert last batch control still removes the applied history steps;
+the tag and label remain and can be removed by hand.
 
 The group path does not use the 3DCF/AGX auto controls, the preview image or
 auto-refine. It is deliberately text-only and plans once per group, not once

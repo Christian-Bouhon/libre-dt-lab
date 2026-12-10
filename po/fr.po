@@ -45375,8 +45375,8 @@ msgid "Group batch finished: %u applied, %u failed, %u unchanged, %u groups, %u 
 msgstr "Lot par groupes terminé : %u appliquée(s), %u échouée(s), %u sans changement, %u groupe(s), %u traitée(s)."
 
 #: src/libs/ai_assistant.c
-msgid "Tagged %u applied image(s) with assistant|pretreated."
-msgstr "%u image(s) appliquée(s) marquée(s) avec assistant|pretreated."
+msgid "Tagged and labeled %u applied image(s) with assistant|pretreated."
+msgstr "%u image(s) appliquée(s) marquée(s) et étiquetée(s) avec assistant|pretreated."
 
 #: src/libs/ai_assistant.c
 msgid "no group plan"
