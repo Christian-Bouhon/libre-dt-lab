@@ -2978,6 +2978,7 @@ static gpointer _series_thread(gpointer data)
 
     if(!base_json)
     {
+      if(g_atomic_int_get(&batch->cancel)) break;
       for(guint i = 0; i < group->items->len; i++)
       {
         const dt_assistant_series_item_t *item
