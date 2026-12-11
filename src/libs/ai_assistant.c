@@ -78,6 +78,8 @@ typedef struct
   GtkWidget *auto_3dcf_box;
   GtkWidget *auto_3dcf;
   GtkWidget *auto_3dcf_mode;
+  GtkWidget *auto_3dcf_look;
+  GtkWidget *auto_3dcf_look_combo;
 
   GtkWidget *auto_agx_levels;
   GtkWidget *auto_agx_pivot;
@@ -486,6 +488,8 @@ static void _update_buttons(dt_lib_ai_assistant_t *d)
   }
   gtk_widget_set_sensitive(d->auto_3dcf, no_batch);
   gtk_widget_set_sensitive(d->auto_3dcf_mode, no_batch);
+  gtk_widget_set_sensitive(d->auto_3dcf_look, no_batch);
+  gtk_widget_set_sensitive(d->auto_3dcf_look_combo, no_batch);
   gtk_widget_set_sensitive(d->auto_agx_levels, no_batch);
   gtk_widget_set_sensitive(d->auto_agx_pivot, no_batch);
   gtk_widget_set_sensitive(d->new_chat_button,
@@ -1897,6 +1901,41 @@ static auto_3dcf_request_fn _auto_3dcf_symbol(void)
   return (auto_3dcf_request_fn)symbol;
 }
 
+typedef gboolean (*auto_3dcf_set_look_fn)(dt_iop_module_t *, int);
+
+static auto_3dcf_set_look_fn _auto_3dcf_set_look_symbol(void)
+{
+  dt_iop_module_t *module = dt_workflow_find_module("3dcf");
+  if(!module || !module->module) return NULL;
+  gpointer symbol = NULL;
+  if(!g_module_symbol(module->module, "dt_iop_3dcf_set_look", &symbol))
+    return NULL;
+  return (auto_3dcf_set_look_fn)symbol;
+}
+
+static gboolean _apply_auto_3dcf_look(void)
+{
+  if(!dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK)
+     || !_auto_3dcf_visible()
+     || !darktable.develop
+     || !dt_is_valid_imgid(darktable.develop->image_storage.id))
+    return FALSE;
+
+  dt_iop_module_t *module = dt_workflow_find_module("3dcf");
+  if(!module || !module->enabled) return FALSE;
+
+  auto_3dcf_set_look_fn set = _auto_3dcf_set_look_symbol();
+  if(!set) return FALSE;
+
+  const int look = dt_conf_get_int(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK_VALUE);
+  if(!set(module, look)) return FALSE;
+
+  dt_dev_add_history_item(darktable.develop, module, TRUE);
+  if(module->gui_data) dt_iop_gui_update(module);
+  dt_print(DT_DEBUG_AI, "[assistant] 3DCF look applied (look=%d)", look);
+  return TRUE;
+}
+
 static gboolean _start_auto_3dcf(dt_lib_ai_assistant_t *d,
                                  const char *user_text,
                                  const gboolean analyze)
@@ -1928,6 +1967,7 @@ static gboolean _start_auto_3dcf(dt_lib_ai_assistant_t *d,
     return FALSE;
   }
   g_free(snapshot_error);
+  const gboolean look_applied = _apply_auto_3dcf_look();
 
   g_free(d->pending_text);
   d->pending_text = g_strdup(user_text ? user_text : "");
@@ -1946,13 +1986,49 @@ static gboolean _start_auto_3dcf(dt_lib_ai_assistant_t *d,
   if(!request(dt_workflow_find_module("3dcf"), mode, _auto_3dcf_done, ctx))
   {
     _auto_3dcf_cancel(d);
-    dt_assistant_apply_session_free(d->apply_session);
-    d->apply_session = NULL;
+    if(!look_applied)
+    {
+      dt_assistant_apply_session_free(d->apply_session);
+      d->apply_session = NULL;
+    }
     return FALSE;
   }
 
   _set_status(d, _("Auto-adjusting 3DCF…"));
   _update_buttons(d);
+  return TRUE;
+}
+
+static gboolean _start_auto_3dcf_look_only(dt_lib_ai_assistant_t *d)
+{
+  if(!dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK)
+     || !_auto_3dcf_visible())
+    return FALSE;
+
+  // keep the previous revert scope until the look actually changes. The new
+  // session is only kept when a history item is written.
+  dt_assistant_apply_session_t *previous = d->apply_session;
+  d->apply_session = dt_assistant_apply_session_new();
+  char *snapshot_error = NULL;
+  if(!dt_assistant_apply_session_begin(d->apply_session, &snapshot_error))
+  {
+    dt_print(DT_DEBUG_AI, "[assistant] 3DCF look skipped: %s",
+             snapshot_error ? snapshot_error : "no snapshot");
+    g_free(snapshot_error);
+    dt_assistant_apply_session_free(d->apply_session);
+    d->apply_session = previous;
+    return FALSE;
+  }
+  g_free(snapshot_error);
+
+  if(!_apply_auto_3dcf_look())
+  {
+    dt_assistant_apply_session_free(d->apply_session);
+    d->apply_session = previous;
+    return FALSE;
+  }
+
+  if(previous) dt_assistant_apply_session_free(previous);
   return TRUE;
 }
 
@@ -2105,6 +2181,7 @@ static gboolean _start_auto_agx(dt_lib_ai_assistant_t *d,
     return FALSE;
   }
   g_free(snapshot_error);
+  const gboolean look_applied = _apply_auto_3dcf_look();
 
   g_free(d->pending_text);
   d->pending_text = g_strdup(user_text ? user_text : "");
@@ -2128,8 +2205,11 @@ static gboolean _start_auto_agx(dt_lib_ai_assistant_t *d,
               _auto_agx_done, ctx))
   {
     _auto_agx_cancel(d);
-    dt_assistant_apply_session_free(d->apply_session);
-    d->apply_session = NULL;
+    if(!look_applied)
+    {
+      dt_assistant_apply_session_free(d->apply_session);
+      d->apply_session = NULL;
+    }
     return FALSE;
   }
 
@@ -2146,6 +2226,7 @@ static void _start_request(dt_lib_ai_assistant_t *d,
     return;
   if(_start_auto_3dcf(d, user_text, analyze)) return;
   if(_start_auto_agx(d, user_text, analyze)) return;
+  _start_auto_3dcf_look_only(d);
   _start_request_now(d, user_text, analyze);
 }
 
@@ -3406,6 +3487,10 @@ static void _series_clicked(GtkButton *button, gpointer user_data)
     = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
   batch->auto_cfg.auto_3dcf = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF);
   batch->auto_cfg.auto_3dcf_mode = _auto_3dcf_mode();
+  batch->auto_cfg.auto_3dcf_look
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK);
+  batch->auto_cfg.auto_3dcf_look_value
+    = dt_conf_get_int(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK_VALUE);
   batch->auto_cfg.auto_agx_levels
     = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_LEVELS);
   batch->auto_cfg.auto_agx_pivot
@@ -3478,6 +3563,10 @@ static void _batch_clicked(GtkButton *button, gpointer user_data)
     = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
   batch->auto_cfg.auto_3dcf = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF);
   batch->auto_cfg.auto_3dcf_mode = _auto_3dcf_mode();
+  batch->auto_cfg.auto_3dcf_look
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK);
+  batch->auto_cfg.auto_3dcf_look_value
+    = dt_conf_get_int(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK_VALUE);
   batch->auto_cfg.auto_agx_levels
     = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_LEVELS);
   batch->auto_cfg.auto_agx_pivot
@@ -3669,6 +3758,54 @@ static void _auto_3dcf_mode_changed(GtkComboBox *combo, gpointer user_data)
   d->auto_3dcf_mode_done = -1;
 }
 
+static void _populate_3dcf_look_combo(dt_lib_ai_assistant_t *d)
+{
+  if(!d->auto_3dcf_look_combo) return;
+
+  dt_iop_module_so_t *so = dt_iop_get_module_so("3dcf");
+  dt_introspection_field_t *field
+    = (so && so->get_f) ? so->get_f("color_look") : NULL;
+  if(!field || field->header.type != DT_INTROSPECTION_TYPE_ENUM)
+  {
+    gtk_widget_set_visible(d->auto_3dcf_look, FALSE);
+    gtk_widget_set_visible(d->auto_3dcf_look_combo, FALSE);
+    return;
+  }
+
+  for(dt_introspection_type_enum_tuple_t *it = field->Enum.values;
+      it->name; it++)
+  {
+    char id[16];
+    snprintf(id, sizeof(id), "%d", it->value);
+    const char *label = (it->description && it->description[0])
+                          ? _(it->description) : it->name;
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(d->auto_3dcf_look_combo),
+                              id, label);
+  }
+
+  char id[16];
+  snprintf(id, sizeof(id), "%d",
+           dt_conf_get_int(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK_VALUE));
+  if(!gtk_combo_box_set_active_id(GTK_COMBO_BOX(d->auto_3dcf_look_combo), id))
+    gtk_combo_box_set_active(GTK_COMBO_BOX(d->auto_3dcf_look_combo), 1);
+}
+
+static void _auto_3dcf_look_toggled(GtkToggleButton *button, gpointer user_data)
+{
+  (void)user_data;
+  dt_conf_set_bool(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK,
+                   gtk_toggle_button_get_active(button));
+}
+
+static void _auto_3dcf_look_changed(GtkComboBox *combo, gpointer user_data)
+{
+  (void)user_data;
+  const char *id = gtk_combo_box_get_active_id(combo);
+  if(id)
+    dt_conf_set_int(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK_VALUE,
+                    (int)g_ascii_strtoll(id, NULL, 10));
+}
+
 static void _update_3dcf_widgets(dt_lib_ai_assistant_t *d)
 {
   const gboolean visible = _auto_3dcf_visible();
@@ -3817,7 +3954,8 @@ void gui_init(dt_lib_module_t *self)
                    G_CALLBACK(_auto_refine_toggled), self);
   dt_gui_box_add(box, d->auto_refine);
 
-  d->auto_3dcf_box = dt_gui_hbox();
+  d->auto_3dcf_box = dt_gui_vbox();
+  GtkWidget *auto_3dcf_row = dt_gui_hbox();
   d->auto_3dcf
     = gtk_check_button_new_with_label(_("auto-adjust 3DCF before preview"));
   gtk_widget_set_tooltip_text(
@@ -3828,7 +3966,7 @@ void gui_init(dt_lib_module_t *self)
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->auto_3dcf),
                                dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF));
   g_signal_connect(d->auto_3dcf, "toggled", G_CALLBACK(_auto_3dcf_toggled), self);
-  dt_gui_box_add(d->auto_3dcf_box, d->auto_3dcf);
+  dt_gui_box_add(auto_3dcf_row, d->auto_3dcf);
 
   d->auto_3dcf_mode = gtk_combo_box_text_new();
   gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(d->auto_3dcf_mode),
@@ -3840,7 +3978,30 @@ void gui_init(dt_lib_module_t *self)
   gtk_combo_box_set_active(GTK_COMBO_BOX(d->auto_3dcf_mode), _auto_3dcf_mode());
   g_signal_connect(d->auto_3dcf_mode, "changed",
                    G_CALLBACK(_auto_3dcf_mode_changed), self);
-  dt_gui_box_add(d->auto_3dcf_box, d->auto_3dcf_mode);
+  dt_gui_box_add(auto_3dcf_row, d->auto_3dcf_mode);
+  dt_gui_box_add(d->auto_3dcf_box, auto_3dcf_row);
+
+  GtkWidget *auto_3dcf_look_row = dt_gui_hbox();
+  d->auto_3dcf_look
+    = gtk_check_button_new_with_label(_("auto 3DCF look"));
+  gtk_widget_set_tooltip_text(
+    d->auto_3dcf_look,
+    _("apply the selected 3DCF color look once per image, before the preview "
+      "and statistics are sent to the assistant. The module must be enabled. "
+      "In the lighttable batch it runs on every selected image that has 3DCF "
+      "enabled."));
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->auto_3dcf_look),
+                               dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK));
+  g_signal_connect(d->auto_3dcf_look, "toggled",
+                   G_CALLBACK(_auto_3dcf_look_toggled), self);
+  dt_gui_box_add(auto_3dcf_look_row, d->auto_3dcf_look);
+
+  d->auto_3dcf_look_combo = gtk_combo_box_text_new();
+  _populate_3dcf_look_combo(d);
+  g_signal_connect(d->auto_3dcf_look_combo, "changed",
+                   G_CALLBACK(_auto_3dcf_look_changed), self);
+  dt_gui_box_add(auto_3dcf_look_row, d->auto_3dcf_look_combo);
+  dt_gui_box_add(d->auto_3dcf_box, auto_3dcf_look_row);
   dt_gui_box_add(box, d->auto_3dcf_box);
 
   GtkWidget *agx_auto_box = dt_gui_vbox();
@@ -3887,7 +4048,7 @@ void gui_init(dt_lib_module_t *self)
     d->batch_button,
     _("Pre-process the current lighttable selection. The maximum "
       "number of images per batch is set in Preferences > Assistant."));
-  d->batch_revert_button = gtk_button_new_with_label(_("Revert last batch"));
+  d->batch_revert_button = gtk_button_new_with_label(_("Revert"));
   d->batch_stop_button = gtk_button_new_with_label(_("Stop"));
   gtk_widget_set_tooltip_text(
     d->batch_stop_button,

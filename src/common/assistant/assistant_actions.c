@@ -1718,6 +1718,7 @@ static gboolean _revert_snapshot(const dt_imgid_t imgid,
 
 typedef gboolean (*auto_3dcf_apply_fn)(dt_iop_module_t *, const float *,
                                        int, int, int, int);
+typedef gboolean (*auto_3dcf_set_look_fn)(dt_iop_module_t *, int);
 typedef void (*auto_agx_levels_fn)(dt_iop_module_t *, float);
 typedef gboolean (*auto_agx_pivot_fn)(dt_iop_module_t *, const float *,
                                       int, int, int,
@@ -1818,7 +1819,7 @@ static gboolean _auto_apply_3dcf(const dt_imgid_t imgid,
                                  int *history_end,
                                  char **error)
 {
-  if(!config || !config->auto_3dcf
+  if(!config || (!config->auto_3dcf && !config->auto_3dcf_look)
      || !dt_assistant_catalog_is_allowed("3dcf"))
     return FALSE;
 
@@ -1834,20 +1835,37 @@ static gboolean _auto_apply_3dcf(const dt_imgid_t imgid,
 
   if(module)
   {
-    auto_3dcf_apply_fn apply
-      = (auto_3dcf_apply_fn)_module_symbol(module, "dt_iop_3dcf_auto_apply");
-    int width = 0;
-    int height = 0;
-    float *pixels = NULL;
-    if(apply && _render_module_input(&dev, imgid, "3dcf", &width, &height,
-                                     &pixels))
+    if(config->auto_3dcf)
     {
-      changed = apply(module, pixels, width, height, 4,
-                      config->auto_3dcf_mode);
-      g_free(pixels);
+      auto_3dcf_apply_fn apply
+        = (auto_3dcf_apply_fn)_module_symbol(module, "dt_iop_3dcf_auto_apply");
+      int width = 0;
+      int height = 0;
+      float *pixels = NULL;
+      if(apply && _render_module_input(&dev, imgid, "3dcf", &width, &height,
+                                       &pixels))
+      {
+        changed = apply(module, pixels, width, height, 4,
+                        config->auto_3dcf_mode);
+        g_free(pixels);
+      }
+      else
+        g_free(pixels);
     }
-    else
-      g_free(pixels);
+
+    if(config->auto_3dcf_look)
+    {
+      auto_3dcf_set_look_fn set
+        = (auto_3dcf_set_look_fn)_module_symbol(module,
+                                                "dt_iop_3dcf_set_look");
+      if(set && set(module, config->auto_3dcf_look_value))
+      {
+        changed = TRUE;
+        dt_print(DT_DEBUG_AI,
+                 "[assistant] batch %d: 3DCF look applied (look=%d)", imgid,
+                 config->auto_3dcf_look_value);
+      }
+    }
   }
 
   if(changed && _ensure_snapshot(imgid, snap_id, history_end, error))

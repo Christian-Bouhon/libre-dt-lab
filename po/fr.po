@@ -45486,6 +45486,14 @@ msgstr "réglage automatiquement 3DCF"
 msgid "Apply 3DCF's automatic tone adjustment once per image, before the preview and statistics are sent to the assistant. In the lighttable batch it runs on every selected image that has 3DCF enabled."
 msgstr "Applique une fois par image le réglage tonal automatique de 3DCF, avant l’envoi de l’aperçu et des statistiques à l’assistant. Dans le lot de la table lumineuse, il s’exécute sur chaque image sélectionnée où 3DCF est activé."
 
+#: src/libs/ai_assistant.c
+msgid "auto 3DCF look"
+msgstr "Look automatique 3DCF"
+
+#: src/libs/ai_assistant.c
+msgid "apply the selected 3DCF color look once per image, before the preview and statistics are sent to the assistant. The module must be enabled. In the lighttable batch it runs on every selected image that has 3DCF enabled."
+msgstr "Applique une fois par image le look couleur 3DCF sélectionné, avant l’envoi de l’aperçu et des statistiques à l’assistant. Le module doit être activé. Dans le lot de la table lumineuse, il s’exécute sur chaque image sélectionnée où 3DCF est activé."
+
 #: src/libs/ai_assistant.c:2914
 msgid "AGX auto levels"
 msgstr "niveaux automatiques AGX"
@@ -45508,8 +45516,8 @@ msgstr "Prétraitement par Lot"
 
 #: src/libs/ai_assistant.c:2951
 #: src/libs/ai_assistant.c:2952
-msgid "Revert last batch"
-msgstr "Annuler le dernier lot"
+msgid "Revert"
+msgstr "Annuler"
 
 msgid "tone mapper"
 msgstr "mappeur tonal"

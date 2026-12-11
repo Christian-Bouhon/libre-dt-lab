@@ -1045,6 +1045,33 @@ gboolean dt_iop_3dcf_auto_apply(dt_iop_module_t *self,
   return memcmp(&before, self->params, sizeof(before)) != 0;
 }
 
+/* the assistant applies a fixed color look before the preview. Keep the
+   current look opacity, exactly like choosing the look in the module; only
+   the selected look itself changes. */
+__attribute__((visibility("default")))
+int dt_iop_3dcf_get_look(dt_iop_module_t *self)
+{
+  if(!self || !self->params
+     || self->params_size < (int)sizeof(dt_iop_3dcf_params_t))
+    return -1;
+  return (int)((const dt_iop_3dcf_params_t *)self->params)->color_look;
+}
+
+__attribute__((visibility("default")))
+gboolean dt_iop_3dcf_set_look(dt_iop_module_t *self, const int look)
+{
+  if(!self || !self->params
+     || self->params_size < (int)sizeof(dt_iop_3dcf_params_t))
+    return FALSE;
+
+  const int clamped = CLAMP(look, (int)DT_ST_LOOK_NEUTRAL,
+                            (int)DT_ST_LOOK_MONOMACHROME);
+  dt_iop_3dcf_params_t *p = (dt_iop_3dcf_params_t *)self->params;
+  if((int)p->color_look == clamped) return FALSE;
+  p->color_look = (dt_iop_st_look_t)clamped;
+  return TRUE;
+}
+
 __attribute__((visibility("default")))
 void dt_iop_3dcf_cancel_auto(dt_iop_module_t *self)
 {

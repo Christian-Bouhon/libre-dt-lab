@@ -29,6 +29,9 @@
 #define DT_ASSISTANT_CONF_AUTOAPPLY     "plugins/assistant/autoapply"
 #define DT_ASSISTANT_CONF_AUTO_3DCF     "plugins/assistant/auto_3dcf"
 #define DT_ASSISTANT_CONF_AUTO_3DCF_MODE "plugins/assistant/auto_3dcf_mode"
+#define DT_ASSISTANT_CONF_AUTO_3DCF_LOOK "plugins/assistant/auto_3dcf_look"
+#define DT_ASSISTANT_CONF_AUTO_3DCF_LOOK_VALUE \
+  "plugins/assistant/auto_3dcf_look_value"
 #define DT_ASSISTANT_CONF_AUTO_AGX_LEVELS "plugins/assistant/auto_agx_levels"
 #define DT_ASSISTANT_CONF_AUTO_AGX_PIVOT  "plugins/assistant/auto_agx_pivot"
 #define DT_ASSISTANT_CONF_BATCH_MAX       "plugins/assistant/batch_max_images"

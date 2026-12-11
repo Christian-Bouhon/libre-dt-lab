@@ -407,15 +407,22 @@ yet.
 When 3DCF is active on the current image, the panel shows:
 
 - **auto-adjust 3DCF before preview**;
-- a **contrasty / neutral / soft** selector.
+- a **contrasty / neutral / soft** selector;
+- **auto 3DCF look before preview**;
+- a color look selector with the 3DCF presets (Natural look, Portrait,
+  Vibrant, ...).
 
 At the first request for an image, the assistant takes the session snapshot,
-asks 3DCF to compute its automatic tone adjustment with the selected rendering,
-waits for the history item, then builds the context and captures the preview.
-The auto adjustment becomes step 0 of the same assistant session, so a single
-Revert restores the image before it. It is skipped after that until the image,
-the selected mode or the tone mapper changes. If 3DCF does not answer within
-five seconds, the assistant continues without auto and logs the fallback.
+applies the selected 3DCF color look when its option is on, asks 3DCF to
+compute its automatic tone adjustment with the selected rendering, waits for
+the history item, then builds the context and captures the preview. The look
+keeps the look opacity already set in the 3DCF module, like choosing the look
+by hand. The look and the auto adjustment become step 0 of the same assistant
+session, so a single Revert restores the image before them. The look is
+skipped when it already matches the module, and the auto adjustment is skipped
+after that until the image, the selected mode or the tone mapper changes. If
+3DCF does not answer within five seconds, the assistant continues without auto
+and logs the fallback.
 In the lighttable the option stays visible (the module list of the current
 darkroom image is irrelevant there); the batch applies it per image where 3DCF
 is active.
@@ -472,6 +479,8 @@ the image, the batch repeats the darkroom preflight on that image when the
 corresponding options are enabled:
 
 - **auto-adjust 3DCF** computes the 3DCF preset from the image itself;
+- **auto 3DCF look** applies the selected 3DCF color look before the preview
+  and statistics; the module must be enabled;
 - **AGX auto levels** reads the exposure from the image metadata and the
   exposure module;
 - **AGX auto pivot target output** samples the AGX input buffer;

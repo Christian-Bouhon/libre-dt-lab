@@ -15,6 +15,9 @@
   Tone Equalizer, or the active module with Tone & Texture as fallback. The
   Tone & Texture path can move the pivot and the CSF adaptation, kept between
   40% and 60%.
+- The assistant can apply a selected 3DCF color look automatically before the
+  preview, in the darkroom and in the lighttable batch. The look uses the
+  existing 3DCF presets and keeps the module's look opacity.
 - Shadow lifting is measured on a central subject mask, so a bright studio
   background no longer hides crushed subject shadows in the global
   percentiles. A confident vision diagnosis reinforces the mask when it covers

@@ -4487,6 +4487,20 @@
     <longdescription>contrasty, neutral or soft</longdescription>
   </dtconfig>
   <dtconfig>
+    <name>plugins/assistant/auto_3dcf_look</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>apply a 3DCF color look before the assistant preview</shortdescription>
+    <longdescription>apply the selected 3DCF color look once per image before the preview and statistics</longdescription>
+  </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/auto_3dcf_look_value</name>
+    <type>int</type>
+    <default>1</default>
+    <shortdescription>3DCF color look for the assistant</shortdescription>
+    <longdescription>3DCF color look enum value: 0 neutral, 1 natural look, 2 portrait, 3 vibrant, 4 nature, 5 blue sky, 6 soft warm, 7 soft, 8 deep cool, 9 authentic cinema, 10 bright atmosphere, 11 monochrome</longdescription>
+  </dtconfig>
+  <dtconfig>
     <name>plugins/assistant/auto_agx_levels</name>
     <type>bool</type>
     <default>false</default>

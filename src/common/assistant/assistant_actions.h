@@ -145,6 +145,8 @@ typedef struct
 {
   gboolean auto_3dcf;
   int auto_3dcf_mode;
+  gboolean auto_3dcf_look;
+  int auto_3dcf_look_value;
   gboolean auto_agx_levels;
   gboolean auto_agx_pivot;
 } dt_assistant_auto_config_t;
