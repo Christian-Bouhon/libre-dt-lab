@@ -475,7 +475,13 @@ static void _update_buttons(dt_lib_ai_assistant_t *d)
                            || d->auto_agx_running);
   gtk_widget_set_sensitive(d->settings_button, TRUE);
   gtk_widget_set_sensitive(d->send_image, d->send_image_available && no_batch);
-  gtk_widget_set_sensitive(d->auto_refine, no_batch);
+  const gboolean send_image
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_SEND_IMAGE);
+  if(d->auto_refine)
+  {
+    gtk_widget_set_visible(d->auto_refine, send_image);
+    gtk_widget_set_sensitive(d->auto_refine, no_batch && send_image);
+  }
   gtk_widget_set_sensitive(d->auto_3dcf, no_batch);
   gtk_widget_set_sensitive(d->auto_3dcf_mode, no_batch);
   gtk_widget_set_sensitive(d->auto_agx_levels, no_batch);
@@ -961,6 +967,15 @@ static char *_build_refine_prompt(const dt_assistant_result_t *result,
   return g_string_free(prompt, FALSE);
 }
 
+static char *_refine_prompt_for_result(const dt_assistant_result_t *result,
+                                       const char *provisional)
+{
+  if(result->vision)
+    return g_strdup(_("Refine the provisional render. Keep the first plan if "
+                      "nothing remains."));
+  return _build_refine_prompt(result, provisional);
+}
+
 static gboolean _present_autoapply_refine_fallback(
   dt_lib_ai_assistant_t *d,
   dt_assistant_result_t *result,
@@ -1037,6 +1052,19 @@ static gboolean _result_idle(gpointer data)
       if(_present_autoapply_refine_fallback(
            d, result, _("Auto-applied: step 1; refinement failed.")))
         return G_SOURCE_REMOVE;
+    }
+    if(result->refine && !result->autoapply && d->refine_base_plan)
+    {
+      char *restore_error = NULL;
+      _restore_refine_preview(d, &restore_error);
+      g_free(restore_error);
+      dt_assistant_plan_t *base = d->refine_base_plan;
+      d->refine_base_plan = NULL;
+      const char *note = _("Refinement failed; keeping the first plan.");
+      _log_append(d, result->error);
+      _log_append(d, note);
+      _present_plan(d, base, result, FALSE, FALSE, note);
+      return G_SOURCE_REMOVE;
     }
     if(!result->autoapply) _restore_refine_on_failure(d, result);
     _set_status(d, _("Assistant error."));
@@ -1313,7 +1341,7 @@ static gboolean _result_idle(gpointer data)
       if(dt_assistant_config_is_ready(&refine_config, &config_reason))
       {
         char *provisional = _clip_utf8(result->text, 4000);
-        char *refine_prompt = _build_refine_prompt(result, provisional);
+        char *refine_prompt = _refine_prompt_for_result(result, provisional);
         g_free(provisional);
 
         if(d->refine_base_plan) dt_assistant_plan_free(d->refine_base_plan);
@@ -1389,10 +1417,11 @@ static gboolean _result_idle(gpointer data)
       }
       else
       {
-        dt_assistant_plan_merge(d->refine_base_plan, plan);
+        dt_assistant_plan_t *merged
+          = dt_assistant_plan_copy(d->refine_base_plan);
+        dt_assistant_plan_merge(merged, plan);
         dt_assistant_plan_free(plan);
-        plan = d->refine_base_plan;
-        d->refine_base_plan = NULL;
+        plan = merged;
         no_scope_change = FALSE;
         _log_append(d, _("Merged the refinement into the first plan."));
       }
@@ -1428,16 +1457,31 @@ static gboolean _result_idle(gpointer data)
       g_free(limit_note);
       if(!dt_assistant_plan_validate(plan, &refined_error))
       {
-        _set_status(d, _("The refined proposal was not applicable."));
-        _log_append(d, refined_error ? refined_error : _("invalid plan"));
-        g_free(refined_error);
         dt_assistant_plan_free(plan);
-        _update_buttons(d);
-        _result_free(result);
-        return G_SOURCE_REMOVE;
+        if(d->refine_base_plan)
+        {
+          plan = d->refine_base_plan;
+          d->refine_base_plan = NULL;
+          _log_append(d, _("Refinement failed; keeping the first plan."));
+          _refresh_change_current(plan);
+        }
+        else
+        {
+          _set_status(d, _("The refined proposal was not applicable."));
+          _log_append(d, refined_error ? refined_error : _("invalid plan"));
+          g_free(refined_error);
+          _update_buttons(d);
+          _result_free(result);
+          return G_SOURCE_REMOVE;
+        }
       }
     }
     g_free(refined_error);
+    if(d->refine_base_plan)
+    {
+      dt_assistant_plan_free(d->refine_base_plan);
+      d->refine_base_plan = NULL;
+    }
   }
 
   // One optional visual refinement pass: apply the first plan provisionally,
@@ -1453,7 +1497,7 @@ static gboolean _result_idle(gpointer data)
       if(dt_assistant_apply(plan, &refine_revert, &apply_error))
       {
         char *provisional = _clip_utf8(result->text, 4000);
-        char *refine_prompt = _build_refine_prompt(result, provisional);
+        char *refine_prompt = _refine_prompt_for_result(result, provisional);
         g_free(provisional);
 
         if(d->refine_base_plan) dt_assistant_plan_free(d->refine_base_plan);
@@ -1630,7 +1674,11 @@ static gpointer _worker_thread(gpointer data)
   if(preview && !vision_error && !g_atomic_int_get(&result->cancel))
   {
     char *system = dt_assistant_diagnosis_system_prompt();
-    char *prompt = dt_assistant_diagnosis_user_prompt(worker->request, stats);
+    char *prompt = result->refine
+                     ? dt_assistant_diagnosis_refine_prompt(worker->request,
+                                                            stats)
+                     : dt_assistant_diagnosis_user_prompt(worker->request,
+                                                          stats);
     char *text = dt_assistant_chat_json(&worker->config, system, prompt,
                                         preview, &result->cancel,
                                         &vision_error);
@@ -1654,12 +1702,14 @@ static gpointer _worker_thread(gpointer data)
   if(diagnosis)
   {
     result->diagnosis = dt_assistant_diagnosis_summary(diagnosis);
-    plan = dt_assistant_candidates_json_for_image_with_diagnosis(
-      worker->imgid, stats, diagnosis, result->intent, NULL);
+    plan = result->refine
+             ? dt_assistant_candidates_json_for_image_with_diagnosis_refine(
+                 worker->imgid, stats, diagnosis, result->intent, NULL)
+             : dt_assistant_candidates_json_for_image_with_diagnosis(
+                 worker->imgid, stats, diagnosis, result->intent, NULL);
     result->text = plan ? plan : _empty_plan_json();
     result->local = TRUE;
     result->vision = TRUE;
-    result->auto_refine = FALSE;
   }
 
   dt_assistant_diagnosis_free(diagnosis);
@@ -3306,7 +3356,8 @@ static void _batch_clicked(GtkButton *button, gpointer user_data)
   batch->intent = explicit_request ? dt_assistant_request_intent(request) : 0;
   batch->config = dt_assistant_config_load();
   batch->send_image = batch->config.send_image;
-  batch->auto_refine = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_REFINE);
+  batch->auto_refine
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_REFINE) && batch->send_image;
   batch->exposure_bias
     = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
   batch->auto_cfg.auto_3dcf = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF);
@@ -3462,9 +3513,11 @@ static void _new_chat_clicked(GtkButton *button, gpointer user_data)
 
 static void _send_image_toggled(GtkToggleButton *button, gpointer user_data)
 {
-  (void)user_data;
+  dt_lib_module_t *self = (dt_lib_module_t *)user_data;
+  dt_lib_ai_assistant_t *d = self ? (dt_lib_ai_assistant_t *)self->data : NULL;
   dt_conf_set_bool(DT_ASSISTANT_CONF_SEND_IMAGE,
                    gtk_toggle_button_get_active(button));
+  if(d) _update_buttons(d);
 }
 
 static void _autoapply_toggled(GtkToggleButton *button, gpointer user_data)
@@ -3640,11 +3693,8 @@ void gui_init(dt_lib_module_t *self)
   d->auto_refine = gtk_check_button_new_with_label(_("auto-refine plans"));
   gtk_widget_set_tooltip_text(
     d->auto_refine,
-    _("Run one more pass on the provisional preview and apply the returned "
-      "corrections as a second history step. In the darkroom, without "
-      "'autoapply plans', the refined plan is still shown for review. In the "
-      "lighttable batch this doubles the requests but both steps share one "
-      "Revert."));
+    _("Run a second diagnosis on the provisional preview and keep the first "
+      "plan if nothing remains. Requires the preview image."));
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->auto_refine),
                                dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_REFINE));
   g_signal_connect(d->auto_refine, "toggled",

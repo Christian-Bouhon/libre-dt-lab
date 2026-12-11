@@ -50,7 +50,19 @@ char *dt_assistant_candidates_json_for_dev_with_diagnosis(
   const dt_assistant_diagnosis_t *diagnosis,
   guint intent,
   char **error);
+char *dt_assistant_candidates_json_for_dev_with_diagnosis_refine(
+  struct dt_develop_t *dev,
+  const char *stats_json,
+  const dt_assistant_diagnosis_t *diagnosis,
+  guint intent,
+  char **error);
 char *dt_assistant_candidates_json_for_image_with_diagnosis(
+  dt_imgid_t imgid,
+  const char *stats_json,
+  const dt_assistant_diagnosis_t *diagnosis,
+  guint intent,
+  char **error);
+char *dt_assistant_candidates_json_for_image_with_diagnosis_refine(
   dt_imgid_t imgid,
   const char *stats_json,
   const dt_assistant_diagnosis_t *diagnosis,

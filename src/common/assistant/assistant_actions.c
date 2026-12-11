@@ -624,6 +624,32 @@ void dt_assistant_plan_free(dt_assistant_plan_t *plan)
   g_free(plan);
 }
 
+dt_assistant_plan_t *dt_assistant_plan_copy(const dt_assistant_plan_t *plan)
+{
+  if(!plan) return NULL;
+  dt_assistant_plan_t *copy = g_new0(dt_assistant_plan_t, 1);
+  copy->summary = g_strdup(plan->summary);
+  copy->changes = g_ptr_array_new_with_free_func(_change_free);
+  if(plan->changes)
+  {
+    for(guint i = 0; i < plan->changes->len; i++)
+    {
+      const dt_assistant_change_t *source
+        = g_ptr_array_index(plan->changes, i);
+      dt_assistant_change_t *change = g_new0(dt_assistant_change_t, 1);
+      change->operation = g_strdup(source->operation);
+      change->param = g_strdup(source->param);
+      change->current = source->current;
+      change->proposed = source->proposed;
+      change->reason = g_strdup(source->reason);
+      change->apply = source->apply;
+      change->will_enable = source->will_enable;
+      g_ptr_array_add(copy->changes, change);
+    }
+  }
+  return copy;
+}
+
 dt_assistant_plan_t *dt_assistant_plan_parse(const char *text, char **error)
 {
   if(error) *error = NULL;

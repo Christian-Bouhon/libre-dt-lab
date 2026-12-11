@@ -104,6 +104,30 @@ char *dt_assistant_diagnosis_user_prompt(const char *request,
     text);
 }
 
+char *dt_assistant_diagnosis_refine_prompt(const char *request,
+                                           const char *stats_json)
+{
+  const char *text = (request && request[0])
+                       ? request
+                       : "Analyze the provisional image.";
+  if(stats_json && stats_json[0])
+    return g_strdup_printf(
+      "User request:\n%s\n\n"
+      "The attached preview is the provisional result after a first "
+      "assistant pass. Describe only what still needs correction. Do not "
+      "repeat the intended look; set \"look\" to \"natural\" unless the "
+      "intended look is clearly not reached.\n\n"
+      "Image statistics (JSON):\n%s",
+      text, stats_json);
+  return g_strdup_printf(
+    "User request:\n%s\n\n"
+    "The attached preview is the provisional result after a first assistant "
+    "pass. Describe only what still needs correction. Do not repeat the "
+    "intended look; set \"look\" to \"natural\" unless the intended look is "
+    "clearly not reached.",
+    text);
+}
+
 static void _defaults(dt_assistant_diagnosis_t *diagnosis)
 {
   diagnosis->scene = g_strdup("other");

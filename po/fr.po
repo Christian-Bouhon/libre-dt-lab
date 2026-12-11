@@ -45466,9 +45466,17 @@ msgstr "Applique immédiatement chaque plan valide. Le premier plan et son raffi
 msgid "auto-refine plans"
 msgstr "raffiner automatiquement les plans"
 
-#: src/libs/ai_assistant.c:2875
-msgid "Run one more pass on the provisional preview and apply the returned corrections as a second history step. In the darkroom, without 'autoapply plans', the refined plan is still shown for review. In the lighttable batch this doubles the requests but both steps share one Revert."
-msgstr "Effectue une passe supplémentaire sur l’aperçu provisoire et applique les corrections renvoyées comme deuxième étape d’historique. Dans la chambre noire, sans « appliquer automatiquement les plans », le plan raffiné reste proposé pour vérification. Dans le lot de la table lumineuse, cela double les requêtes mais les deux étapes partagent une même annulation."
+#: src/libs/ai_assistant.c
+msgid "Run a second diagnosis on the provisional preview and keep the first plan if nothing remains. Requires the preview image."
+msgstr "Lance un second diagnostic sur l’aperçu provisoire et conserve le premier plan s’il ne reste rien à corriger. Nécessite l’image d’aperçu."
+
+#: src/libs/ai_assistant.c
+msgid "Refine the provisional render. Keep the first plan if nothing remains."
+msgstr "Raffiner le rendu provisoire. Conserver le premier plan s’il ne reste rien."
+
+#: src/libs/ai_assistant.c
+msgid "Refinement failed; keeping the first plan."
+msgstr "Le raffinement a échoué ; le premier plan est conservé."
 
 #: src/libs/ai_assistant.c:2888
 msgid "auto-adjust 3DCF before preview"

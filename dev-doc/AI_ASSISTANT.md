@@ -330,26 +330,25 @@ prompt list and the validator/repair loop remain the final safety net.
 
 ### Refine on the provisional preview
 
-The assistant panel has an optional **auto-refine plans** checkbox. When
-enabled:
+The **auto-refine plans** checkbox is only visible when **send preview image**
+is on. When enabled:
 
-1. the first valid plan is applied temporarily;
+1. the first diagnosis and mapper plan are applied temporarily;
 2. the worker captures the new preview and statistics;
-3. the model returns the additional corrections needed relative to the
-   provisional edit;
-4. those corrections are merged into the first plan (a repeated slider keeps
-   its final target value, new sliders are appended);
-5. the original history is restored before the merged plan is shown.
+3. the vision model describes only what still needs correction, with the
+   look set to natural;
+4. the mapper builds a correction plan from the remaining issues only, with
+   half-sized deltas, so it does not repeat the first look;
+5. the correction is merged into the first plan (a repeated slider keeps its
+   final target value, new sliders are appended);
+6. the original history is restored before the merged plan is shown.
 
 Nothing is kept until the photographer clicks **Apply**; that single Apply
 creates one history snapshot and one **Revert** entry covering both the first
-plan and the refinement. The refinement is bounded to one pass, applies the
-same scope and safety rules, and is cancelled or cleaned up when the image
-changes, the panel closes, or the user presses **Stop**. If the refinement
-returns an empty plan because the provisional preview already looks good, the
-first plan is kept instead of being cancelled.
-The local export used for the provisional preview is not interruptible, but the
-UI does not wait for it.
+plan and the refinement. If the second diagnosis or mapper fails, or returns
+nothing, the first plan is kept and the panel reports it. The refinement is
+bounded to one pass and is cancelled or cleaned up when the image changes, the
+panel closes, or the user presses **Stop**.
 
 ### Autoapply
 

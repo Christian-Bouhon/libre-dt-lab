@@ -8,6 +8,9 @@
   short scene, light, color and issue diagnosis, and a local mapper turns it
   into bounded slider changes. If the vision path fails, the error is shown,
   the fast path handles that request, and the preview is turned off.
+- Auto-refine is only offered with the preview image. When enabled, a second
+  diagnosis runs on the provisional render and corrects only the remaining
+  issues; if nothing remains or the pass fails, the first plan is kept.
 - Assistant batches now accept up to 100 images by default, show an estimated
   time remaining, and report how many images were applied, failed or left
   unchanged.

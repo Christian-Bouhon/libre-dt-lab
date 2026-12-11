@@ -37,6 +37,8 @@ typedef struct
 char *dt_assistant_diagnosis_system_prompt(void);
 char *dt_assistant_diagnosis_user_prompt(const char *request,
                                          const char *stats_json);
+char *dt_assistant_diagnosis_refine_prompt(const char *request,
+                                           const char *stats_json);
 
 dt_assistant_diagnosis_t *dt_assistant_diagnosis_parse(const char *json,
                                                        char **error);

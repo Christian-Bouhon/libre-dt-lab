@@ -124,6 +124,7 @@ static void _add_diagnosis(JsonBuilder *builder,
                            GHashTable *seen,
                            const guint intent,
                            const dt_assistant_diagnosis_t *diagnosis,
+                           const gboolean refine,
                            const double spread,
                            const double p5,
                            const double p50,
@@ -131,44 +132,48 @@ static void _add_diagnosis(JsonBuilder *builder,
 {
   if(!diagnosis) return;
 
-  const float scale = diagnosis->confidence < 0.4f ? 0.5f : 1.0f;
+  const float scale
+    = (diagnosis->confidence < 0.4f || refine) ? 0.5f : 1.0f;
   float contrast = 0.0f;
   float saturation = 0.0f;
 
-  if(!g_strcmp0(diagnosis->look, "cinematic"))
+  if(!refine)
   {
-    contrast += 0.15f;
-    saturation -= 0.10f;
-  }
-  else if(!g_strcmp0(diagnosis->look, "food"))
-  {
-    contrast += 0.10f;
-    saturation += 0.15f;
-  }
-  else if(!g_strcmp0(diagnosis->look, "portrait"))
-  {
-    contrast += 0.05f;
-    saturation += 0.05f;
-  }
-  else if(!g_strcmp0(diagnosis->look, "landscape"))
-  {
-    contrast += 0.10f;
-    saturation += 0.10f;
-  }
-  else if(!g_strcmp0(diagnosis->look, "street"))
-  {
-    contrast += 0.15f;
-    saturation -= 0.05f;
-  }
-  else if(!g_strcmp0(diagnosis->look, "macro"))
-  {
-    contrast += 0.10f;
-    saturation += 0.05f;
-  }
-  else if(!g_strcmp0(diagnosis->look, "concert"))
-  {
-    contrast += 0.15f;
-    saturation -= 0.05f;
+    if(!g_strcmp0(diagnosis->look, "cinematic"))
+    {
+      contrast += 0.15f;
+      saturation -= 0.10f;
+    }
+    else if(!g_strcmp0(diagnosis->look, "food"))
+    {
+      contrast += 0.10f;
+      saturation += 0.15f;
+    }
+    else if(!g_strcmp0(diagnosis->look, "portrait"))
+    {
+      contrast += 0.05f;
+      saturation += 0.05f;
+    }
+    else if(!g_strcmp0(diagnosis->look, "landscape"))
+    {
+      contrast += 0.10f;
+      saturation += 0.10f;
+    }
+    else if(!g_strcmp0(diagnosis->look, "street"))
+    {
+      contrast += 0.15f;
+      saturation -= 0.05f;
+    }
+    else if(!g_strcmp0(diagnosis->look, "macro"))
+    {
+      contrast += 0.10f;
+      saturation += 0.05f;
+    }
+    else if(!g_strcmp0(diagnosis->look, "concert"))
+    {
+      contrast += 0.15f;
+      saturation -= 0.05f;
+    }
   }
 
   if(dt_assistant_diagnosis_has_issue(diagnosis, "flat_contrast")
@@ -206,6 +211,7 @@ static void _add_diagnosis(JsonBuilder *builder,
 static char *_build(dt_develop_t *dev,
                     JsonObject *stats,
                     const dt_assistant_diagnosis_t *diagnosis,
+                    const gboolean refine,
                     const guint intent,
                     char **error)
 {
@@ -298,8 +304,8 @@ static char *_build(dt_develop_t *dev,
     }
   }
 
-  _add_diagnosis(builder, dev, seen, intent, diagnosis, spread, p5, p50,
-                 clip_high);
+  _add_diagnosis(builder, dev, seen, intent, diagnosis, refine, spread, p5,
+                 p50, clip_high);
 
   if(spread > 0.0 && spread < 0.45)
   {
@@ -369,6 +375,7 @@ static char *_build(dt_develop_t *dev,
 static char *_for_dev_full(dt_develop_t *dev,
                            const char *stats_json,
                            const dt_assistant_diagnosis_t *diagnosis,
+                           const gboolean refine,
                            guint intent,
                            char **error)
 {
@@ -395,8 +402,8 @@ static char *_for_dev_full(dt_develop_t *dev,
     return NULL;
   }
 
-  char *result = _build(dev, json_node_get_object(root), diagnosis, intent,
-                        error);
+  char *result = _build(dev, json_node_get_object(root), diagnosis, refine,
+                        intent, error);
   g_object_unref(parser);
   return result;
 }
@@ -406,7 +413,7 @@ char *dt_assistant_candidates_json_for_dev(dt_develop_t *dev,
                                            guint intent,
                                            char **error)
 {
-  return _for_dev_full(dev, stats_json, NULL, intent, error);
+  return _for_dev_full(dev, stats_json, NULL, FALSE, intent, error);
 }
 
 char *dt_assistant_candidates_json_for_dev_with_diagnosis(
@@ -416,12 +423,23 @@ char *dt_assistant_candidates_json_for_dev_with_diagnosis(
   guint intent,
   char **error)
 {
-  return _for_dev_full(dev, stats_json, diagnosis, intent, error);
+  return _for_dev_full(dev, stats_json, diagnosis, FALSE, intent, error);
+}
+
+char *dt_assistant_candidates_json_for_dev_with_diagnosis_refine(
+  dt_develop_t *dev,
+  const char *stats_json,
+  const dt_assistant_diagnosis_t *diagnosis,
+  guint intent,
+  char **error)
+{
+  return _for_dev_full(dev, stats_json, diagnosis, TRUE, intent, error);
 }
 
 static char *_for_image_full(dt_imgid_t imgid,
                              const char *stats_json,
                              const dt_assistant_diagnosis_t *diagnosis,
+                             const gboolean refine,
                              guint intent,
                              char **error)
 {
@@ -437,7 +455,8 @@ static char *_for_image_full(dt_imgid_t imgid,
   dt_dev_load_image(&dev, imgid);
   dt_dev_pop_history_items_ext(&dev, dev.history_end);
 
-  char *result = _for_dev_full(&dev, stats_json, diagnosis, intent, error);
+  char *result = _for_dev_full(&dev, stats_json, diagnosis, refine, intent,
+                               error);
   dt_dev_cleanup(&dev);
   return result;
 }
@@ -447,7 +466,7 @@ char *dt_assistant_candidates_json_for_image(dt_imgid_t imgid,
                                              guint intent,
                                              char **error)
 {
-  return _for_image_full(imgid, stats_json, NULL, intent, error);
+  return _for_image_full(imgid, stats_json, NULL, FALSE, intent, error);
 }
 
 char *dt_assistant_candidates_json_for_image_with_diagnosis(
@@ -457,7 +476,17 @@ char *dt_assistant_candidates_json_for_image_with_diagnosis(
   guint intent,
   char **error)
 {
-  return _for_image_full(imgid, stats_json, diagnosis, intent, error);
+  return _for_image_full(imgid, stats_json, diagnosis, FALSE, intent, error);
+}
+
+char *dt_assistant_candidates_json_for_image_with_diagnosis_refine(
+  dt_imgid_t imgid,
+  const char *stats_json,
+  const dt_assistant_diagnosis_t *diagnosis,
+  guint intent,
+  char **error)
+{
+  return _for_image_full(imgid, stats_json, diagnosis, TRUE, intent, error);
 }
 
 // clang-format off
