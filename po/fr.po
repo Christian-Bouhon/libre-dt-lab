@@ -45430,7 +45430,7 @@ msgstr "Nouvelle conversation."
 msgid "Analyze"
 msgstr "Analyser"
 
-#: src/libs/ai_assistant.c:2839
+#: src/libs/ai_assistant.c
 msgid "Revert"
 msgstr "Annuler"
 
@@ -45513,11 +45513,6 @@ msgstr "Utilise le sélecteur de sortie cible du pivot d’AGX : règle le pivot
 #: src/libs/ai_assistant.c:2943
 msgid "Batch pre-processing"
 msgstr "Prétraitement par Lot"
-
-#: src/libs/ai_assistant.c:2951
-#: src/libs/ai_assistant.c:2952
-msgid "Revert"
-msgstr "Annuler"
 
 msgid "tone mapper"
 msgstr "mappeur tonal"
