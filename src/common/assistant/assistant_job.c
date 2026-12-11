@@ -152,7 +152,7 @@ void dt_assistant_job_progress(const dt_assistant_job_t *job, guint *done,
   if(done) *done = count;
 }
 
-static char *_serialize(const dt_assistant_job_t *job)
+static char *_serialize_job(const dt_assistant_job_t *job)
 {
   JsonBuilder *builder = json_builder_new();
   json_builder_begin_object(builder);
@@ -227,7 +227,7 @@ gboolean dt_assistant_job_save(dt_assistant_job_t *job, const char *path,
   g_free(dir);
 
   job->updated_us = g_get_real_time();
-  char *data = _serialize(job);
+  char *data = _serialize_job(job);
   char *tmp = g_strdup_printf("%s.tmp", target);
   GError *gerror = NULL;
   gboolean ok = g_file_set_contents(tmp, data, -1, &gerror);
