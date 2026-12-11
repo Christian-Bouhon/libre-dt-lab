@@ -46054,6 +46054,62 @@ msgstr "aucune statistique d’image"
 msgid "invalid image statistics"
 msgstr "statistiques d’image invalides"
 
+#: src/common/assistant/assistant_candidates.c
+msgid "scene diagnosis"
+msgstr "diagnostic de scène"
+
+#: src/common/assistant/assistant_diagnosis.c
+msgid "Scene: %s | Light: %s / %s | Color: %s / %s | Look: %s"
+msgstr "Scène : %s | Lumière : %s / %s | Couleur : %s / %s | Look : %s"
+
+#: src/common/assistant/assistant_diagnosis.c
+msgid "Issues: none"
+msgstr "Problèmes : aucun"
+
+#: src/common/assistant/assistant_diagnosis.c
+msgid "Issues: "
+msgstr "Problèmes : "
+
+#: src/common/assistant/assistant_diagnosis.c
+msgid " | %d%% confidence"
+msgstr " | %d %% de confiance"
+
+#: src/libs/ai_assistant.c
+msgid "preview image unavailable"
+msgstr "image d’aperçu indisponible"
+
+#: src/libs/ai_assistant.c
+msgid "invalid diagnosis"
+msgstr "diagnostic invalide"
+
+#: src/libs/ai_assistant.c
+msgid "vision analysis failed"
+msgstr "l’analyse visuelle a échoué"
+
+#: src/libs/ai_assistant.c
+msgid "Vision diagnosis and local mapper."
+msgstr "Diagnostic visuel et mapper local."
+
+#: src/libs/ai_assistant.c
+msgid "Vision plan: %u changes."
+msgstr "Plan visuel : %u modification(s)."
+
+#: src/libs/ai_assistant.c
+msgid "Use a vision model: send a 1280 px JPEG preview of the current render. The model describes the scene and a local mapper turns that diagnosis into a bounded plan. When off, only the local fast path is used. The preview has no metadata and goes only to the configured local endpoint."
+msgstr "Utiliser un modèle vision : envoyer un aperçu JPEG 1280 px du rendu courant. Le modèle décrit la scène et un mapper local transforme ce diagnostic en plan borné. Désactivé, seul le chemin rapide local est utilisé. L’aperçu ne contient pas de métadonnées et ne part que vers le point d’accès local configuré."
+
+#: src/common/assistant/assistant_provider.c
+msgid "could not check the model capabilities: %s"
+msgstr "impossible de vérifier les capacités du modèle : %s"
+
+#: src/common/assistant/assistant_provider.c
+msgid "Ollama returned HTTP %ld while checking the model capabilities: %s"
+msgstr "Ollama a renvoyé HTTP %ld lors de la vérification des capacités du modèle : %s"
+
+#: src/common/assistant/assistant_provider.c
+msgid "the selected model '%s' does not support vision. Choose a vision model or turn off the preview image."
+msgstr "le modèle sélectionné « %s » ne gère pas la vision. Choisissez un modèle vision ou désactivez l’image d’aperçu."
+
 #: src/gui/preferences_assistant.c
 msgid "By default no image is sent. If 'send preview image' is enabled, a 1280 px JPEG of the current render without metadata is sent to the configured Ollama endpoint. It may contain faces, people, documents, screens or location clues. A vision-capable model is required; otherwise the request falls back to text-only."
 msgstr "Par défaut, aucune image n’est envoyée. Si « envoyer l’image d’aperçu » est activé, un JPEG de 1280 px du rendu actuel, sans métadonnées, est envoyé à l’endpoint Ollama configuré. Il peut contenir des visages, des personnes, des documents, des écrans ou des indices de localisation. Un modèle gérant la vision est requis ; sinon la requête se rabat sur le texte seul."

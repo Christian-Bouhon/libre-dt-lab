@@ -26,7 +26,6 @@
 #define DT_ASSISTANT_CONF_DETAIL       "plugins/assistant/detail"
 #define DT_ASSISTANT_CONF_EXPOSURE_BIAS "plugins/assistant/exposure_bias"
 #define DT_ASSISTANT_CONF_AUTO_REFINE   "plugins/assistant/auto_refine"
-#define DT_ASSISTANT_CONF_FAST_PATH     "plugins/assistant/fast_path"
 #define DT_ASSISTANT_CONF_AUTOAPPLY     "plugins/assistant/autoapply"
 #define DT_ASSISTANT_CONF_AUTO_3DCF     "plugins/assistant/auto_3dcf"
 #define DT_ASSISTANT_CONF_AUTO_3DCF_MODE "plugins/assistant/auto_3dcf_mode"

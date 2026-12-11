@@ -115,6 +115,7 @@ src/common/ai_models.c
 src/common/assistant/assistant_actions.c
 src/common/assistant/assistant_candidates.c
 src/common/assistant/assistant_context.c
+src/common/assistant/assistant_diagnosis.c
 src/common/assistant/assistant_image.c
 src/common/assistant/assistant_provider.c
 src/common/assistant/assistant_stats.c

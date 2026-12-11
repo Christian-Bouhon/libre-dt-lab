@@ -99,24 +99,31 @@ A server on another machine of the private LAN can be used by typing its
 literal address, for example `http://192.168.x.y:11434/api/chat` for Ollama or
 `http://192.168.x.y:1234/v1/chat/completions` for LM Studio.
 
-### Local fast path
+### Local fast path or vision diagnosis
 
-The panel has a **local fast path** checkbox, enabled by default. When it is on,
-the assistant first tries a deterministic suggestion built from the image
-statistics: exposure, highlight and shadow recovery, global contrast and
-saturation. This path needs no model and answers in milliseconds. If it finds
-no confident change, or if the request is outside its scope, the configured
-model runs as before. Uncheck the box to always use the model.
+The **send preview image** checkbox selects the pipeline:
 
-A small model in the 3-8B range is enough for the model path. The system prompt
-now lists only the modules relevant to the request instead of the full catalog,
-so a 7B model is a practical default; `qwen4` and larger models still work.
+- **off**: the assistant is local and deterministic. It builds a suggestion
+  from the image statistics only (exposure, highlight and shadow recovery,
+  global contrast, saturation). No model is called.
+- **on**: the image is sent to a vision model, which describes the scene,
+  light, color, issues and intended look. A local mapper turns that diagnosis
+  into a bounded slider plan. The model never chooses slider values, and the
+  plan is validated like any other assistant plan.
 
-The lighttable batch uses the same fast path per image. It accepts up to 100
-images by default (`plugins/assistant/batch_max_images`), shows an estimated
-time remaining, reports applied, failed and unchanged images, and keeps the
-existing stop and revert controls. Images the fast path cannot judge fall back
-to the model.
+The vision model must support images. Ollama models are checked through
+`/api/show`; a model without the `vision` capability is refused. OpenAI-
+compatible servers cannot be checked the same way, so a rejection is reported
+at request time. When the vision path fails (no server, no vision, rejected
+image, invalid diagnosis), the error is shown, the local fast path is used for
+that request, and the preview checkbox is turned off.
+
+A small 3-8B vision model is enough: it only describes the image. The mapper
+keeps the numeric work and the bounds in C.
+
+The lighttable batch and group pre-processing still use the earlier
+per-image/reference planning path in this version. The vision diagnosis
+pipeline is used by the darkroom.
 
 ### Group pre-processing
 
@@ -145,8 +152,10 @@ per image.
 
 ### Optional preview image
 
-A persisted checkbox **send preview image** is available in both the darkroom
-assistant panel and Preferences -> Assistant. When enabled:
+The persisted **send preview image** checkbox is available in both the darkroom
+assistant panel and Preferences -> Assistant. It is also the mode switch
+described above: off means the local fast path only, on means the vision
+diagnosis pipeline. When enabled:
 
 - a 1280 px JPEG (quality 90) of the current darkroom render is generated in
   memory;
@@ -157,6 +166,30 @@ assistant panel and Preferences -> Assistant. When enabled:
   falls back to text-only and logs it.
 
 The setting applies to all following photos until unchecked.
+
+The diagnosis is shown in the assistant panel as a short structured block:
+scene, light, color, look, issues and confidence.
+
+### Vision diagnosis
+
+The diagnosis JSON is deliberately small:
+
+```json
+{
+  "scene": "food",
+  "light": { "key": "bright", "contrast": "flat" },
+  "color": { "cast": "neutral", "saturation": "muted" },
+  "issues": ["clipped_highlights", "flat_contrast"],
+  "look": "cinematic",
+  "confidence": 0.8
+}
+```
+
+The look vocabulary is `cinematic`, `natural`, `food`, `portrait`,
+`landscape`, `street`, `macro` and `concert`. The mapper combines the look and
+issues with the image statistics, ignores a diagnosis that contradicts the
+statistics (for example "flat" on a high-contrast image), and emits at most
+five bounded changes.
 
 ### Endpoint rules
 

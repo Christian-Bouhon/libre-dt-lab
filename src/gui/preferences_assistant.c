@@ -964,9 +964,11 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
     = gtk_check_button_new_with_label(_("send preview image"));
   gtk_widget_set_tooltip_text(
     data->send_image,
-    _("Attach a 1280 px JPEG preview of the current darkroom render. It has "
-      "no metadata. The selected model must support vision; otherwise the "
-      "request falls back to text-only."));
+    _("Use a vision model: send a 1280 px JPEG preview of the current "
+      "render. The model describes the scene and a local mapper turns that "
+      "diagnosis into a bounded plan. When off, only the local fast path is "
+      "used. The preview has no metadata and goes only to the configured "
+      "local endpoint."));
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->send_image),
                                dt_conf_get_bool(DT_ASSISTANT_CONF_SEND_IMAGE));
   g_signal_connect(data->send_image, "toggled",

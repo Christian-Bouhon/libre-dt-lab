@@ -20,6 +20,7 @@
 
 #include "common/assistant/assistant_actions.h"
 #include "common/assistant/assistant_catalog.h"
+#include "common/assistant/assistant_diagnosis.h"
 #include "common/darktable.h"
 #include "develop/develop.h"
 
@@ -118,8 +119,93 @@ static gboolean _add_change(JsonBuilder *builder,
   return TRUE;
 }
 
+static void _add_diagnosis(JsonBuilder *builder,
+                           dt_develop_t *dev,
+                           GHashTable *seen,
+                           const guint intent,
+                           const dt_assistant_diagnosis_t *diagnosis,
+                           const double spread,
+                           const double p5,
+                           const double p50,
+                           const double clip_high)
+{
+  if(!diagnosis) return;
+
+  const float scale = diagnosis->confidence < 0.4f ? 0.5f : 1.0f;
+  float contrast = 0.0f;
+  float saturation = 0.0f;
+
+  if(!g_strcmp0(diagnosis->look, "cinematic"))
+  {
+    contrast += 0.15f;
+    saturation -= 0.10f;
+  }
+  else if(!g_strcmp0(diagnosis->look, "food"))
+  {
+    contrast += 0.10f;
+    saturation += 0.15f;
+  }
+  else if(!g_strcmp0(diagnosis->look, "portrait"))
+  {
+    contrast += 0.05f;
+    saturation += 0.05f;
+  }
+  else if(!g_strcmp0(diagnosis->look, "landscape"))
+  {
+    contrast += 0.10f;
+    saturation += 0.10f;
+  }
+  else if(!g_strcmp0(diagnosis->look, "street"))
+  {
+    contrast += 0.15f;
+    saturation -= 0.05f;
+  }
+  else if(!g_strcmp0(diagnosis->look, "macro"))
+  {
+    contrast += 0.10f;
+    saturation += 0.05f;
+  }
+  else if(!g_strcmp0(diagnosis->look, "concert"))
+  {
+    contrast += 0.15f;
+    saturation -= 0.05f;
+  }
+
+  if(dt_assistant_diagnosis_has_issue(diagnosis, "flat_contrast")
+     && spread < 0.75)
+    contrast += 0.15f;
+  if(dt_assistant_diagnosis_has_issue(diagnosis, "muted_colors"))
+    saturation += 0.10f;
+
+  if(fabsf(contrast) > 1e-4f)
+    _add_change(builder, dev, seen, intent, "contrast", "global_scale",
+                contrast * scale, _("scene diagnosis"));
+  if(fabsf(saturation) > 1e-4f)
+    _add_change(builder, dev, seen, intent, "colorbalancergb",
+                "saturation_global", saturation * scale,
+                _("scene diagnosis"));
+
+  if(dt_assistant_diagnosis_has_issue(diagnosis, "clipped_highlights")
+     && clip_high > 0.2)
+    _add_change(builder, dev, seen, intent, "toneequal", "highlights",
+                -0.2f * scale, _("scene diagnosis"));
+  if(dt_assistant_diagnosis_has_issue(diagnosis, "crushed_shadows")
+     && p5 < 0.1)
+    _add_change(builder, dev, seen, intent, "toneequal", "shadows",
+                0.2f * scale, _("scene diagnosis"));
+  if(dt_assistant_diagnosis_has_issue(diagnosis, "overexposed")
+     && p50 > 0.35)
+    _add_change(builder, dev, seen, intent, "exposure", "exposure",
+                -0.3f * scale, _("scene diagnosis"));
+  if(dt_assistant_diagnosis_has_issue(diagnosis, "underexposed")
+     && p50 < 0.12)
+    _add_change(builder, dev, seen, intent, "exposure", "exposure",
+                0.3f * scale, _("scene diagnosis"));
+}
+
 static char *_build(dt_develop_t *dev,
                     JsonObject *stats,
+                    const dt_assistant_diagnosis_t *diagnosis,
                     const guint intent,
                     char **error)
 {
@@ -212,6 +298,9 @@ static char *_build(dt_develop_t *dev,
     }
   }
 
+  _add_diagnosis(builder, dev, seen, intent, diagnosis, spread, p5, p50,
+                 clip_high);
+
   if(spread > 0.0 && spread < 0.45)
   {
     if(!_add_change(builder, dev, seen, intent, "contrast", "global_scale",
@@ -255,8 +344,15 @@ static char *_build(dt_develop_t *dev,
   }
 
   json_builder_set_member_name(builder, "summary");
-  json_builder_add_string_value(
-    builder, _("Local suggestion based on the image statistics."));
+  if(diagnosis)
+  {
+    char *summary = dt_assistant_diagnosis_summary(diagnosis);
+    json_builder_add_string_value(builder, summary);
+    g_free(summary);
+  }
+  else
+    json_builder_add_string_value(
+      builder, _("Local suggestion based on the image statistics."));
   json_builder_end_object(builder);
 
   JsonNode *root = json_builder_get_root(builder);
@@ -270,10 +366,11 @@ static char *_build(dt_develop_t *dev,
   return result;
 }
 
-char *dt_assistant_candidates_json_for_dev(dt_develop_t *dev,
-                                           const char *stats_json,
-                                           guint intent,
-                                           char **error)
+static char *_for_dev_full(dt_develop_t *dev,
+                           const char *stats_json,
+                           const dt_assistant_diagnosis_t *diagnosis,
+                           guint intent,
+                           char **error)
 {
   if(error) *error = NULL;
   if(!dev || !stats_json)
@@ -298,15 +395,35 @@ char *dt_assistant_candidates_json_for_dev(dt_develop_t *dev,
     return NULL;
   }
 
-  char *result = _build(dev, json_node_get_object(root), intent, error);
+  char *result = _build(dev, json_node_get_object(root), diagnosis, intent,
+                        error);
   g_object_unref(parser);
   return result;
 }
 
-char *dt_assistant_candidates_json_for_image(dt_imgid_t imgid,
-                                             const char *stats_json,
-                                             guint intent,
-                                             char **error)
+char *dt_assistant_candidates_json_for_dev(dt_develop_t *dev,
+                                           const char *stats_json,
+                                           guint intent,
+                                           char **error)
+{
+  return _for_dev_full(dev, stats_json, NULL, intent, error);
+}
+
+char *dt_assistant_candidates_json_for_dev_with_diagnosis(
+  dt_develop_t *dev,
+  const char *stats_json,
+  const dt_assistant_diagnosis_t *diagnosis,
+  guint intent,
+  char **error)
+{
+  return _for_dev_full(dev, stats_json, diagnosis, intent, error);
+}
+
+static char *_for_image_full(dt_imgid_t imgid,
+                             const char *stats_json,
+                             const dt_assistant_diagnosis_t *diagnosis,
+                             guint intent,
+                             char **error)
 {
   if(error) *error = NULL;
   if(!dt_is_valid_imgid(imgid))
@@ -320,10 +437,27 @@ char *dt_assistant_candidates_json_for_image(dt_imgid_t imgid,
   dt_dev_load_image(&dev, imgid);
   dt_dev_pop_history_items_ext(&dev, dev.history_end);
 
-  char *result = dt_assistant_candidates_json_for_dev(&dev, stats_json, intent,
-                                                      error);
+  char *result = _for_dev_full(&dev, stats_json, diagnosis, intent, error);
   dt_dev_cleanup(&dev);
   return result;
+}
+
+char *dt_assistant_candidates_json_for_image(dt_imgid_t imgid,
+                                             const char *stats_json,
+                                             guint intent,
+                                             char **error)
+{
+  return _for_image_full(imgid, stats_json, NULL, intent, error);
+}
+
+char *dt_assistant_candidates_json_for_image_with_diagnosis(
+  dt_imgid_t imgid,
+  const char *stats_json,
+  const dt_assistant_diagnosis_t *diagnosis,
+  guint intent,
+  char **error)
+{
+  return _for_image_full(imgid, stats_json, diagnosis, intent, error);
 }
 
 // clang-format off

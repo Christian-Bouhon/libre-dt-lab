@@ -82,6 +82,17 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
                         const char *image_base64,
                         volatile gint *cancel,
                         char **error);
+char *dt_assistant_chat_json(const dt_assistant_config_t *config,
+                             const char *system_prompt,
+                             const char *user_prompt,
+                             const char *image_base64,
+                             volatile gint *cancel,
+                             char **error);
+// TRUE when the model can accept images. Ollama models are checked through
+// /api/show; OpenAI-compatible servers are not verifiable and are allowed.
+gboolean dt_assistant_model_supports_vision(
+  const dt_assistant_config_t *config,
+  char **error);
 gboolean dt_assistant_error_is_image_retryable(const char *error);
 // TRUE only when the model clearly rejected the image itself (vision
 // unsupported), not a transport or payload-size failure.

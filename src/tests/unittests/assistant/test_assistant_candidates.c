@@ -26,6 +26,7 @@
 
 #include "common/assistant/assistant_actions.h"
 #include "common/assistant/assistant_candidates.h"
+#include "common/assistant/assistant_diagnosis.h"
 #include "common/darktable.h"
 #include "common/introspection.h"
 #include "control/conf.h"
@@ -226,6 +227,32 @@ static void test_invalid_stats(void **state)
   g_free(error);
 }
 
+static void test_diagnosis_mapper(void **state)
+{
+  (void)state;
+  const char *stats
+    = "{\"luma_p50\":0.5,\"contrast_spread\":0.5,\"clip_high_pct\":0.0,"
+      "\"suggested_exposure_ev\":0.0,\"saturation_p50\":0.2,"
+      "\"saturation_p95\":0.35}";
+  dt_assistant_diagnosis_t *diagnosis = dt_assistant_diagnosis_parse(
+    "{\"look\":\"cinematic\",\"confidence\":0.8,\"issues\":[]}", NULL);
+  assert_non_null(diagnosis);
+
+  char *json = dt_assistant_candidates_json_for_dev_with_diagnosis(
+    &_dev, stats, diagnosis, 0, NULL);
+  assert_non_null(json);
+
+  double value = 0.0;
+  assert_true(_find_change(json, "contrast", "global_scale", &value));
+  assert_true(fabs(value - 0.15) < 1e-5);
+  assert_true(_find_change(json, "colorbalancergb", "saturation_global",
+                           &value));
+  assert_true(fabs(value - (-0.1)) < 1e-5);
+
+  g_free(json);
+  dt_assistant_diagnosis_free(diagnosis);
+}
+
 int main(int argc, char *argv[])
 {
   (void)argc;
@@ -235,6 +262,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test_setup_teardown(test_highlight_recovery, _setup, _teardown),
     cmocka_unit_test_setup_teardown(test_intent_scope, _setup, _teardown),
     cmocka_unit_test_setup_teardown(test_invalid_stats, _setup, _teardown),
+    cmocka_unit_test_setup_teardown(test_diagnosis_mapper, _setup, _teardown),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -2,11 +2,12 @@
 
 - The assistant is marked experimental in Preferences. Its suggestions and
   the module list it may use can still change.
-- The assistant now tries a local fast path first: exposure, highlight and
-  shadow recovery, global contrast and saturation are derived from the image
-  statistics without calling the model. The model runs only when the fast path
-  finds no confident change or the request is outside its scope. A checkbox in
-  the assistant panel turns it off.
+- The assistant can now use a vision model to describe the scene instead of
+  asking it for slider values. With "send preview image" off, only the local
+  deterministic fast path runs. With it on, a vision-capable model returns a
+  short scene, light, color and issue diagnosis, and a local mapper turns it
+  into bounded slider changes. If the vision path fails, the error is shown,
+  the fast path handles that request, and the preview is turned off.
 - Assistant batches now accept up to 100 images by default, show an estimated
   time remaining, and report how many images were applied, failed or left
   unchanged.

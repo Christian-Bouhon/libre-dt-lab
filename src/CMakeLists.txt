@@ -24,6 +24,7 @@ FILE(GLOB SOURCE_FILES
   "common/assistant/assistant_candidates.c"
   "common/assistant/assistant_catalog.c"
   "common/assistant/assistant_context.c"
+  "common/assistant/assistant_diagnosis.c"
   "common/assistant/assistant_image.c"
   "common/assistant/assistant_job.c"
   "common/assistant/assistant_provider.c"

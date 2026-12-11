@@ -20,6 +20,7 @@
 #include "common/assistant/assistant_candidates.h"
 #include "common/assistant/assistant_catalog.h"
 #include "common/assistant/assistant_context.h"
+#include "common/assistant/assistant_diagnosis.h"
 #include "common/assistant/assistant_image.h"
 #include "common/assistant/assistant_job.h"
 #include "common/assistant/assistant_provider.h"
@@ -55,6 +56,7 @@ typedef struct dt_assistant_agx_ctx_t dt_assistant_agx_ctx_t;
 typedef struct
 {
   GtkWidget *status;
+  GtkWidget *diagnosis;
   GtkWidget *log_label;
   GString *log_text;
   GtkWidget *plan_grid;
@@ -72,7 +74,6 @@ typedef struct
   gboolean send_image_available;
   GtkWidget *autoapply;
   GtkWidget *auto_refine;
-  GtkWidget *fast_path;
   GtkWidget *auto_3dcf_box;
   GtkWidget *auto_3dcf;
   GtkWidget *auto_3dcf_mode;
@@ -133,6 +134,10 @@ typedef struct dt_assistant_result_t
   char *image_note;
   gboolean vision_rejected;
   gboolean local;
+  gboolean vision;
+  char *diagnosis;
+  char *vision_error;
+  gboolean disable_send_image;
   float exposure_bias_applied;
   float suggested_exposure_ev;
   gboolean retry;
@@ -278,6 +283,8 @@ static void _result_free(dt_assistant_result_t *result)
   g_free(result->prompt);
   g_free(result->request);
   g_free(result->image_note);
+  g_free(result->diagnosis);
+  g_free(result->vision_error);
   g_free(result);
 }
 
@@ -345,6 +352,21 @@ static void _set_status(dt_lib_ai_assistant_t *d, const char *text)
   gtk_label_set_text(GTK_LABEL(d->status), text ? text : "");
 }
 
+static void _set_diagnosis(dt_lib_ai_assistant_t *d, const char *text)
+{
+  if(!d || !d->diagnosis) return;
+  if(text && text[0])
+  {
+    gtk_label_set_text(GTK_LABEL(d->diagnosis), text);
+    gtk_widget_show(d->diagnosis);
+  }
+  else
+  {
+    gtk_label_set_text(GTK_LABEL(d->diagnosis), "");
+    gtk_widget_hide(d->diagnosis);
+  }
+}
+
 static void _log_clear(dt_lib_ai_assistant_t *d)
 {
   if(d->log_text) g_string_truncate(d->log_text, 0);
@@ -364,11 +386,14 @@ static void _log_append(dt_lib_ai_assistant_t *d, const char *text)
 static void _disable_send_image(dt_lib_ai_assistant_t *d,
                                 const char *message)
 {
-  if(!d || !d->send_image) return;
+  if(!d) return;
   dt_conf_set_bool(DT_ASSISTANT_CONF_SEND_IMAGE, FALSE);
-  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->send_image), FALSE);
+  if(d->send_image)
+  {
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->send_image), FALSE);
+    _update_send_image_widget(d);
+  }
   if(message) _log_append(d, message);
-  _update_send_image_widget(d);
 }
 
 static char *_config_summary(void)
@@ -451,7 +476,6 @@ static void _update_buttons(dt_lib_ai_assistant_t *d)
   gtk_widget_set_sensitive(d->settings_button, TRUE);
   gtk_widget_set_sensitive(d->send_image, d->send_image_available && no_batch);
   gtk_widget_set_sensitive(d->auto_refine, no_batch);
-  if(d->fast_path) gtk_widget_set_sensitive(d->fast_path, no_batch);
   gtk_widget_set_sensitive(d->auto_3dcf, no_batch);
   gtk_widget_set_sensitive(d->auto_3dcf_mode, no_batch);
   gtk_widget_set_sensitive(d->auto_agx_levels, no_batch);
@@ -719,7 +743,7 @@ static gboolean _retry_after_error(dt_lib_ai_assistant_t *d,
                                     dt_assistant_result_t *result,
                                     const char *message)
 {
-  if(result->retry || !result->prompt) return FALSE;
+  if(result->local || result->retry || !result->prompt) return FALSE;
 
   dt_assistant_config_t config = dt_assistant_config_load();
   char *reason = NULL;
@@ -849,7 +873,10 @@ static void _present_plan(dt_lib_ai_assistant_t *d,
   d->applied = applied;
   _populate_plan(d);
 
-  if(result->local) _log_append(d, _("Local suggestion (no model)."));
+  if(result->vision)
+    _log_append(d, _("Vision diagnosis and local mapper."));
+  else if(result->local)
+    _log_append(d, _("Local suggestion (no model)."));
 
   if(plan->summary && plan->summary[0])
   {
@@ -875,7 +902,10 @@ static void _present_plan(dt_lib_ai_assistant_t *d,
         if(change->will_enable) to_enable++;
       }
       char *message;
-      if(result->local)
+      if(result->vision)
+        message = g_strdup_printf(_("Vision plan: %u changes."),
+                                  plan->changes->len);
+      else if(result->local)
         message = g_strdup_printf(_("Local suggestion: %u changes (no model)."),
                                   plan->changes->len);
       else
@@ -992,6 +1022,10 @@ static gboolean _result_idle(gpointer data)
 
   if(result->image_note)
     _log_append(d, result->image_note);
+
+  _set_diagnosis(d, result->diagnosis);
+  if(result->vision_error)
+    _disable_send_image(d, result->vision_error);
 
   if(result->error)
   {
@@ -1482,6 +1516,11 @@ static void _worker_free(dt_assistant_worker_t *worker)
   g_free(worker);
 }
 
+static char *_empty_plan_json(void)
+{
+  return g_strdup("{\"summary\":\"No change proposed.\",\"changes\":[]}");
+}
+
 static gpointer _worker_thread(gpointer data)
 {
   dt_assistant_worker_t *worker = (dt_assistant_worker_t *)data;
@@ -1494,12 +1533,12 @@ static gpointer _worker_thread(gpointer data)
     return NULL;
   }
 
+  char *stats = NULL;
+  char *stats_error = NULL;
   if(worker->with_stats)
   {
-    char *stats_error = NULL;
-    char *stats = dt_assistant_stats_build(worker->imgid,
-                                           worker->exposure_bias,
-                                           &stats_error);
+    stats = dt_assistant_stats_build(worker->imgid, worker->exposure_bias,
+                                     &stats_error);
     if(stats)
     {
       float bias_applied = 0.0f;
@@ -1509,116 +1548,150 @@ static gpointer _worker_thread(gpointer data)
         result->exposure_bias_applied = bias_applied;
         result->suggested_exposure_ev = suggested_ev;
       }
-
-      if(worker->use_candidates)
-      {
-        char *candidate = dt_assistant_candidates_json_for_image(
-          worker->imgid, stats, result->intent, NULL);
-        if(candidate)
-        {
-          result->local = TRUE;
-          result->auto_refine = FALSE;
-          result->text = candidate;
-          result->prompt = g_strdup(worker->user_prompt);
-          result->request = worker->request;
-          worker->request = NULL;
-          g_free(stats);
-          g_free(stats_error);
-          _worker_free(worker);
-          g_idle_add(_result_idle, result);
-          return NULL;
-        }
-      }
-
-      char *prompt = g_strdup_printf("%s\n\nImage statistics (JSON):\n%s",
-                                     worker->user_prompt, stats);
-      g_free(worker->user_prompt);
-      worker->user_prompt = prompt;
     }
-    else
-    {
-      char *prompt = g_strdup_printf("%s\n\nImage statistics unavailable%s%s",
-                                     worker->user_prompt,
-                                     stats_error ? ": " : "",
-                                     stats_error ? stats_error : "");
-      g_free(worker->user_prompt);
-      worker->user_prompt = prompt;
-    }
-    g_free(stats);
-    g_free(stats_error);
   }
 
-  // Changing image or closing the panel during statistics should not trigger
-  // the much more expensive 1280 px preview export.
   if(g_atomic_int_get(&result->abandoned))
   {
+    g_free(stats);
+    g_free(stats_error);
     _worker_free(worker);
     _result_free(result);
     return NULL;
   }
 
-  char *base_prompt = worker->user_prompt;
-  worker->user_prompt = NULL;
-  char *preview = NULL;
+  // Without a preview, the assistant is local and deterministic: the fast
+  // path is the only decision maker.
+  if(!worker->config.send_image)
+  {
+    char *plan = stats
+                   ? dt_assistant_candidates_json_for_image(
+                       worker->imgid, stats, result->intent, NULL)
+                   : NULL;
+    if(plan)
+    {
+      result->text = plan;
+      result->local = TRUE;
+    }
+    else if(!stats)
+      result->error = stats_error ? g_strdup(stats_error)
+                                  : g_strdup(_("could not compute image statistics"));
+    else
+      result->text = _empty_plan_json();
 
-  if(worker->config.send_image)
+    result->auto_refine = FALSE;
+    result->prompt = g_strdup(worker->user_prompt);
+    result->request = worker->request;
+    worker->request = NULL;
+    g_free(stats);
+    g_free(stats_error);
+    _worker_free(worker);
+
+    if(g_atomic_int_get(&result->abandoned))
+    {
+      _result_free(result);
+      return NULL;
+    }
+    g_idle_add(_result_idle, result);
+    return NULL;
+  }
+
+  // Vision path: the model describes the image, the C mapper chooses the
+  // bounded slider values.
+  char *vision_error = NULL;
+  char *preview = NULL;
+  dt_assistant_diagnosis_t *diagnosis = NULL;
+  char *plan = NULL;
+
+  if(!stats)
+  {
+    result->error = stats_error ? g_strdup(stats_error)
+                                : g_strdup(_("could not compute image statistics"));
+  }
+  else if(!dt_assistant_model_supports_vision(&worker->config, &vision_error))
+  {
+    // vision_error is already set by the capability check
+  }
+  else
   {
     char *preview_error = NULL;
     preview = dt_assistant_preview_build(worker->imgid,
                                          DT_ASSISTANT_PREVIEW_DIM,
                                          &preview_error);
     if(!preview)
-      result->image_note = g_strdup_printf(
-        _("Preview image unavailable: %s. Continuing with text only."),
-        preview_error ? preview_error : _("unknown error"));
+      vision_error = preview_error ? g_strdup(preview_error)
+                                   : g_strdup(_("preview image unavailable"));
     else
       dt_print(DT_DEBUG_AI, "[assistant] preview: %d px, %zu base64 bytes",
                DT_ASSISTANT_PREVIEW_DIM, strlen(preview));
     g_free(preview_error);
   }
 
-  if(g_atomic_int_get(&result->abandoned))
+  if(preview && !vision_error && !g_atomic_int_get(&result->cancel))
   {
-    g_free(base_prompt);
-    g_free(preview);
-    _worker_free(worker);
-    _result_free(result);
-    return NULL;
+    char *system = dt_assistant_diagnosis_system_prompt();
+    char *prompt = dt_assistant_diagnosis_user_prompt(worker->request, stats);
+    char *text = dt_assistant_chat_json(&worker->config, system, prompt,
+                                        preview, &result->cancel,
+                                        &vision_error);
+    g_free(system);
+    g_free(prompt);
+
+    if(text)
+    {
+      char *parse_error = NULL;
+      diagnosis = dt_assistant_diagnosis_parse(text, &parse_error);
+      if(!diagnosis)
+      {
+        g_free(vision_error);
+        vision_error = parse_error ? parse_error
+                                   : g_strdup(_("invalid diagnosis"));
+      }
+    }
+    g_free(text);
   }
 
-  char *image_prompt = NULL;
-  if(preview)
-    image_prompt = g_strdup_printf(
-      _("%s\n\nA %d px JPEG preview of the current darkroom render is attached. "
-        "It contains no metadata. Use it to judge tonality, color, exposure and "
-        "dynamic range; do not infer metadata, identity or location."),
-      base_prompt, DT_ASSISTANT_PREVIEW_DIM);
-
-  char *error = NULL;
-  char *text = dt_assistant_chat(&worker->config, worker->system_prompt,
-                                 image_prompt ? image_prompt : base_prompt,
-                                 preview, &result->cancel, &error);
-
-  if(!text && preview && dt_assistant_error_is_image_retryable(error))
+  if(diagnosis)
   {
-    result->vision_rejected = dt_assistant_error_is_vision_rejected(error);
-    result->image_note = g_strdup_printf(
-      _("Preview image was rejected by the provider; retried text-only. %s"),
-      error ? error : "");
-    g_free(error);
-    error = NULL;
-    text = dt_assistant_chat(&worker->config, worker->system_prompt,
-                             base_prompt, NULL, &result->cancel, &error);
+    result->diagnosis = dt_assistant_diagnosis_summary(diagnosis);
+    plan = dt_assistant_candidates_json_for_image_with_diagnosis(
+      worker->imgid, stats, diagnosis, result->intent, NULL);
+    result->text = plan ? plan : _empty_plan_json();
+    result->local = TRUE;
+    result->vision = TRUE;
+    result->auto_refine = FALSE;
   }
 
-  g_free(image_prompt);
+  dt_assistant_diagnosis_free(diagnosis);
+
+  if(!result->text && !result->error
+     && !g_atomic_int_get(&result->cancel))
+  {
+    // A technical failure in the vision path must not leave the user without
+    // a result. Use the fast path, report the failure and turn the preview
+    // off so the next request does not hit the same wall.
+    char *candidate = stats
+                        ? dt_assistant_candidates_json_for_image(
+                            worker->imgid, stats, result->intent, NULL)
+                        : NULL;
+    result->text = candidate ? candidate : _empty_plan_json();
+    result->local = TRUE;
+    result->auto_refine = FALSE;
+    result->vision_error = vision_error
+                             ? g_strdup(vision_error)
+                             : g_strdup(_("vision analysis failed"));
+    result->disable_send_image = TRUE;
+  }
+  else
+    g_free(vision_error);
+
   g_free(preview);
-  result->text = text;
-  result->error = error;
-  result->prompt = base_prompt;
+  g_free(stats);
+  g_free(stats_error);
+
+  result->prompt = g_strdup(worker->user_prompt);
   result->request = worker->request;
   worker->request = NULL;
-
   _worker_free(worker);
 
   if(g_atomic_int_get(&result->abandoned))
@@ -2030,6 +2103,8 @@ static void _start_request_now(dt_lib_ai_assistant_t *d,
 {
   if(d->busy || d->pending) return;
 
+  _set_diagnosis(d, NULL);
+
   if(!dt_assistant_is_enabled())
   {
     _set_status(d, _("the assistant is disabled."));
@@ -2099,12 +2174,9 @@ static void _start_request_now(dt_lib_ai_assistant_t *d,
                                                            intent);
   const gboolean auto_refine = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_REFINE);
   const gboolean autoapply = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTOAPPLY);
-  const gboolean use_candidates
-    = dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH)
-      && (!explicit_request || intent != 0);
   _start_prompt(d, config, system_prompt, user_prompt, g_strdup(request),
                 intent, explicit_request, auto_refine, autoapply, FALSE,
-                use_candidates, TRUE, FALSE, 0.0f, 0.0f);
+                FALSE, TRUE, FALSE, 0.0f, 0.0f);
 }
 
 static void _start_prompt(dt_lib_ai_assistant_t *d,
@@ -2546,8 +2618,7 @@ static gpointer _batch_thread(gpointer data)
   const guint intent = batch->intent;
   const gboolean auto_refine = batch->auto_refine;
   const gboolean use_candidates
-    = dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH)
-      && (!explicit_request || intent != 0);
+    = !batch->send_image && (!explicit_request || intent != 0);
 
   const gchar *const *languages = g_get_language_names();
   const char *language = (languages && languages[0]) ? languages[0] : "en";
@@ -2920,8 +2991,7 @@ static gpointer _series_thread(gpointer data)
   const gchar *const *languages = g_get_language_names();
   const char *language = (languages && languages[0]) ? languages[0] : "en";
   const gboolean use_candidates
-    = dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH)
-      && (!explicit_request || intent != 0);
+    = !batch->send_image && (!explicit_request || intent != 0);
 
   char *error = NULL;
   GPtrArray *items = dt_assistant_series_items_from_images(batch->images,
@@ -3170,7 +3240,7 @@ static void _series_clicked(GtkButton *button, gpointer user_data)
                                          : _batch_default_request();
   batch->intent = explicit_request ? dt_assistant_request_intent(request) : 0;
   batch->config = dt_assistant_config_load();
-  batch->send_image = FALSE;
+  batch->send_image = batch->config.send_image;
   batch->auto_refine = FALSE;
   batch->exposure_bias
     = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
@@ -3368,10 +3438,11 @@ static void _update_send_image_widget(dt_lib_ai_assistant_t *d)
   gtk_widget_set_sensitive(d->send_image, !d->batch);
   gtk_widget_set_tooltip_text(
     d->send_image,
-    _("No image is sent unless this is enabled. Attach a 1280 px JPEG "
-      "preview of the current darkroom render. It contains no metadata and "
-      "is sent only to the configured local model endpoint. The model must "
-      "support vision or the request falls back to text-only."));
+    _("Use a vision model: send a 1280 px JPEG preview of the current "
+      "render. The model describes the scene and a local mapper turns that "
+      "diagnosis into a bounded plan. When off, only the local fast path is "
+      "used. The preview has no metadata and goes only to the configured "
+      "local endpoint."));
   dt_assistant_config_clear(&config);
 }
 
@@ -3384,6 +3455,7 @@ static void _new_chat_clicked(GtkButton *button, gpointer user_data)
   if(d->busy) return;
   _history_clear(d);
   _log_clear(d);
+  _set_diagnosis(d, NULL);
   _set_status(d, _("New conversation."));
   _update_buttons(d);
 }
@@ -3406,13 +3478,6 @@ static void _auto_refine_toggled(GtkToggleButton *button, gpointer user_data)
 {
   (void)user_data;
   dt_conf_set_bool(DT_ASSISTANT_CONF_AUTO_REFINE,
-                   gtk_toggle_button_get_active(button));
-}
-
-static void _fast_path_toggled(GtkToggleButton *button, gpointer user_data)
-{
-  (void)user_data;
-  dt_conf_set_bool(DT_ASSISTANT_CONF_FAST_PATH,
                    gtk_toggle_button_get_active(button));
 }
 
@@ -3512,6 +3577,15 @@ void gui_init(dt_lib_module_t *self)
   gtk_label_set_xalign(GTK_LABEL(d->status), 0.0f);
   dt_gui_box_add(box, d->status);
 
+  d->diagnosis = gtk_label_new("");
+  gtk_label_set_line_wrap(GTK_LABEL(d->diagnosis), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(d->diagnosis), 40);
+  gtk_label_set_xalign(GTK_LABEL(d->diagnosis), 0.0f);
+  gtk_label_set_selectable(GTK_LABEL(d->diagnosis), TRUE);
+  gtk_widget_set_no_show_all(d->diagnosis, TRUE);
+  gtk_widget_set_visible(d->diagnosis, FALSE);
+  dt_gui_box_add(box, d->diagnosis);
+
   d->log_text = g_string_new(NULL);
   d->log_label = gtk_label_new("");
   gtk_label_set_line_wrap(GTK_LABEL(d->log_label), TRUE);
@@ -3576,17 +3650,6 @@ void gui_init(dt_lib_module_t *self)
   g_signal_connect(d->auto_refine, "toggled",
                    G_CALLBACK(_auto_refine_toggled), self);
   dt_gui_box_add(box, d->auto_refine);
-
-  d->fast_path = gtk_check_button_new_with_label(_("local fast path"));
-  gtk_widget_set_tooltip_text(
-    d->fast_path,
-    _("Try a deterministic suggestion from the image statistics before "
-      "calling the model. Uncheck to always use the model."));
-  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->fast_path),
-                               dt_conf_get_bool(DT_ASSISTANT_CONF_FAST_PATH));
-  g_signal_connect(d->fast_path, "toggled",
-                   G_CALLBACK(_fast_path_toggled), self);
-  dt_gui_box_add(box, d->fast_path);
 
   d->auto_3dcf_box = dt_gui_hbox();
   d->auto_3dcf

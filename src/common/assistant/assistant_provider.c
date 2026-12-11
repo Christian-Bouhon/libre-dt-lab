@@ -662,6 +662,180 @@ static int _context_size(const char *image_base64)
   return image_base64 ? 16384 : 4096;
 }
 
+static char *_error_from_body(const char *body);
+
+static gboolean _perform_model_post(const char *url,
+                                    const char *body,
+                                    const long timeout_s,
+                                    GString **response,
+                                    long *http_code,
+                                    char **error)
+{
+  CURL *curl = curl_easy_init();
+  if(!curl)
+  {
+    if(error) *error = g_strdup(_("could not initialize the network client"));
+    return FALSE;
+  }
+
+  dt_curl_init(curl, FALSE);
+  GString *answer = g_string_new(NULL);
+  struct curl_slist *headers = NULL;
+  headers = curl_slist_append(headers, "Content-Type: application/json");
+
+  curl_easy_setopt(curl, CURLOPT_URL, url);
+  curl_easy_setopt(curl, CURLOPT_POST, 1L);
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)strlen(body));
+  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_cb);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, answer);
+  curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+  curl_easy_setopt(curl, CURLOPT_PROXY, "");
+  curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, timeout_s);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
+
+  const CURLcode result = curl_easy_perform(curl);
+  *http_code = 0;
+  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, http_code);
+  curl_slist_free_all(headers);
+  curl_easy_cleanup(curl);
+
+  if(result != CURLE_OK)
+  {
+    if(error) *error = g_strdup(curl_easy_strerror(result));
+    g_string_free(answer, TRUE);
+    return FALSE;
+  }
+  *response = answer;
+  return TRUE;
+}
+
+gboolean dt_assistant_model_supports_vision(
+  const dt_assistant_config_t *config,
+  char **error)
+{
+  if(error) *error = NULL;
+  if(!config)
+  {
+    if(error) *error = g_strdup(_("assistant is not configured"));
+    return FALSE;
+  }
+
+  // There is no standard capability endpoint for OpenAI-compatible local
+  // servers. Let the server answer; a rejection is reported and falls back.
+  if(config->backend != DT_ASSISTANT_BACKEND_OLLAMA)
+    return TRUE;
+
+  char *base = g_strdup(config->endpoint);
+  char *api = g_strstr_len(base, -1, "/api/chat");
+  if(api)
+    *api = '\0';
+  else
+  {
+    while(base[0] && base[strlen(base) - 1] == '/')
+      base[strlen(base) - 1] = '\0';
+  }
+  char *url = g_strdup_printf("%s/api/show", base);
+  g_free(base);
+
+  JsonBuilder *builder = json_builder_new();
+  json_builder_begin_object(builder);
+  json_builder_set_member_name(builder, "model");
+  json_builder_add_string_value(builder, config->model ? config->model : "");
+  json_builder_end_object(builder);
+  JsonNode *root = json_builder_get_root(builder);
+  JsonGenerator *generator = json_generator_new();
+  json_generator_set_root(generator, root);
+  char *body = json_generator_to_data(generator, NULL);
+  json_node_free(root);
+  g_object_unref(generator);
+  g_object_unref(builder);
+
+  GString *response = NULL;
+  long http_code = 0;
+  char *net_error = NULL;
+  const gboolean ok = _perform_model_post(url, body, 10L, &response,
+                                          &http_code, &net_error);
+  g_free(url);
+  g_free(body);
+
+  if(!ok)
+  {
+    if(error)
+      *error = g_strdup_printf(_("could not check the model capabilities: %s"),
+                               net_error ? net_error : _("network error"));
+    g_free(net_error);
+    return FALSE;
+  }
+
+  if(http_code < 200 || http_code >= 300)
+  {
+    char *detail = _error_from_body(response->str);
+    if(error)
+      *error = g_strdup_printf(_("Ollama returned HTTP %ld while checking "
+                                 "the model capabilities: %s"),
+                               http_code, detail ? detail : "");
+    g_free(detail);
+    g_string_free(response, TRUE);
+    return FALSE;
+  }
+
+  gboolean vision = FALSE;
+  gboolean has_capabilities = FALSE;
+  JsonParser *parser = json_parser_new();
+  if(json_parser_load_from_data(parser, response->str, -1, NULL))
+  {
+    JsonNode *node = json_parser_get_root(parser);
+    if(node && JSON_NODE_HOLDS_OBJECT(node))
+    {
+      JsonObject *object = json_node_get_object(node);
+      if(json_object_has_member(object, "capabilities"))
+      {
+        JsonNode *caps_node = json_object_get_member(object, "capabilities");
+        if(caps_node && JSON_NODE_HOLDS_ARRAY(caps_node))
+        {
+          has_capabilities = TRUE;
+          JsonArray *caps = json_node_get_array(caps_node);
+          for(guint i = 0; i < json_array_get_length(caps); i++)
+          {
+            JsonNode *cap = json_array_get_element(caps, i);
+            if(cap && JSON_NODE_HOLDS_VALUE(cap)
+               && json_node_get_value_type(cap) == G_TYPE_STRING
+               && !g_strcmp0(json_node_get_string(cap), "vision"))
+            {
+              vision = TRUE;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+  g_object_unref(parser);
+  g_string_free(response, TRUE);
+
+  // Older Ollama versions do not report capabilities. Let the request try,
+  // and let the server reject it if the model cannot see images.
+  if(!has_capabilities)
+  {
+    dt_print(DT_DEBUG_AI,
+             "[assistant] model '%s' does not report capabilities; "
+             "vision is unverified",
+             config->model ? config->model : "");
+    return TRUE;
+  }
+
+  if(!vision && error)
+    *error = g_strdup_printf(_("the selected model '%s' does not support "
+                               "vision. Choose a vision model or turn off the "
+                               "preview image."),
+                             config->model ? config->model : "");
+  return vision;
+}
+
 static char *_build_request_body(const dt_assistant_config_t *config,
                                  const char *system_prompt,
                                  const char *user_prompt,
@@ -1394,12 +1568,13 @@ static const char *_backend_label(dt_assistant_backend_t backend)
   return backend == DT_ASSISTANT_BACKEND_OPENAI ? "openai" : "ollama";
 }
 
-char *dt_assistant_chat(const dt_assistant_config_t *config,
-                        const char *system_prompt,
-                        const char *user_prompt,
-                        const char *image_base64,
-                        volatile gint *cancel,
-                        char **error)
+static char *_chat(const dt_assistant_config_t *config,
+                   const char *system_prompt,
+                   const char *user_prompt,
+                   const char *image_base64,
+                   const _structured_mode_t initial_structured,
+                   volatile gint *cancel,
+                   char **error)
 {
   if(error) *error = NULL;
 
@@ -1455,7 +1630,7 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
   // larger budget, and structured output is dropped when the model rejects it
   // with HTTP 400.
   char *text = NULL;
-  _structured_mode_t structured = DT_ASSISTANT_STRUCTURED_SCHEMA;
+  _structured_mode_t structured = initial_structured;
   gboolean wide_limits = FALSE;
   int attempt = 0;
 
@@ -1635,6 +1810,28 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
              attempt, *error);
 
   return text;
+}
+
+char *dt_assistant_chat(const dt_assistant_config_t *config,
+                        const char *system_prompt,
+                        const char *user_prompt,
+                        const char *image_base64,
+                        volatile gint *cancel,
+                        char **error)
+{
+  return _chat(config, system_prompt, user_prompt, image_base64,
+               DT_ASSISTANT_STRUCTURED_SCHEMA, cancel, error);
+}
+
+char *dt_assistant_chat_json(const dt_assistant_config_t *config,
+                             const char *system_prompt,
+                             const char *user_prompt,
+                             const char *image_base64,
+                             volatile gint *cancel,
+                             char **error)
+{
+  return _chat(config, system_prompt, user_prompt, image_base64,
+               DT_ASSISTANT_STRUCTURED_JSON, cancel, error);
 }
 
 // clang-format off

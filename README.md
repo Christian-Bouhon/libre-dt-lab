@@ -103,6 +103,10 @@ heavily on the model you choose.
   or llama.cpp on localhost or a private LAN address. Cloud providers, API keys
   and cloud models are not supported. Detect searches for these servers
   automatically.
+- **Two local modes.** With the preview off, the assistant only uses a
+  deterministic fast path built from the image statistics. With it on, a
+  vision-capable model describes the scene and a local mapper turns that
+  diagnosis into bounded slider changes; the model never chooses the values.
 - **What is sent:** text and numbers only (camera and lens data, current slider
   values, simple image statistics and your request), never file names, GPS
   coordinates, serial numbers or the original file. An optional **preview

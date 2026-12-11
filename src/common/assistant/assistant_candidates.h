@@ -21,6 +21,7 @@
 #include <glib.h>
 
 #include "common/image.h"
+#include "common/assistant/assistant_diagnosis.h"
 
 struct dt_develop_t;
 
@@ -40,6 +41,21 @@ char *dt_assistant_candidates_json_for_image(dt_imgid_t imgid,
                                              const char *stats_json,
                                              guint intent,
                                              char **error);
+
+// Map a scene diagnosis to a bounded plan. The diagnosis only describes the
+// image; the deltas, ranges and module choices stay in the code.
+char *dt_assistant_candidates_json_for_dev_with_diagnosis(
+  struct dt_develop_t *dev,
+  const char *stats_json,
+  const dt_assistant_diagnosis_t *diagnosis,
+  guint intent,
+  char **error);
+char *dt_assistant_candidates_json_for_image_with_diagnosis(
+  dt_imgid_t imgid,
+  const char *stats_json,
+  const dt_assistant_diagnosis_t *diagnosis,
+  guint intent,
+  char **error);
 
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
