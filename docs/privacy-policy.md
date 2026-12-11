@@ -5,7 +5,7 @@ _Last updated: 10 December 2026_
 Libre DT-Lab is a free, open-source desktop application (an experimental fork
 of darktable). This policy explains what the application does with your
 information. In short: **Libre DT-Lab itself does not collect, store or
-transmit any personal data to the developer.** The optional AI assistant sends
+transmit any personal data to the developer.** The optional assistant sends
 requests only to the local model server you configure (Ollama, LM Studio, vLLM
 or llama.cpp).
 
@@ -40,7 +40,7 @@ use:
   that you configure yourself;
 * camera tethering over USB, which is a local connection.
 
-The **AI assistant does not use the Internet**. It sends requests only to the
+The **assistant does not use the Internet**. It sends requests only to the
 local model endpoint you configure, which must be a loopback address or a
 private LAN address. On a private LAN the request can reach another machine on
 your network, but it never reaches the public Internet. The MCP server also runs
@@ -54,11 +54,11 @@ the developer.
 
 We do not sell, rent or share personal data with third parties. Downloads of
 lens profiles, map tiles or AI models are served by their respective public
-providers. The AI assistant does not contact a cloud provider.
+providers. The assistant does not contact a cloud provider.
 
-## AI assistant (local model server)
+## Assistant (local model server)
 
-The AI assistant is disabled by default. It is only shown after you enable it
+The assistant is disabled by default. It is only shown after you enable it
 and accept an in-app risk screen. By default it sends text and numbers only:
 camera and lens metadata, current and default slider values, local image
 statistics, and your request. It does not send file names, GPS coordinates,

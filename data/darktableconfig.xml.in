@@ -4518,14 +4518,14 @@
     <name>plugins/assistant/enabled</name>
     <type>bool</type>
     <default>false</default>
-    <shortdescription>enable the AI assistant</shortdescription>
+    <shortdescription>enable the assistant</shortdescription>
     <longdescription>show the assistant panel in darkroom and lighttable. Disabled by default; enabling it requires accepting the local-only privacy warning</longdescription>
   </dtconfig>
   <dtconfig>
     <name>plugins/assistant/consent_version</name>
     <type min="0" max="1000">int</type>
     <default>0</default>
-    <shortdescription>AI assistant consent version</shortdescription>
+    <shortdescription>assistant consent version</shortdescription>
     <longdescription>version of the activation warning the user accepted; the panel stays hidden until it matches the current version</longdescription>
   </dtconfig>
   <dtconfig>

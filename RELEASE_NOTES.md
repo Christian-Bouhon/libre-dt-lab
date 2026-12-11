@@ -1,6 +1,6 @@
 ## Libre DT-Lab 1.2.0 — mask eraser and preview comfort
 
-- The AI assistant is marked experimental in Preferences. Its suggestions and
+- The assistant is marked experimental in Preferences. Its suggestions and
   the module list it may use can still change.
 - The assistant now tries a local fast path first: exposure, highlight and
   shadow recovery, global contrast and saturation are derived from the image

@@ -89,7 +89,7 @@ the chosen one, expands it and switches to its module group. The selector is
 synchronized with the quick-access preset panel and stored in the workflow
 setting.
 
-### AI assistant (experimental, opt-in)
+### Assistant (experimental, opt-in)
 A darkroom assistant that proposes **slider adjustments** for the image you are
 editing. You review each proposal, then use **Analyze**, **Apply** and **Revert**.
 Edits are non-destructive, and suggestions can be inaccurate: results depend
@@ -205,8 +205,8 @@ sponsored by** the darktable project.
 - This is **experimental software**, use with caution
 - Database schema may differ from official darktable, **use a separate library**
 - The `.lab.xmp` sidecar format is specific to Libre DT-Lab
-- The **AI assistant is experimental and disabled by default**. Its suggestions can be wrong; review them before applying
-- The **AI assistant only talks to a local or private-network model server** (Ollama, LM Studio, vLLM or llama.cpp); cloud providers are not supported (see [AI assistant](#ai-assistant-experimental-opt-in) and the [privacy policy](docs/privacy-policy.md))
+- The **assistant is experimental and disabled by default**. Its suggestions can be wrong; review them before applying
+- The **assistant only talks to a local or private-network model server** (Ollama, LM Studio, vLLM or llama.cpp); cloud providers are not supported (see [assistant](#assistant-experimental-opt-in) and the [privacy policy](docs/privacy-policy.md))
 
 ---
 
@@ -236,6 +236,6 @@ No telemetry, no analytics, no user accounts. See the
 - Krzysztof Narkowicz, [ACES filmic tone mapping curve](https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/) (2016)
 - Jed Smith, [OpenDRT](https://github.com/jedypod/open-display-transform) and [gamut-compress](https://github.com/jedypod/gamut-compress), inspiration for the vector norm and gamut compression
 - Andrea Volpato, [Spektrafilm](https://github.com/andreavolpato/spektrafilm), inspiration for the spectral gamut management
-- Christian Bouhon, Libre DT-Lab fork, Tone & Texture module, basecurve enhancements, AI assistant
+- Christian Bouhon, Libre DT-Lab fork, Tone & Texture module, basecurve enhancements, assistant
 
 *Greetings from Luberon, Provence* 🌿

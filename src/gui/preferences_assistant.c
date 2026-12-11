@@ -758,7 +758,7 @@ static void _add_warning_label(GtkWidget *box, const char *text)
 static gboolean _show_activation_dialog(dt_prefs_assistant_data_t *data)
 {
   GtkWidget *dialog
-    = gtk_dialog_new_with_buttons(_("enable the local ai assistant"),
+    = gtk_dialog_new_with_buttons(_("enable the local assistant"),
                                   GTK_WINDOW(data->dialog),
                                   GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
                                   _("_cancel"), GTK_RESPONSE_CANCEL,
@@ -783,7 +783,7 @@ static gboolean _show_activation_dialog(dt_prefs_assistant_data_t *data)
                        "enable it, a 1280 px jpeg stays on your machine, or on "
                        "your private network if you use a lan server."));
   _add_warning_label(box,
-                     _("no account, no api key and no subscription. ai suggestions "
+                     _("no account, no api key and no subscription. suggestions "
                        "can be wrong, so review them before applying."));
   _add_warning_label(box,
                      _("you can disable the assistant at any time from "
@@ -892,7 +892,7 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
                        "change."));
 
   data->enable
-    = gtk_check_button_new_with_label(_("enable ai assistant"));
+    = gtk_check_button_new_with_label(_("enable assistant"));
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(data->enable),
                                dt_assistant_is_enabled());
   g_signal_connect(G_OBJECT(data->enable), "toggled",
@@ -915,7 +915,7 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
   dt_gui_box_add(settings_box, grid);
 
   int row = 0;
-  GtkWidget *section = gtk_label_new(_("AI assistant"));
+  GtkWidget *section = gtk_label_new(_("Assistant"));
   GtkWidget *section_box = dt_gui_hbox(section);
   gtk_widget_set_name(section_box, "pref_section");
   gtk_grid_attach(GTK_GRID(grid), section_box, 0, row++, 3, 1);

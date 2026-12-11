@@ -1,4 +1,4 @@
-# AI assistant (darkroom)
+# Assistant (darkroom)
 
 A native, photographer-friendly assistant that proposes **slider adjustments**
 for the image currently open in the darkroom. It is not an MCP client and needs
@@ -229,7 +229,7 @@ change is written to the history until **Apply**.
 
 ## Using it
 
-Open an image in the darkroom, then open the **AI assistant** panel on the right.
+Open an image in the darkroom, then open the **Assistant** panel on the right.
 
 - **Analyze**: sends metadata, current/default slider values and local image
   statistics, then shows a proposal. Duplicate sliders, excess changes and

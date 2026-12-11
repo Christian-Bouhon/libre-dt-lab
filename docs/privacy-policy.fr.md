@@ -5,7 +5,7 @@ _Dernière mise à jour : 10 décembre 2026_
 Libre DT-Lab est une application de bureau libre et open source (un fork
 expérimental de darktable). Cette politique explique ce que l’application fait
 de vos informations. En bref : **Libre DT-Lab ne collecte, ne stocke et ne
-transmet aucune donnée personnelle au développeur.** L’assistant IA facultatif
+transmet aucune donnée personnelle au développeur.** L’assistant facultatif
 n’envoie des requêtes qu’au serveur de modèles local que vous configurez
 (Ollama, LM Studio, vLLM ou llama.cpp).
 
@@ -45,7 +45,7 @@ explicitement :
   Piwigo) que vous configurez vous-même ;
 * la prise de vue connectée par USB, qui est une connexion locale.
 
-**L’assistant IA n’utilise pas Internet.** Il n’envoie des requêtes qu’à
+**L’assistant n’utilise pas Internet.** Il n’envoie des requêtes qu’à
 l’endpoint de modèles local que vous configurez, qui doit être une adresse de
 bouclage ou une adresse privée du réseau local. Sur un réseau local, la requête
 peut atteindre une autre machine de votre réseau, mais elle n’atteint jamais
@@ -63,9 +63,9 @@ tiers. Les téléchargements de profils d’objectif, de tuiles de carte ou de
 modèles IA sont servis par leurs fournisseurs publics respectifs. L’assistant
 IA ne contacte aucun fournisseur cloud.
 
-## Assistant IA (serveur de modèles local)
+## Assistant (serveur de modèles local)
 
-L’assistant IA est désactivé par défaut. Il n’apparaît qu’après activation et
+L’assistant est désactivé par défaut. Il n’apparaît qu’après activation et
 acceptation d’un écran d’avertissement. Par défaut, il n’envoie que du texte et
 des nombres : métadonnées de l’appareil et de l’objectif, valeurs actuelles et
 par défaut des curseurs, statistiques locales de l’image et votre demande. Il

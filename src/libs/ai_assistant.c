@@ -239,7 +239,7 @@ static void _update_send_image_widget(dt_lib_ai_assistant_t *d);
 const char *name(dt_lib_module_t *self)
 {
   (void)self;
-  return _("AI assistant");
+  return _("Assistant");
 }
 
 const char *description(dt_lib_module_t *self)
@@ -2032,7 +2032,7 @@ static void _start_request_now(dt_lib_ai_assistant_t *d,
 
   if(!dt_assistant_is_enabled())
   {
-    _set_status(d, _("the ai assistant is disabled."));
+    _set_status(d, _("the assistant is disabled."));
     return;
   }
 
@@ -2235,7 +2235,7 @@ static void _apply_clicked(GtkButton *button, gpointer user_data)
 
   if(!dt_assistant_is_enabled())
   {
-    _set_status(d, _("the ai assistant is disabled."));
+    _set_status(d, _("the assistant is disabled."));
     return;
   }
 
@@ -3123,7 +3123,7 @@ static void _series_clicked(GtkButton *button, gpointer user_data)
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
   if(!dt_assistant_is_enabled())
   {
-    _set_status(d, _("the ai assistant is disabled."));
+    _set_status(d, _("the assistant is disabled."));
     return;
   }
   if(!dt_conf_get_bool(DT_ASSISTANT_CONF_BATCH_ENABLED)) return;
@@ -3191,7 +3191,7 @@ static void _batch_clicked(GtkButton *button, gpointer user_data)
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
   if(!dt_assistant_is_enabled())
   {
-    _set_status(d, _("the ai assistant is disabled."));
+    _set_status(d, _("the assistant is disabled."));
     return;
   }
   if(d->batch || d->busy || d->pending) return;

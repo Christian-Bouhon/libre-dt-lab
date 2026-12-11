@@ -44986,10 +44986,6 @@ msgstr "impossible de lister les modèles"
 msgid "Configuration is incomplete."
 msgstr "La configuration est incomplète."
 
-#: src/gui/preferences_assistant.c:701 src/libs/ai_assistant.c:215
-msgid "AI assistant"
-msgstr "Assistant IA"
-
 #: src/gui/preferences_assistant.c
 msgid "privacy policy"
 msgstr "politique de confidentialité"
@@ -45552,8 +45548,8 @@ msgstr "Nombre maximal d’images sélectionnées traitées par un lot. Chaque i
 msgid "Preview image rejected by this model; sending previews is now disabled."
 msgstr "Aperçu refusé par ce modèle ; l’envoi des images d’aperçu est désormais désactivé."
 
-msgid "enable ai assistant"
-msgstr "activer l’assistant IA"
+msgid "enable assistant"
+msgstr "activer l’assistant"
 
 msgid "if you enable the preview image, a 1280 px jpeg of the current render is sent. it may contain faces, people, documents, screens or location clues."
 msgstr "si vous activez l’image d’aperçu, un JPEG 1280 px du rendu courant est envoyé. Il peut contenir des visages, des personnes, des documents, des écrans ou des indices de lieu."
@@ -45585,8 +45581,8 @@ msgstr "l’assistant est désactivé et masqué dans la chambre noire et la tab
 msgid "enable the assistant first."
 msgstr "Activez d’abord l’assistant."
 
-msgid "the ai assistant is disabled."
-msgstr "L’assistant IA est désactivé."
+msgid "the assistant is disabled."
+msgstr "L’assistant est désactivé."
 
 msgid "Local server (LM Studio / vLLM / llama.cpp)"
 msgstr "Serveur local (LM Studio / vLLM / llama.cpp)"
@@ -46063,8 +46059,8 @@ msgid "By default no image is sent. If 'send preview image' is enabled, a 1280 p
 msgstr "Par défaut, aucune image n’est envoyée. Si « envoyer l’image d’aperçu » est activé, un JPEG de 1280 px du rendu actuel, sans métadonnées, est envoyé à l’endpoint Ollama configuré. Il peut contenir des visages, des personnes, des documents, des écrans ou des indices de localisation. Un modèle gérant la vision est requis ; sinon la requête se rabat sur le texte seul."
 
 #: src/gui/preferences_assistant.c
-msgid "enable the local ai assistant"
-msgstr "activer l’assistant IA local"
+msgid "enable the local assistant"
+msgstr "activer l’assistant local"
 
 #: src/gui/preferences_assistant.c
 msgid "by default it shares only text and numbers: camera and lens details, slider values, image statistics and your request. file names, gps coordinates, serial numbers and the original file are never sent."
@@ -46075,8 +46071,8 @@ msgid "the preview image is optional and off by default. if you enable it, a 128
 msgstr "l’image d’aperçu est facultative et désactivée par défaut. si vous l’activez, un JPEG de 1280 px reste sur votre machine, ou sur votre réseau privé si vous utilisez un serveur LAN."
 
 #: src/gui/preferences_assistant.c
-msgid "no account, no api key and no subscription. ai suggestions can be wrong, so review them before applying."
-msgstr "aucun compte, aucune clé API et aucun abonnement. les suggestions de l’IA peuvent être erronées ; vérifiez-les avant de les appliquer."
+msgid "no account, no api key and no subscription. suggestions can be wrong, so review them before applying."
+msgstr "aucun compte, aucune clé API et aucun abonnement. les suggestions peuvent être erronées ; vérifiez-les avant de les appliquer."
 
 #: src/gui/preferences_assistant.c
 msgid "you can disable the assistant at any time from preferences."
