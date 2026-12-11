@@ -12,6 +12,10 @@ The assistant talks only to a **local model server** (Ollama, LM Studio, vLLM
 or llama.cpp) on localhost or a private LAN address. Cloud providers, API keys
 and cloud models are not supported.
 
+Requests use a 4096-token context in text-only mode and a 16384-token context
+when the preview image is attached, so the image, the plan and the repair or
+refine pass fit together.
+
 ## Enabling and consent
 
 The assistant is **experimental**. Its suggestions and the module list it may

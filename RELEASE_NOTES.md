@@ -10,6 +10,9 @@
 - Assistant batches now accept up to 100 images by default, show an estimated
   time remaining, and report how many images were applied, failed or left
   unchanged.
+- Vision requests now use a larger model context, so a 1280 px preview and the
+  repair or refine pass no longer overflow the server context. A context
+  overflow is reported instead of being retried text-only with a generic plan.
 - Group pre-processing is available from Preferences > Assistant. It stays off
   until enabled; it plans once per capture group, applies bounded per-image
   offsets, tags and labels the applied images, and keeps a resumable job file.

@@ -654,6 +654,14 @@ static const char *_structured_mode_name(const _structured_mode_t mode)
   }
 }
 
+static int _context_size(const char *image_base64)
+{
+  // A 1280 px preview costs well over a thousand tokens. The text-only
+  // requests stay at 4096; vision requests need room for the prompt, the
+  // image, the answer and the repair/refine round.
+  return image_base64 ? 16384 : 4096;
+}
+
 static char *_build_request_body(const dt_assistant_config_t *config,
                                  const char *system_prompt,
                                  const char *user_prompt,
@@ -691,7 +699,7 @@ static char *_build_request_body(const dt_assistant_config_t *config,
     json_builder_set_member_name(builder, "temperature");
     json_builder_add_double_value(builder, 0.2);
     json_builder_set_member_name(builder, "num_ctx");
-    json_builder_add_int_value(builder, 4096);
+    json_builder_add_int_value(builder, _context_size(image_base64));
     json_builder_set_member_name(builder, "num_predict");
     json_builder_add_int_value(builder, token_limit);
     json_builder_end_object(builder);
@@ -1333,6 +1341,13 @@ static gboolean _contains_ascii_ci(const char *text, const char *needle)
 gboolean dt_assistant_error_is_image_retryable(const char *error)
 {
   if(!error) return FALSE;
+  // A context overflow is not an image rejection. Retrying without the image
+  // only produces a generic text plan; surface the real error instead.
+  if(_contains_ascii_ci(error, "context")
+     || _contains_ascii_ci(error, "too long")
+     || _contains_ascii_ci(error, "longer than")
+     || _contains_ascii_ci(error, "token"))
+    return FALSE;
   return strstr(error, "HTTP 400") || strstr(error, "HTTP 413")
          || strstr(error, "HTTP 415") || strstr(error, "HTTP 422")
          || _contains_ascii_ci(error, "multimodal")
@@ -1343,6 +1358,11 @@ gboolean dt_assistant_error_is_image_retryable(const char *error)
 gboolean dt_assistant_error_is_vision_rejected(const char *error)
 {
   if(!error) return FALSE;
+  if(_contains_ascii_ci(error, "context")
+     || _contains_ascii_ci(error, "too long")
+     || _contains_ascii_ci(error, "longer than")
+     || _contains_ascii_ci(error, "token"))
+    return FALSE;
 
   // 413 is a payload-size failure. Retrying text-only is useful, but it does
   // not prove that the model cannot accept images.
@@ -1422,10 +1442,11 @@ char *dt_assistant_chat(const dt_assistant_config_t *config,
 
   dt_print(DT_DEBUG_AI,
            "[assistant] chat: backend=%s model='%s' endpoint=%s timeout=%ds "
-           "prompt=%zu bytes image=%s (%zu b64 bytes)",
+           "ctx=%d prompt=%zu bytes image=%s (%zu b64 bytes)",
            _backend_label(config->backend),
            config->model ? config->model : "", config->endpoint,
-           config->timeout_s, user_prompt ? strlen(user_prompt) : 0,
+           config->timeout_s, _context_size(image_base64),
+           user_prompt ? strlen(user_prompt) : 0,
            image_base64 ? "yes" : "no",
            image_base64 ? strlen(image_base64) : 0);
 
