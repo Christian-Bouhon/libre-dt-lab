@@ -80,8 +80,10 @@ endpoint. The assistant uses the native Ollama API for `/api/chat` endpoints and
 the OpenAI-compatible API for `/v1/chat/completions` endpoints.
 
 - **Ollama** (default port 11434): install Ollama and pull a model.
-  `llama3.1:8b` is a reliable baseline; `qwen2.5:7b` and `qwen2.5-coder:7b` are
-  worth testing for strict JSON. Endpoint:
+  `llama3.1:8b` is a reliable text-only baseline; `qwen2.5:7b` and
+  `qwen2.5-coder:7b` are worth testing for strict JSON. For vision,
+  `gemma3:4b` is a good default and fits in about 6 GB of VRAM;
+  `qwen2.5vl:3b` is faster but less consistent. Endpoint:
   `http://localhost:11434/api/chat`.
 - **LM Studio** (default port 1234): load a model and enable its local server.
   Endpoint: `http://127.0.0.1:1234/v1/chat/completions`.
@@ -118,8 +120,8 @@ at request time. When the vision path fails (no server, no vision, rejected
 image, invalid diagnosis), the error is shown, the local fast path is used for
 that request, and the preview checkbox is turned off.
 
-A small 3-8B vision model is enough: it only describes the image. The mapper
-keeps the numeric work and the bounds in C.
+A small 3-8B vision model is enough: it only describes the image, for example
+`gemma3:4b`. The mapper keeps the numeric work and the bounds in C.
 
 Both lighttable modes use the same diagnosis/mapper pipeline when the preview
 is on. The group mode diagnoses one reference per group; the per-image batch

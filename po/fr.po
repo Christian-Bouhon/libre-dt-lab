@@ -46181,9 +46181,9 @@ msgstr "Recherche de serveurs de modèles locaux…"
 msgid "No local model server found. Start Ollama, LM Studio, vLLM or llama.cpp, then click detect again."
 msgstr "Aucun serveur de modèles local trouvé. Démarrez Ollama, LM Studio, vLLM ou llama.cpp, puis cliquez à nouveau sur détecter."
 
-#: src/common/assistant/assistant_provider.c
-msgid "Local model server only. Use Ollama, LM Studio, vLLM or llama.cpp at a loopback or private LAN address; the endpoint must end in /api/chat or /v1/chat/completions. Cloud models are not listed and are rejected."
-msgstr "Serveur de modèles local uniquement. Utilisez Ollama, LM Studio, vLLM ou llama.cpp sur une adresse de bouclage ou du réseau privé ; l’endpoint doit se terminer par /api/chat ou /v1/chat/completions. Les modèles cloud ne sont pas listés et sont refusés."
+#: src/gui/preferences_assistant.c
+msgid "Local model server only. Use Ollama, LM Studio, vLLM or llama.cpp at a loopback or private LAN address; the endpoint must end in /api/chat or /v1/chat/completions. For vision, a small model such as gemma3:4b is recommended and fits in about 6 GB of VRAM. Cloud models are not listed and are rejected."
+msgstr "Serveur de modèles local uniquement. Utilisez Ollama, LM Studio, vLLM ou llama.cpp sur une adresse de bouclage ou du réseau privé ; l’endpoint doit se terminer par /api/chat ou /v1/chat/completions. Pour la vision, un petit modèle tel que gemma3:4b est recommandé et tient dans environ 6 Go de VRAM. Les modèles cloud ne sont pas listés et sont refusés."
 
 #: src/common/assistant/assistant_provider.c
 msgid "the assistant is optional and runs entirely on your computer. it talks only to the local model server you choose (ollama, lm studio, vllm or llama.cpp); your photos and requests never go to the internet."

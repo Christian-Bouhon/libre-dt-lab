@@ -380,7 +380,9 @@ static void _update_local_note(dt_prefs_assistant_data_t *data)
                      _("Local model server only. Use Ollama, LM Studio, vLLM or "
                        "llama.cpp at a loopback or private LAN address; the "
                        "endpoint must end in /api/chat or /v1/chat/completions. "
-                       "Cloud models are not listed and are rejected."));
+                       "For vision, a small model such as gemma3:4b is "
+                       "recommended and fits in about 6 GB of VRAM. Cloud models "
+                       "are not listed and are rejected."));
 }
 
 static void _batch_max_changed(GtkSpinButton *spin, gpointer user_data)
