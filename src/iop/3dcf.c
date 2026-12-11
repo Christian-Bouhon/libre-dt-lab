@@ -132,7 +132,7 @@ typedef enum dt_iop_st_auto_mode_t
 
 typedef struct dt_iop_3dcf_params_t
 {
-  float contrast;              // $MIN: 0.25 $MAX: 4.25 $DEFAULT: 2.25 $DESCRIPTION: "contrast"
+  float contrast;              // $MIN: 0.25 $MAX: 4.25 $DEFAULT: 2.0 $DESCRIPTION: "contrast"
   float gamma;                 // $MIN: -1 $MAX: 1 $DEFAULT: 0 $DESCRIPTION: "gamma"
   float vibrance;              // $MIN: 0 $MAX: 2 $DEFAULT: 1.0 $DESCRIPTION: "vibrance"
   float chromatic_boost;    // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $STEP: 0.01 $DESCRIPTION: "chromatic boost"
@@ -942,13 +942,13 @@ static void auto_adjust_3dcf_params(const float *in, int width, int height, int 
   const float std_dev_shadow    = (shadow_count > 0)    ? sqrtf((float)(sum_sq_shadow    / (double)shadow_count))    : preset->target_sd;
   const float std_dev_highlight = (highlight_count > 0) ? sqrtf((float)(sum_sq_highlight / (double)highlight_count)) : preset->target_sd;
 
-  /* 2.1 Master contrast. Parameter range: [0.25,4.25], default 2.25. The
+  /* 2.1 Master contrast. Parameter range: [0.25,4.125], default 2.0. The
      constants come from the chosen preset (see st_auto_presets[]):
      target_sd sets which scene spread receives the module's default
      contrast, gain scales the whole thing toward soft (< 1.0) without
      distorting the curve shape. */
   const float contrast_factor =
-    preset->gain * 2.25f * (preset->target_sd / fmaxf(std_dev, 0.4f));
+    preset->gain * 2.0f * (preset->target_sd / fmaxf(std_dev, 0.4f));
   params->contrast = fminf(fmaxf(contrast_factor, preset->contrast_min), preset->contrast_max);
 
   /* 2.2 Toe/Shoulder -- asymmetric, computed separately from the spread
@@ -3196,7 +3196,7 @@ void init_presets(dt_iop_module_so_t *self)
 
   dt_iop_3dcf_params_t p;
   memset(&p, 0, sizeof(p));
-  p.contrast = 2.25f;
+  p.contrast =2.0f;
   p.peak_luminance = 0.0f;
   p.input_exposure = 0.0f;
   p.gamma = 0.0f;
