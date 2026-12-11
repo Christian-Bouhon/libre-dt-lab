@@ -11,6 +11,17 @@
 - Auto-refine is only offered with the preview image. When enabled, a second
   diagnosis runs on the provisional render and corrects only the remaining
   issues; if nothing remains or the pass fails, the first plan is kept.
+- Tonal corrections now follow the tone & texture preference: Tone & Texture,
+  Tone Equalizer, or the active module with Tone & Texture as fallback. The
+  Tone & Texture path can move the pivot and the CSF adaptation, kept between
+  40% and 60%.
+- Shadow lifting is measured on a central subject mask, so a bright studio
+  background no longer hides crushed subject shadows in the global
+  percentiles. A confident vision diagnosis reinforces the mask when it covers
+  little of the frame.
+- High-contrast renders now reduce the active tone mapper's own contrast and
+  the tone engine's correction, each by half, instead of stacking another
+  contrast increase on top.
 - The lighttable per-image batch and group pre-processing now use the same
   vision diagnosis and mapper when the preview is on. Both apply the auto
   3DCF/AGX settings per image, tag and label applied images, and can refine

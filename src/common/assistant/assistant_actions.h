@@ -65,6 +65,9 @@ gboolean dt_assistant_module_float_for_dev(struct dt_develop_t *dev,
                                            const char *operation,
                                            const char *param,
                                            float *value);
+// the tonal engine selected by the tone & texture preference. Automatic uses
+// the active module and falls back to Tone & Texture.
+const char *dt_assistant_tone_engine_for_dev(struct dt_develop_t *dev);
 
 dt_assistant_plan_t *dt_assistant_plan_parse(const char *json, char **error);
 guint dt_assistant_plan_sanitize(dt_assistant_plan_t *plan, char **error);

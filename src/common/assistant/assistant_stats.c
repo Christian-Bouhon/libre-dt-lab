@@ -150,6 +150,14 @@ char *dt_assistant_stats_from_pixels(const float *pixels,
   double sum_sat = 0.0;
   uint32_t clip_low = 0, clip_high = 0;
   uint32_t chan_low[3] = { 0, 0, 0 }, chan_high[3] = { 0, 0, 0 };
+  uint32_t border_luma_hist[256] = { 0 };
+  uint32_t border_count = 0;
+  const int border_x = MAX(1, width / 20);
+  const int border_y = MAX(1, height / 20);
+  const int center_x0 = width * 15 / 100;
+  const int center_x1 = width * 85 / 100;
+  const int center_y0 = height * 15 / 100;
+  const int center_y1 = height * 85 / 100;
 
   for(uint32_t i = 0; i < total; i++)
   {
@@ -180,6 +188,53 @@ char *dt_assistant_stats_from_pixels(const float *pixels,
     hist[CLAMP(bin, 0, 255)]++;
     const int sat_bin = (int)(CLAMP(saturation, 0.0f, 1.0f) * 255.0f + 0.5f);
     sat_hist[CLAMP(sat_bin, 0, 255)]++;
+
+    const int x = (int)(i % (uint32_t)width);
+    const int y = (int)(i / (uint32_t)width);
+    if(x < border_x || x >= width - border_x || y < border_y
+       || y >= height - border_y)
+    {
+      border_luma_hist[CLAMP(bin, 0, 255)]++;
+      border_count++;
+    }
+  }
+
+  // the subject mask keeps the central area below a bright background. It is
+  // only used for shadows, so dropping bright subject areas is harmless. A
+  // dark border (low-key scene) must not hide the subject's own shadows, so
+  // the threshold is only raised when the border is objectively bright.
+  float background_threshold = 0.88f;
+  if(border_count > 0)
+  {
+    const float border_p50
+      = _percentile(border_luma_hist, border_count, 0.50f);
+    if(border_p50 > 0.55f)
+      background_threshold = fmaxf(0.70f, border_p50 - 0.06f);
+  }
+
+  uint32_t subject_hist[256] = { 0 };
+  uint32_t subject_count = 0;
+  uint32_t subject_clip_low = 0, subject_clip_high = 0;
+  for(int y = center_y0; y < center_y1; y++)
+  {
+    for(int x = center_x0; x < center_x1; x++)
+    {
+      const float *p = pixels + ((size_t)y * (size_t)width + (size_t)x) * 4;
+      float linear_srgb[3];
+      dt_assistant_rec2020_to_linear_srgb(p, linear_srgb);
+      float rgb[3];
+      for(int c = 0; c < 3; c++) rgb[c] = _linear_to_srgb(linear_srgb[c]);
+      const float luma
+        = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+      const float clamped = CLAMP(luma, 0.0f, 1.0f);
+      if(clamped >= background_threshold) continue;
+
+      const int bin = (int)(clamped * 255.0f + 0.5f);
+      subject_hist[CLAMP(bin, 0, 255)]++;
+      subject_count++;
+      if(clamped <= 0.005f) subject_clip_low++;
+      if(clamped >= 0.995f) subject_clip_high++;
+    }
   }
 
   const float mean = (float)(sum_luma / (double)total);
@@ -199,6 +254,23 @@ char *dt_assistant_stats_from_pixels(const float *pixels,
   const float sat_p95 = _percentile(sat_hist, total, 0.95f);
   const float color_cast_rb = mean_r - mean_b;
   const float color_cast_rg = mean_r - mean_g;
+
+  const float subject_pct = 100.0f * (float)subject_count / (float)total;
+  float subject_p10 = 0.0f, subject_p25 = 0.0f, subject_p50 = 0.0f;
+  float subject_p90 = 0.0f, subject_spread = 0.0f;
+  float subject_clip_low_pct = 0.0f, subject_clip_high_pct = 0.0f;
+  if(subject_count > 0)
+  {
+    subject_p10 = _percentile(subject_hist, subject_count, 0.10f);
+    subject_p25 = _percentile(subject_hist, subject_count, 0.25f);
+    subject_p50 = _percentile(subject_hist, subject_count, 0.50f);
+    subject_p90 = _percentile(subject_hist, subject_count, 0.90f);
+    subject_spread = subject_p90 - subject_p10;
+    subject_clip_low_pct
+      = 100.0f * (float)subject_clip_low / (float)subject_count;
+    subject_clip_high_pct
+      = 100.0f * (float)subject_clip_high / (float)subject_count;
+  }
 
   const float clip_low_pct = 100.0f * (float)clip_low / (float)total;
   const float clip_high_pct = 100.0f * (float)clip_high / (float)total;
@@ -243,6 +315,23 @@ char *dt_assistant_stats_from_pixels(const float *pixels,
   json_builder_add_double_value(builder, clip_low_pct);
   json_builder_set_member_name(builder, "clip_high_pct");
   json_builder_add_double_value(builder, clip_high_pct);
+
+  json_builder_set_member_name(builder, "subject_pct");
+  json_builder_add_double_value(builder, subject_pct);
+  json_builder_set_member_name(builder, "subject_p10");
+  json_builder_add_double_value(builder, subject_p10);
+  json_builder_set_member_name(builder, "subject_p25");
+  json_builder_add_double_value(builder, subject_p25);
+  json_builder_set_member_name(builder, "subject_p50");
+  json_builder_add_double_value(builder, subject_p50);
+  json_builder_set_member_name(builder, "subject_p90");
+  json_builder_add_double_value(builder, subject_p90);
+  json_builder_set_member_name(builder, "subject_contrast_spread");
+  json_builder_add_double_value(builder, subject_spread);
+  json_builder_set_member_name(builder, "subject_clip_low_pct");
+  json_builder_add_double_value(builder, subject_clip_low_pct);
+  json_builder_set_member_name(builder, "subject_clip_high_pct");
+  json_builder_add_double_value(builder, subject_clip_high_pct);
 
   json_builder_set_member_name(builder, "channel_clip");
   json_builder_begin_object(builder);
@@ -291,6 +380,14 @@ char *dt_assistant_stats_from_pixels(const float *pixels,
                                  "positive exposure bias skipped because highlights are clipping");
   if(clip_low_pct > 1.0f || p5 < 0.02f)
     json_builder_add_string_value(builder, "shadows are crushed; lift shadows");
+  if(subject_count > 0
+     && (subject_p10 < 0.08f || subject_clip_low_pct > 2.0f)
+     && !(clip_low_pct > 1.0f || p5 < 0.02f))
+    json_builder_add_string_value(
+      builder, "subject shadows are crushed; lift shadows");
+  if(subject_pct < 5.0f)
+    json_builder_add_string_value(
+      builder, "the subject mask covers little of the frame; rely on the scene diagnosis for shadows");
   if(p50 < 0.12f)
     json_builder_add_string_value(builder, "image is dark; increase exposure");
   if(p50 > 0.35f)

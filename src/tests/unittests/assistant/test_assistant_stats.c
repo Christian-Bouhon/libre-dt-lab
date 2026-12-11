@@ -216,6 +216,40 @@ static void test_dark_image_stats(void **state)
   _stats_free(stats);
 }
 
+static void test_subject_shadow_stats(void **state)
+{
+  (void)state;
+  const int width = 20;
+  const int height = 20;
+  float *pixels = _uniform_pixels(1.0f, 1.0f, 1.0f, width, height);
+
+  // a small dark subject inside a white studio background: 9 dark pixels and
+  // 16 midtone pixels, all in the central 15-85% box. The dark area is below
+  // 5% of the frame, so the global p5 stays in the midtones while the subject
+  // mask still sees the crushed shadows.
+  for(int y = 9; y <= 11; y++)
+    for(int x = 9; x <= 11; x++)
+      for(int c = 0; c < 3; c++)
+        pixels[((size_t)y * width + x) * 4 + c] = 0.002f;
+
+  for(int y = 8; y <= 12; y++)
+    for(int x = 8; x <= 12; x++)
+    {
+      if(y >= 9 && y <= 11 && x >= 9 && x <= 11) continue;
+      for(int c = 0; c < 3; c++)
+        pixels[((size_t)y * width + x) * 4 + c] = 0.3f;
+    }
+
+  const stats_json_t stats = _stats_from_pixels(pixels, width, height, 0.0f);
+  g_free(pixels);
+
+  assert_true(json_object_get_double_member(stats.object, "subject_pct") > 5.0);
+  assert_true(json_object_get_double_member(stats.object, "subject_p10") < 0.08);
+  assert_true(json_object_get_double_member(stats.object, "luma_p5") > 0.02);
+  assert_true(_hints_contain(stats.object, "subject shadows are crushed"));
+  _stats_free(stats);
+}
+
 static void test_exposure_fields(void **state)
 {
   (void)state;
@@ -245,6 +279,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_highlight_clipping_stats),
     cmocka_unit_test(test_positive_bias_skipped_on_clipping),
     cmocka_unit_test(test_dark_image_stats),
+    cmocka_unit_test(test_subject_shadow_stats),
     cmocka_unit_test(test_exposure_fields),
   };
 

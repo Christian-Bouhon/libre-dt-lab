@@ -78,8 +78,18 @@ DEFINE_FAKE_OP(toneequal);
 DEFINE_FAKE_OP(contrast);
 DEFINE_FAKE_OP(colorbalancergb);
 
+static fake_op_t _fake_3dcf = {
+  .so = { .op = "3dcf", .get_f = _fake_get_f, .have_introspection = TRUE },
+  .module = { .so = &_fake_3dcf.so, .op = "3dcf", .enabled = TRUE,
+              .params = &_fake_3dcf.value,
+              .default_params = &_fake_3dcf.value,
+              .params_size = sizeof(float) },
+  .value = 0.0f
+};
+
 static fake_op_t *_fake_ops[] = {
   &_fake_exposure, &_fake_toneequal, &_fake_contrast, &_fake_colorbalancergb,
+  &_fake_3dcf,
 };
 
 static int _setup(void **state)
@@ -103,13 +113,14 @@ static int _setup(void **state)
     darktable.iop = g_list_append(darktable.iop, &_fake_ops[i]->so);
     _dev.iop = g_list_append(_dev.iop, &_fake_ops[i]->module);
     _fake_ops[i]->value = 0.0f;
+    _fake_ops[i]->module.enabled = TRUE;
   }
 
   darktable.datadir = g_strdup(DT_ASSISTANT_TEST_DATA_DIR);
   dt_conf_set_string("plugins/assistant/tone_mapper", "");
   dt_conf_set_string("plugins/darkroom/workflow", "");
   dt_conf_set_string("plugins/assistant/modules", "");
-  dt_conf_set_string("plugins/assistant/tone_texture", "");
+  dt_conf_set_string("plugins/assistant/tone_texture", "auto");
   return 0;
 }
 
@@ -186,6 +197,7 @@ static void test_exposure(void **state)
 static void test_highlight_recovery(void **state)
 {
   (void)state;
+  dt_conf_set_string("plugins/assistant/tone_texture", "toneequal");
   const char *stats
     = "{\"suggested_exposure_ev\":0.0,\"clip_high_pct\":2.0,"
       "\"luma_p5\":0.1,\"luma_p95\":1.0,\"contrast_spread\":0.5,"
@@ -198,6 +210,144 @@ static void test_highlight_recovery(void **state)
   assert_true(value < 0.0);
   assert_true(_find_change(json, "toneequal", "whites", &value));
   assert_true(value < 0.0);
+  g_free(json);
+}
+
+static void test_highlight_recovery_contrast(void **state)
+{
+  (void)state;
+  dt_conf_set_string("plugins/assistant/tone_texture", "contrast");
+  const char *stats
+    = "{\"suggested_exposure_ev\":0.0,\"clip_high_pct\":2.0,"
+      "\"luma_p5\":0.1,\"luma_p95\":1.0,\"contrast_spread\":0.5,"
+      "\"saturation_p50\":0.2,\"saturation_p95\":0.35}";
+  char *json = dt_assistant_candidates_json_for_dev(&_dev, stats, 0, NULL);
+  assert_non_null(json);
+
+  double value = 0.0;
+  assert_true(_find_change(json, "contrast", "gain_highlights", &value));
+  assert_true(value < 0.0);
+  assert_false(_find_change(json, "toneequal", "highlights", NULL));
+  g_free(json);
+}
+
+static void test_subject_shadow_lift(void **state)
+{
+  (void)state;
+  dt_conf_set_string("plugins/assistant/tone_texture", "contrast");
+  _fake_contrast.value = 0.5f;
+  // the bright studio background keeps the global p5 high; only the central
+  // subject mask sees the crushed shadows.
+  const char *stats
+    = "{\"suggested_exposure_ev\":0.0,\"clip_high_pct\":0.0,"
+      "\"clip_low_pct\":0.0,\"luma_p5\":0.30,\"luma_p50\":0.70,"
+      "\"luma_p95\":0.98,\"contrast_spread\":0.68,"
+      "\"subject_p10\":0.05,\"subject_contrast_spread\":0.45,"
+      "\"subject_clip_low_pct\":0.0,\"subject_pct\":20.0,"
+      "\"saturation_p50\":0.2,\"saturation_p95\":0.35}";
+  char *json = dt_assistant_candidates_json_for_dev(&_dev, stats, 0, NULL);
+  assert_non_null(json);
+
+  double value = 0.0;
+  assert_true(_find_change(json, "contrast", "gain_shadows", &value));
+  assert_true(value > 0.0);
+  assert_true(_find_change(json, "contrast", "csf_adaptation", &value));
+  assert_true(value >= 0.4 - 1e-5 && value <= 0.6 + 1e-5);
+  g_free(json);
+}
+
+static void test_subject_shadow_lift_toneequal(void **state)
+{
+  (void)state;
+  dt_conf_set_string("plugins/assistant/tone_texture", "toneequal");
+  const char *stats
+    = "{\"suggested_exposure_ev\":0.0,\"clip_high_pct\":0.0,"
+      "\"clip_low_pct\":0.0,\"luma_p5\":0.30,\"luma_p50\":0.70,"
+      "\"luma_p95\":0.98,\"contrast_spread\":0.68,"
+      "\"subject_p10\":0.05,\"subject_contrast_spread\":0.45,"
+      "\"subject_clip_low_pct\":0.0,\"subject_pct\":20.0,"
+      "\"saturation_p50\":0.2,\"saturation_p95\":0.35}";
+  char *json = dt_assistant_candidates_json_for_dev(&_dev, stats, 0, NULL);
+  assert_non_null(json);
+
+  double value = 0.0;
+  assert_true(_find_change(json, "toneequal", "deep_blacks", &value));
+  assert_true(value > 0.0);
+  assert_true(_find_change(json, "toneequal", "shadows", &value));
+  assert_true(value > 0.0);
+  assert_false(_find_change(json, "contrast", "gain_shadows", NULL));
+  g_free(json);
+}
+
+static void test_subject_shadow_fallback_to_diagnosis(void **state)
+{
+  (void)state;
+  dt_conf_set_string("plugins/assistant/tone_texture", "contrast");
+  // the central mask covers too little to be trusted; a confident diagnosis
+  // still lifts the shadows.
+  const char *stats
+    = "{\"suggested_exposure_ev\":0.0,\"clip_high_pct\":0.0,"
+      "\"clip_low_pct\":0.0,\"luma_p5\":0.30,\"luma_p50\":0.70,"
+      "\"luma_p95\":0.98,\"contrast_spread\":0.68,"
+      "\"subject_p10\":0.20,\"subject_contrast_spread\":0.30,"
+      "\"subject_clip_low_pct\":0.0,\"subject_pct\":1.0,"
+      "\"saturation_p50\":0.2,\"saturation_p95\":0.35}";
+  dt_assistant_diagnosis_t *diagnosis = dt_assistant_diagnosis_parse(
+    "{\"look\":\"natural\",\"confidence\":0.9,"
+    "\"issues\":[\"crushed_shadows\"]}", NULL);
+  assert_non_null(diagnosis);
+
+  char *json = dt_assistant_candidates_json_for_dev_with_diagnosis(
+    &_dev, stats, diagnosis, 0, NULL);
+  assert_non_null(json);
+
+  double value = 0.0;
+  assert_true(_find_change(json, "contrast", "gain_shadows", &value));
+  assert_true(value > 0.0);
+  g_free(json);
+  dt_assistant_diagnosis_free(diagnosis);
+}
+
+static void test_contrast_coordination_3dcf(void **state)
+{
+  (void)state;
+  dt_conf_set_string("plugins/assistant/tone_texture", "contrast");
+  const char *stats
+    = "{\"suggested_exposure_ev\":0.0,\"clip_high_pct\":0.0,"
+      "\"clip_low_pct\":0.0,\"luma_p5\":0.05,\"luma_p50\":0.5,"
+      "\"luma_p95\":1.0,\"contrast_spread\":0.95,"
+      "\"subject_p10\":0.10,\"subject_contrast_spread\":0.60,"
+      "\"subject_clip_low_pct\":0.0,\"subject_pct\":30.0,"
+      "\"saturation_p50\":0.2,\"saturation_p95\":0.35}";
+  char *json = dt_assistant_candidates_json_for_dev(&_dev, stats, 0, NULL);
+  assert_non_null(json);
+
+  double mapper = 0.0;
+  double engine = 0.0;
+  assert_true(_find_change(json, "3dcf", "contrast", &mapper));
+  assert_true(_find_change(json, "contrast", "global_scale", &engine));
+  assert_true(mapper < 0.0);
+  assert_true(engine < 0.0);
+  // each carries half of the correction instead of stacking a full one.
+  assert_true(fabs(mapper - (-0.1)) < 1e-5);
+  assert_true(fabs(engine - (-0.1)) < 1e-5);
+  g_free(json);
+}
+
+static void test_auto_follows_active_toneequal(void **state)
+{
+  (void)state;
+  _fake_contrast.module.enabled = FALSE;
+  dt_conf_set_string("plugins/assistant/tone_texture", "auto");
+  const char *stats
+    = "{\"suggested_exposure_ev\":0.0,\"clip_high_pct\":2.0,"
+      "\"luma_p5\":0.1,\"luma_p95\":1.0,\"contrast_spread\":0.5,"
+      "\"saturation_p50\":0.2,\"saturation_p95\":0.35}";
+  char *json = dt_assistant_candidates_json_for_dev(&_dev, stats, 0, NULL);
+  assert_non_null(json);
+
+  assert_true(_find_change(json, "toneequal", "highlights", NULL));
+  assert_false(_find_change(json, "contrast", "gain_highlights", NULL));
   g_free(json);
 }
 
@@ -286,6 +436,18 @@ int main(int argc, char *argv[])
   const struct CMUnitTest tests[] = {
     cmocka_unit_test_setup_teardown(test_exposure, _setup, _teardown),
     cmocka_unit_test_setup_teardown(test_highlight_recovery, _setup, _teardown),
+    cmocka_unit_test_setup_teardown(test_highlight_recovery_contrast, _setup,
+                                    _teardown),
+    cmocka_unit_test_setup_teardown(test_subject_shadow_lift, _setup,
+                                    _teardown),
+    cmocka_unit_test_setup_teardown(test_subject_shadow_lift_toneequal, _setup,
+                                    _teardown),
+    cmocka_unit_test_setup_teardown(test_subject_shadow_fallback_to_diagnosis,
+                                    _setup, _teardown),
+    cmocka_unit_test_setup_teardown(test_contrast_coordination_3dcf, _setup,
+                                    _teardown),
+    cmocka_unit_test_setup_teardown(test_auto_follows_active_toneequal, _setup,
+                                    _teardown),
     cmocka_unit_test_setup_teardown(test_intent_scope, _setup, _teardown),
     cmocka_unit_test_setup_teardown(test_invalid_stats, _setup, _teardown),
     cmocka_unit_test_setup_teardown(test_diagnosis_mapper, _setup, _teardown),

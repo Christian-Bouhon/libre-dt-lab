@@ -30,6 +30,46 @@
 
 #define CANDIDATE_MAX_CHANGES 5
 
+static gboolean _module_enabled_for_dev(dt_develop_t *dev, const char *operation)
+{
+  if(!dev || !operation) return FALSE;
+  for(GList *l = dev->iop; l; l = g_list_next(l))
+  {
+    dt_iop_module_t *module = l->data;
+    if(module && module->enabled && !g_strcmp0(module->op, operation))
+      return TRUE;
+  }
+  return FALSE;
+}
+
+// the active tone mapper owns part of the contrast. When it is already hard,
+// reducing its own contrast avoids pushing more work onto the tone engine.
+static const char *_tone_mapper_contrast_for_dev(dt_develop_t *dev,
+                                                 const char **param)
+{
+  static const struct
+  {
+    const char *operation;
+    const char *parameter;
+  } mappers[] = {
+    { "3dcf", "contrast" },
+    { "agx", "curve_contrast_around_pivot" },
+    { "filmicrgb", "contrast" },
+    { "sigmoid", "middle_grey_contrast" },
+  };
+
+  for(guint i = 0; i < G_N_ELEMENTS(mappers); i++)
+  {
+    if(_module_enabled_for_dev(dev, mappers[i].operation)
+       && dt_assistant_catalog_is_allowed(mappers[i].operation))
+    {
+      if(param) *param = mappers[i].parameter;
+      return mappers[i].operation;
+    }
+  }
+  return NULL;
+}
+
 static gboolean _stats_double(JsonObject *object, const char *key, double *out)
 {
   if(!object || !key || !out) return FALSE;
@@ -98,6 +138,18 @@ static gboolean _add_change(JsonBuilder *builder,
   float proposed = current + delta;
   proposed = CLAMP(proposed, current - info->max_delta,
                    current + info->max_delta);
+  // the tone engine's CSF adaptation is only useful in a narrow band: below
+  // 40% it barely protects the midtones, above 60% it flattens the response.
+  if(!g_strcmp0(operation, "contrast")
+     && !g_strcmp0(param, "csf_adaptation"))
+  {
+    proposed = CLAMP(proposed, 0.4f, 0.6f);
+    // do not reverse a change only to pull an existing out-of-band value back:
+    // when the user already sits above or below the band, leave it alone.
+    if((current < 0.4f && proposed < current)
+       || (current > 0.6f && proposed > current))
+      return FALSE;
+  }
   if(!isfinite(proposed) || fabsf(proposed - current) < 1e-4f) return FALSE;
 
   char *key = g_strdup_printf("%s.%s", operation, param);
@@ -126,9 +178,8 @@ static void _add_diagnosis(JsonBuilder *builder,
                            const dt_assistant_diagnosis_t *diagnosis,
                            const gboolean refine,
                            const double spread,
-                           const double p5,
                            const double p50,
-                           const double clip_high)
+                           const gboolean contrasty)
 {
   if(!diagnosis) return;
 
@@ -177,10 +228,14 @@ static void _add_diagnosis(JsonBuilder *builder,
   }
 
   if(dt_assistant_diagnosis_has_issue(diagnosis, "flat_contrast")
-     && spread < 0.75)
+     && spread < 0.75 && !contrasty)
     contrast += 0.15f;
   if(dt_assistant_diagnosis_has_issue(diagnosis, "muted_colors"))
     saturation += 0.10f;
+
+  // a look that adds contrast on an already hard render only makes the tone
+  // mapper's work worse. Keep the saturation part and drop the contrast part.
+  if(contrasty && contrast > 0.0f) contrast = 0.0f;
 
   if(fabsf(contrast) > 1e-4f)
     _add_change(builder, dev, seen, intent, "contrast", "global_scale",
@@ -190,14 +245,6 @@ static void _add_diagnosis(JsonBuilder *builder,
                 "saturation_global", saturation * scale,
                 _("scene diagnosis"));
 
-  if(dt_assistant_diagnosis_has_issue(diagnosis, "clipped_highlights")
-     && clip_high > 0.2)
-    _add_change(builder, dev, seen, intent, "toneequal", "highlights",
-                -0.2f * scale, _("scene diagnosis"));
-  if(dt_assistant_diagnosis_has_issue(diagnosis, "crushed_shadows")
-     && p5 < 0.1)
-    _add_change(builder, dev, seen, intent, "toneequal", "shadows",
-                0.2f * scale, _("scene diagnosis"));
   if(dt_assistant_diagnosis_has_issue(diagnosis, "overexposed")
      && p50 > 0.35)
     _add_change(builder, dev, seen, intent, "exposure", "exposure",
@@ -224,6 +271,10 @@ static char *_build(dt_develop_t *dev,
   double sat_p50 = 0.0;
   double sat_p95 = 0.0;
   double suggested_ev = 0.0;
+  double subject_p10 = 0.0;
+  double subject_spread = 0.0;
+  double subject_clip_low = 0.0;
+  double subject_pct = 0.0;
 
   _stats_double(stats, "luma_p5", &p5);
   _stats_double(stats, "luma_p50", &p50);
@@ -235,6 +286,14 @@ static char *_build(dt_develop_t *dev,
   _stats_double(stats, "saturation_p95", &sat_p95);
   const gboolean has_ev
     = _stats_double(stats, "suggested_exposure_ev", &suggested_ev);
+  const gboolean has_subject
+    = _stats_double(stats, "subject_p10", &subject_p10);
+  _stats_double(stats, "subject_contrast_spread", &subject_spread);
+  _stats_double(stats, "subject_clip_low_pct", &subject_clip_low);
+  _stats_double(stats, "subject_pct", &subject_pct);
+  // the central subject mask can be too small to trust: a distant subject or
+  // a mostly empty central crop then falls back to the scene diagnosis.
+  const gboolean subject_reliable = has_subject && subject_pct >= 5.0;
 
   JsonBuilder *builder = json_builder_new();
   json_builder_begin_object(builder);
@@ -263,12 +322,17 @@ static char *_build(dt_develop_t *dev,
     }
   }
 
-  const gboolean toneequal = dt_assistant_catalog_is_allowed("toneequal");
-  char *tone_texture = dt_conf_get_string(DT_ASSISTANT_CONF_TONE_TEXTURE);
-  const gboolean prefer_contrast = !g_strcmp0(tone_texture, "contrast");
-  g_free(tone_texture);
-  const gboolean use_toneequal = toneequal && !prefer_contrast;
-  const gboolean use_contrast_gains = !use_toneequal;
+  const char *tone_module = dt_assistant_tone_engine_for_dev(dev);
+  const gboolean use_toneequal = !g_strcmp0(tone_module, "toneequal");
+  const gboolean use_contrast_gains = !g_strcmp0(tone_module, "contrast");
+
+  const gboolean diagnosis_hard
+    = diagnosis && !g_strcmp0(diagnosis->light_contrast, "hard")
+      && (spread >= 0.55 || (subject_reliable && subject_spread >= 0.55));
+  const gboolean contrasty
+    = spread > 0.85
+      || (subject_reliable && subject_spread > 0.90 && spread > 0.50)
+      || diagnosis_hard;
 
   if(clip_high > 0.5 || p95 > 0.99)
   {
@@ -286,37 +350,117 @@ static char *_build(dt_develop_t *dev,
                     -0.2f, _("highlights are clipping"));
     }
   }
-
-  if(clip_low > 1.0 || p5 < 0.02)
+  else if(diagnosis
+          && dt_assistant_diagnosis_has_issue(diagnosis, "clipped_highlights")
+          && clip_high > 0.2)
   {
-    if(exposure_delta < 0.3f)
+    const float scale
+      = (diagnosis->confidence < 0.4f || refine) ? 0.5f : 1.0f;
+    if(use_toneequal)
     {
-      if(use_toneequal)
+      _add_change(builder, dev, seen, intent, "toneequal", "highlights",
+                  -0.2f * scale, _("scene diagnosis"));
+      _add_change(builder, dev, seen, intent, "toneequal", "whites",
+                  -0.1f * scale, _("scene diagnosis"));
+    }
+    else if(use_contrast_gains)
+      _add_change(builder, dev, seen, intent, "contrast", "gain_highlights",
+                  -0.15f * scale, _("scene diagnosis"));
+  }
+
+  // the global percentiles are dominated by a bright studio background, so the
+  // shadow decision starts from the central subject mask and takes the scene
+  // diagnosis as reinforcement when the mask is small or the subject is not
+  // measurably crushed.
+  float shadow_lift = 0.0f;
+  if(subject_reliable)
+  {
+    if(subject_p10 < 0.08 || subject_clip_low > 2.0)
+      shadow_lift = 1.0f;
+    else if(subject_p10 < 0.12)
+      shadow_lift = 0.5f;
+  }
+  const float diagnosis_scale
+    = (diagnosis && diagnosis->confidence < 0.4f) || refine ? 0.5f : 1.0f;
+  if(diagnosis
+     && dt_assistant_diagnosis_has_issue(diagnosis, "crushed_shadows"))
+  {
+    if(subject_reliable)
+    {
+      if(shadow_lift > 0.0f)
+        shadow_lift = fmaxf(shadow_lift, 0.5f * diagnosis_scale);
+      else if(diagnosis->confidence > 0.7f)
+        shadow_lift = 0.5f * diagnosis_scale;
+    }
+    else
+      shadow_lift = fmaxf(shadow_lift, 0.5f * diagnosis_scale);
+  }
+  if(shadow_lift == 0.0f && !subject_reliable
+     && (clip_low > 1.0 || p5 < 0.02))
+    shadow_lift = 0.5f;
+
+  if(shadow_lift > 0.0f && exposure_delta < 0.3f)
+  {
+    const char *reason = subject_reliable ? _("subject shadows are crushed")
+                                          : _("shadows are crushed");
+    if(use_toneequal)
+    {
+      _add_change(builder, dev, seen, intent, "toneequal", "deep_blacks",
+                  0.25f * shadow_lift, reason);
+      _add_change(builder, dev, seen, intent, "toneequal", "shadows",
+                  0.2f * shadow_lift, reason);
+    }
+    else if(use_contrast_gains)
+    {
+      _add_change(builder, dev, seen, intent, "contrast", "gain_shadows",
+                  0.2f * shadow_lift, reason);
+      float csf = 0.5f;
+      if(dt_assistant_module_float_for_dev(dev, "contrast", "csf_adaptation",
+                                           &csf))
       {
-        _add_change(builder, dev, seen, intent, "toneequal", "deep_blacks",
-                    0.25f, _("shadows are crushed"));
-        _add_change(builder, dev, seen, intent, "toneequal", "shadows",
-                    0.2f, _("shadows are crushed"));
+        const float delta = CLAMP(0.6f - csf, 0.0f, 0.1f * shadow_lift);
+        if(delta > 1e-4f)
+          _add_change(builder, dev, seen, intent, "contrast", "csf_adaptation",
+                      delta, _("protect the midtones while lifting shadows"));
       }
-      else if(use_contrast_gains)
-        _add_change(builder, dev, seen, intent, "contrast", "gain_shadows",
-                    0.2f, _("shadows are crushed"));
     }
   }
 
-  _add_diagnosis(builder, dev, seen, intent, diagnosis, refine, spread, p5,
-                 p50, clip_high);
+  // an already hard render gets a small reduction on the active tone mapper
+  // and the tone engine, each carrying half of the correction so the two do
+  // not stack into a flat result.
+  if(contrasty)
+  {
+    const char *mapper_param = NULL;
+    const char *mapper_op = _tone_mapper_contrast_for_dev(dev, &mapper_param);
+    const gboolean split = mapper_op && tone_module;
+    if(mapper_op)
+      _add_change(builder, dev, seen, intent, mapper_op, mapper_param,
+                  split ? -0.1f : -0.15f,
+                  _("the render is already contrasty"));
+    if(use_contrast_gains)
+      _add_change(builder, dev, seen, intent, "contrast", "global_scale",
+                  split ? -0.1f : -0.15f,
+                  _("the render is already contrasty"));
+    else if(use_toneequal)
+    {
+      _add_change(builder, dev, seen, intent, "toneequal", "highlights",
+                  -0.1f, _("the render is already contrasty"));
+      _add_change(builder, dev, seen, intent, "toneequal", "shadows",
+                  0.1f, _("the render is already contrasty"));
+    }
+  }
 
-  if(spread > 0.0 && spread < 0.45)
+  _add_diagnosis(builder, dev, seen, intent, diagnosis, refine, spread, p50,
+                 contrasty);
+
+  if(!contrasty && spread > 0.0 && spread < 0.45)
   {
     if(!_add_change(builder, dev, seen, intent, "contrast", "global_scale",
                     0.15f, _("the image has low contrast")))
       _add_change(builder, dev, seen, intent, "colorbalancergb", "contrast",
                   0.1f, _("the image has low contrast"));
   }
-  else if(spread > 0.85)
-    _add_change(builder, dev, seen, intent, "contrast", "global_scale",
-                -0.15f, _("the image has high contrast"));
 
   if(sat_p50 > 0.0 && sat_p50 < 0.08)
   {

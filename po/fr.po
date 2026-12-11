@@ -45107,8 +45107,8 @@ msgid "Batch running…"
 msgstr "Lot en cours…"
 
 #: src/libs/ai_assistant.c:445
-msgid "Select images and use Autoapply selection."
-msgstr "Sélectionnez des images et utilisez « Application automatique à la sélection »."
+msgid "Select images and use Batch pre-processing."
+msgstr "Sélectionnez des images et utilisez « Prétraitement par Lot »."
 
 #: src/libs/ai_assistant.c:450 src/libs/ai_assistant.c:2076
 msgid "Analyzing…"
@@ -45503,8 +45503,8 @@ msgid "Use AGX's pivot target output picker: set the pivot from the sampled or w
 msgstr "Utilise le sélecteur de sortie cible du pivot d’AGX : règle le pivot à partir de la luminance moyenne échantillonnée ou de l’image entière et ajuste sa sortie en conséquence, sans étape séparée d’exposition relative du pivot. Dans le lot de la table lumineuse, il s’exécute sur chaque image sélectionnée où AGX est activé."
 
 #: src/libs/ai_assistant.c:2943
-msgid "Autoapply selection"
-msgstr "Application automatique à la sélection"
+msgid "Batch pre-processing"
+msgstr "Prétraitement par Lot"
 
 #: src/libs/ai_assistant.c:2951
 #: src/libs/ai_assistant.c:2952
@@ -45523,8 +45523,8 @@ msgstr "nombre maximal d’images sélectionnées traitées par un lot de la tab
 msgid "%u images selected; only the first %u will be processed."
 msgstr "%u images sélectionnées ; seules les %u premières seront traitées."
 
-msgid "Analyze and autoapply the current lighttable selection. The maximum number of images per batch is set in Preferences > Assistant."
-msgstr "Analyse et applique automatiquement la sélection actuelle de la table lumineuse. Le nombre maximal d’images par lot se règle dans Préférences > Assistant."
+msgid "Pre-process the current lighttable selection. The maximum number of images per batch is set in Preferences > Assistant."
+msgstr "Prétraite la sélection actuelle de la table lumineuse. Le nombre maximal d’images par lot se règle dans Préférences > Assistant."
 
 msgid "Stop the running batch. The image being processed finishes, then the remaining images are skipped; applied images stay revertable."
 msgstr "Arrête le lot en cours. L’image en cours de traitement se termine, puis les images restantes sont ignorées ; les images déjà appliquées restent annulables."
@@ -46029,6 +46029,18 @@ msgstr "les hautes lumières sont saturées"
 #: src/common/assistant/assistant_candidates.c
 msgid "shadows are crushed"
 msgstr "les ombres sont bouchées"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "subject shadows are crushed"
+msgstr "les ombres du sujet sont bouchées"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "protect the midtones while lifting shadows"
+msgstr "protéger les tons moyens pendant le débouchage des ombres"
+
+#: src/common/assistant/assistant_candidates.c
+msgid "the render is already contrasty"
+msgstr "le rendu est déjà très contrasté"
 
 #: src/common/assistant/assistant_candidates.c
 msgid "the image has low contrast"

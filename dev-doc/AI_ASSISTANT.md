@@ -195,6 +195,31 @@ issues with the image statistics, ignores a diagnosis that contradicts the
 statistics (for example "flat" on a high-contrast image), and emits at most
 five bounded changes.
 
+For tonal work, the mapper follows the **tone & texture preference**:
+highlights, shadows and global contrast use Tone & Texture (`contrast`) or
+Tone Equalizer (`toneequal`), never both for the same correction. The Tone &
+Texture path can move `pivot_percentile` and `csf_adaptation`; CSF is kept
+between 40% and 60% because outside that band it either barely protects the
+midtones or flattens the response.
+
+Shadows are measured on a **subject mask**, not on the whole frame. The mask
+keeps the central 15-85% box below the bright background level, estimated from
+the image border, so a white studio background no longer hides crushed subject
+shadows in the global percentiles. A 10th percentile below 0.08, or more than
+2% of subject pixels at the black point, triggers a full lift; a 10th
+percentile below 0.12 triggers half a lift. When the mask covers less than 5%
+of the frame, the mapper falls back to a confident `crushed_shadows` diagnosis,
+and a diagnosis that contradicts a reliable mask needs high confidence before
+it is used. A global shadow reading still triggers the lift when no subject
+mask is available.
+
+When the render is already contrasty, either from the statistics or from a
+`hard` light contrast diagnosis, the mapper reduces the active tone mapper's
+own contrast (`3dcf.contrast`, `agx.curve_contrast_around_pivot`,
+`filmicrgb.contrast` or `sigmoid.middle_grey_contrast`) and the tone engine's
+correction, each carrying half of the change. A look that would add contrast is
+dropped in that case, so the tone mapper and the tone engine do not stack.
+
 ### Endpoint rules
 
 The endpoint must be:
@@ -228,7 +253,11 @@ local tonal work:
 
 - **Tone & Texture** (default): `contrast` is preferred when allowed;
 - **Tone Equalizer**: `toneequal` is preferred when allowed;
-- **Automatic**: the model chooses, preferring the module already active.
+- **Automatic**: the module already active, falling back to Tone & Texture.
+
+The preference drives the local mapper as well as the model's menu: the
+highlights, shadows and contrast rules use the selected module, and the
+parameter list shown to the model follows it.
 
 The assistant never changes the tone equalizer's internal mask parameters
 (`blending`, `feathering`, `contrast_boost`, `exposure_boost`, `iterations`).
@@ -425,7 +454,7 @@ their place. The batch always applies; it does not depend on the darkroom
 
 - select the images to process;
 - optionally type a request in the chat field;
-- click **Autoapply selection**.
+- click **Batch pre-processing**.
 
 The number of images processed in one batch is limited by
 Preferences -> Assistant (default 100, minimum 1, maximum 1000). If the
@@ -481,7 +510,7 @@ The list is controlled by Preferences -> Assistant. The v1 set is:
 | `sigmoid` | `middle_grey_contrast`, `contrast_skewness`, `display_white_target`, `display_black_target`, `input_exposure` |
 | `3dcf` | `contrast`, `gamma`, `vibrance`, `input_exposure`, `contrast_pivot`, `toe_power`, `shoulder_power`, `hl_desaturation`, `hl_detail_recovery` |
 | `aces20` | `exposure_ev`, `peak_luminance` |
-| `contrast` | `global_scale`, `micro/fine/local/broad/coarse_scale`, `gain_highlights`, `gain_shadows`, `colorful_contrast`, `contrast_balance`, `color_balance` |
+| `contrast` | `global_scale`, `micro/fine/local/broad/coarse_scale`, `gain_highlights`, `gain_shadows`, `pivot_percentile`, `csf_adaptation`, `colorful_contrast`, `contrast_balance`, `color_balance` |
 | `colorbalancergb` | `contrast`, `vibrance`, `saturation_global`, `chroma_global` |
 | `colorharmonizer` | `anchor_hue`, `pull_strength`, `neutral_protection`, `pull_width`, `smoothing` |
 | `primaries` | RGB hue/purity and achromatic tint sliders |
@@ -526,6 +555,8 @@ color space. The assistant then computes:
 
 - luminance percentiles p1, p5, p25, p50, p75, p95, p99;
 - low/high clipping percentages, globally and per channel;
+- a central subject mask with its own p10, p25, p50, p90, spread, clipping
+  percentages and coverage, using the border to estimate a bright background;
 - mean luminance and contrast spread;
 - mean RGB, saturation mean/percentiles and warm/cool color cast;
 - deterministic hints (exposure, shadows, highlights, contrast, muted colors,

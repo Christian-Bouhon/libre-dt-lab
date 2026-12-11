@@ -539,6 +539,30 @@
           "effect": "Higher brightens shadows; lower darkens them, preserving local detail."
         },
         {
+          "name": "pivot_percentile",
+          "description": "percentile pivot for global contrast and highlights/shadows",
+          "max_delta": 8.0,
+          "display": {
+            "factor": 1.0,
+            "suffix": "%",
+            "decimals": 0
+          },
+          "label": "Pivot",
+          "effect": "Higher moves the contrast pivot toward the highlights; lower moves it toward the shadows."
+        },
+        {
+          "name": "csf_adaptation",
+          "description": "contrast sensitivity function adaptation",
+          "max_delta": 0.1,
+          "display": {
+            "factor": 100.0,
+            "suffix": "%",
+            "decimals": 0
+          },
+          "label": "CSF adaptation",
+          "effect": "Higher protects midtones and limits the contrast change to the perceptually relevant range; 40-60% is a gentle setting."
+        },
+        {
           "name": "colorful_contrast",
           "description": "colorful contrast",
           "max_delta": 0.2,

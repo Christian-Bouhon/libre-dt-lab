@@ -531,7 +531,7 @@ static void _update_idle_status(dt_lib_ai_assistant_t *d)
   }
   if(dt_view_get_current() == DT_VIEW_LIGHTTABLE)
   {
-    _set_status(d, _("Select images and use Autoapply selection."));
+    _set_status(d, _("Select images and use Batch pre-processing."));
     return;
   }
   if(d->busy)
@@ -2761,13 +2761,6 @@ static gpointer _batch_thread(gpointer data)
     {
       dt_assistant_plan_sanitize(plan, NULL);
       if(intent) dt_assistant_plan_limit_to_intent(plan, intent, NULL);
-
-      char *trim_note = NULL;
-      if(dt_assistant_plan_trim_for_dev(&dev, plan, &trim_note) > 0)
-        dt_print(DT_DEBUG_AI, "[assistant] batch %d: trimmed plan: %s", imgid,
-                 trim_note ? trim_note : "no detail");
-      g_free(trim_note);
-
       dt_assistant_plan_clamp_values_for_dev(&dev, plan, NULL);
 
       char *validate_error = NULL;
@@ -2785,9 +2778,12 @@ static gpointer _batch_thread(gpointer data)
     // Optional visual refinement: apply the plan provisionally, describe what
     // remains, merge the correction, restore, then apply the final plan with
     // the original auto snapshot.
+    const char *refined_from = source;
+    dt_assistant_plan_t *refine_base = NULL;
     if(plan && batch->auto_refine && vision_ok
        && plan->changes->len > 0 && !g_atomic_int_get(&batch->cancel))
     {
+      refine_base = dt_assistant_plan_copy(plan);
       int prov_snap = 0;
       int prov_hist = 0;
       char *prov_error = NULL;
@@ -2858,7 +2854,56 @@ static gpointer _batch_thread(gpointer data)
       }
     }
 
+    // the refinement merges a second plan into the first one. Trim and clamp
+    // again so the merged result keeps the five-change budget and stays
+    // relative to the image state that the final apply starts from.
+    if(plan)
+    {
+      char *trim_note = NULL;
+      if(dt_assistant_plan_trim_for_dev(&dev, plan, &trim_note) > 0)
+        dt_print(DT_DEBUG_AI, "[assistant] batch %d: trimmed plan: %s", imgid,
+                 trim_note ? trim_note : "no detail");
+      g_free(trim_note);
+      dt_assistant_plan_clamp_values_for_dev(&dev, plan, NULL);
+
+      char *validate_error = NULL;
+      if(!dt_assistant_plan_validate_for_dev(&dev, plan, &validate_error))
+      {
+        dt_print(DT_DEBUG_AI,
+                 "[assistant] batch %d: invalid merged plan: %s", imgid,
+                 validate_error ? validate_error : "invalid plan");
+        dt_assistant_plan_free(plan);
+        if(refine_base)
+        {
+          g_free(validate_error);
+          plan = refine_base;
+          refine_base = NULL;
+          source = refined_from;
+          g_free(item->note);
+          item->note = NULL;
+          dt_print(DT_DEBUG_AI,
+                   "[assistant] batch %d: kept the first plan after an "
+                   "invalid refinement",
+                   imgid);
+        }
+        else
+        {
+          item->note = validate_error ? validate_error
+                                      : g_strdup(_("invalid plan"));
+          plan = NULL;
+        }
+      }
+    }
+    if(refine_base) dt_assistant_plan_free(refine_base);
+
     dt_print(DT_DEBUG_AI, "[assistant] batch %d: plan from %s", imgid, source);
+    if(plan)
+    {
+      char *plan_log = dt_assistant_plan_to_json(plan);
+      dt_print(DT_DEBUG_AI, "[assistant] batch %d final plan: %s", imgid,
+               plan_log ? plan_log : "(unserializable)");
+      g_free(plan_log);
+    }
 
     gboolean plan_applied = FALSE;
     if(plan && plan->changes->len > 0
@@ -3127,6 +3172,9 @@ static gpointer _series_thread(gpointer data)
              "[assistant] series group %u/%u: %u image(s), reference %d, "
              "plan from %s",
              g + 1, groups->len, group->items->len, refid, source);
+    if(base_json)
+      dt_print(DT_DEBUG_AI, "[assistant] series group %u final plan: %s",
+               g + 1, base_json);
 
     if(!base_json)
     {
@@ -3834,10 +3882,10 @@ void gui_init(dt_lib_module_t *self)
       "images is set in Preferences > Assistant."));
   g_signal_connect(d->series_button, "clicked",
                    G_CALLBACK(_series_clicked), self);
-  d->batch_button = gtk_button_new_with_label(_("Autoapply selection"));
+  d->batch_button = gtk_button_new_with_label(_("Batch pre-processing"));
   gtk_widget_set_tooltip_text(
     d->batch_button,
-    _("Analyze and autoapply the current lighttable selection. The maximum "
+    _("Pre-process the current lighttable selection. The maximum "
       "number of images per batch is set in Preferences > Assistant."));
   d->batch_revert_button = gtk_button_new_with_label(_("Revert last batch"));
   d->batch_stop_button = gtk_button_new_with_label(_("Stop"));

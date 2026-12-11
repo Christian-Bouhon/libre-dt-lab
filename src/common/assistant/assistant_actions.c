@@ -110,6 +110,37 @@ gboolean dt_assistant_module_float_for_dev(dt_develop_t *dev,
   return TRUE;
 }
 
+const char *dt_assistant_tone_engine_for_dev(dt_develop_t *dev)
+{
+  char *preference = dt_conf_get_string(DT_ASSISTANT_CONF_TONE_TEXTURE);
+  const gboolean contrast_allowed = dt_assistant_catalog_is_allowed("contrast");
+  const gboolean toneequal_allowed
+    = dt_assistant_catalog_is_allowed("toneequal");
+  dt_iop_module_t *contrast = _find_module_in_dev(dev, "contrast");
+  dt_iop_module_t *toneequal = _find_module_in_dev(dev, "toneequal");
+  const gboolean contrast_active
+    = contrast && contrast->enabled && dev && g_list_find(dev->iop, contrast);
+  const gboolean toneequal_active
+    = toneequal && toneequal->enabled && dev && g_list_find(dev->iop, toneequal);
+
+  const char *result = NULL;
+  if(!g_strcmp0(preference, "toneequal") && toneequal_allowed)
+    result = "toneequal";
+  else if(!g_strcmp0(preference, "contrast") && contrast_allowed)
+    result = "contrast";
+  else if(contrast_allowed && contrast_active)
+    result = "contrast";
+  else if(toneequal_allowed && toneequal_active)
+    result = "toneequal";
+  else if(contrast_allowed)
+    result = "contrast";
+  else if(toneequal_allowed)
+    result = "toneequal";
+
+  g_free(preference);
+  return result;
+}
+
 gboolean dt_assistant_module_float(const char *operation,
                                    const char *param,
                                    float *value)
@@ -147,8 +178,9 @@ static void _menu_add(GPtrArray *menu, const char *operation)
 static gboolean _param_in_menu(const char *operation, const char *param)
 {
   static const char *const contrast_params[] = {
-    "colorful_contrast", "contrast_balance", "color_balance",
-    "global_scale", NULL
+    "global_scale", "gain_highlights", "gain_shadows", "pivot_percentile",
+    "csf_adaptation", "colorful_contrast", "contrast_balance",
+    "color_balance", NULL
   };
   static const char *const dcf_params[] = {
     "contrast", "gamma", "vibrance", "input_exposure",
@@ -300,7 +332,11 @@ char *dt_assistant_system_prompt_for_dev(dt_develop_t *dev, guint intent)
     g_string_append(prompt,
                     "- for local tone and texture work, prefer Tone Equalizer "
                     "(`toneequal`).\n");
-  else if(g_strcmp0(tone_texture, "auto") != 0)
+  else if(!g_strcmp0(tone_texture, "auto"))
+    g_string_append(prompt,
+                    "- for local tone and texture work, use the active module, "
+                    "or Tone & Texture (`contrast`) when none is active.\n");
+  else
     g_string_append(prompt,
                     "- for local tone and texture work, prefer Tone & Texture "
                     "(`contrast`).\n");
@@ -353,12 +389,7 @@ char *dt_assistant_system_prompt_for_dev(dt_develop_t *dev, guint intent)
   else
     _menu_add(menu, dt_assistant_preferred_tone_mapper());
 
-  char *texture = dt_conf_get_string(DT_ASSISTANT_CONF_TONE_TEXTURE);
-  if(!g_strcmp0(texture, "toneequal"))
-    _menu_add(menu, "toneequal");
-  else
-    _menu_add(menu, "contrast");
-  g_free(texture);
+  _menu_add(menu, dt_assistant_tone_engine_for_dev(dev));
 
   char *preferred_color = dt_conf_get_string(DT_ASSISTANT_CONF_COLOR);
   if(preferred_color && preferred_color[0]
@@ -1078,6 +1109,9 @@ guint dt_assistant_plan_clamp_values_for_dev(dt_develop_t *dev,
     proposed = CLAMP(proposed, current - param->max_delta,
                      current + param->max_delta);
     proposed = CLAMP(proposed, field->Float.Min, field->Float.Max);
+    if(!g_strcmp0(change->operation, "contrast")
+       && !g_strcmp0(change->param, "csf_adaptation"))
+      proposed = CLAMP(proposed, 0.4f, 0.6f);
 
     if(fabsf(proposed - change->proposed) > 1e-6f)
     {
