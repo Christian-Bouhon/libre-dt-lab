@@ -26,6 +26,7 @@
 #include "common/assistant/assistant_provider.h"
 #include "common/assistant/assistant_series.h"
 #include "common/assistant/assistant_stats.h"
+#include "common/assistant/assistant_vision.h"
 #include "common/colorlabels.h"
 #include "common/darktable.h"
 #include "common/history_snapshot.h"
@@ -213,6 +214,7 @@ struct dt_assistant_batch_t
   dt_assistant_job_t *job;
   guint groups;
   GList *pretreated;
+  char *diagnosis;
 };
 
 static gpointer _worker_thread(gpointer data);
@@ -2512,6 +2514,7 @@ static void _batch_unref(struct dt_assistant_batch_t *batch)
   dt_assistant_config_clear(&batch->config);
   dt_assistant_job_free(batch->job);
   g_list_free(batch->pretreated);
+  g_free(batch->diagnosis);
   if(batch->results) g_ptr_array_free(batch->results, TRUE);
   g_free(batch);
 }
@@ -2575,6 +2578,7 @@ static gboolean _batch_progress_idle(gpointer data)
     _set_status(d, msg);
     g_free(msg);
     g_free(eta);
+    _set_diagnosis(d, batch->diagnosis);
     _update_buttons(d);
   }
   return G_SOURCE_REMOVE;
@@ -2611,7 +2615,7 @@ static gboolean _batch_done_idle(gpointer data)
     batch->results = NULL;
     d->batch = NULL;
 
-    if(batch->series && batch->pretreated)
+    if(batch->pretreated)
     {
       dt_tag_attach_string_list("assistant|pretreated", batch->pretreated,
                                 FALSE);
@@ -2653,25 +2657,24 @@ static const char *_batch_default_request(void)
 static gpointer _batch_thread(gpointer data)
 {
   struct dt_assistant_batch_t *batch = data;
-  dt_assistant_config_t *config = &batch->config;
-  char *reason = NULL;
-  if(!dt_assistant_config_is_ready(config, &reason))
-  {
-    g_free(reason);
-    g_idle_add(_batch_done_idle, batch);
-    return NULL;
-  }
-
   const gboolean explicit_request = batch->request && batch->request[0];
   const char *request = explicit_request ? batch->request
                                          : _batch_default_request();
   const guint intent = batch->intent;
-  const gboolean auto_refine = batch->auto_refine;
-  const gboolean use_candidates
-    = !batch->send_image && (!explicit_request || intent != 0);
+  gboolean vision_ok = batch->send_image;
+  char *vision_error = NULL;
 
-  const gchar *const *languages = g_get_language_names();
-  const char *language = (languages && languages[0]) ? languages[0] : "en";
+  if(vision_ok
+     && !dt_assistant_model_supports_vision(&batch->config, &vision_error))
+  {
+    dt_print(DT_DEBUG_AI, "[assistant] batch: vision unavailable: %s",
+             vision_error ? vision_error : "unknown error");
+    batch->send_image = FALSE;
+    vision_ok = FALSE;
+    _batch_disable_send_image(batch);
+    g_free(vision_error);
+    vision_error = NULL;
+  }
 
   for(GList *l = batch->images; l && !g_atomic_int_get(&batch->cancel);
       l = g_list_next(l))
@@ -2683,8 +2686,6 @@ static gpointer _batch_thread(gpointer data)
     batch->current_imgid = imgid;
     g_idle_add(_batch_progress_idle, batch);
 
-    // Auto 3DCF/AGX first, exactly like the darkroom does before sending the
-    // preview. It creates the snapshot that the plan and refinement then reuse.
     int snap_id = 0;
     int history_end = 0;
     guint auto_applied = 0;
@@ -2705,330 +2706,202 @@ static gpointer _batch_thread(gpointer data)
     dt_dev_init(&dev, FALSE);
     dt_dev_load_image(&dev, imgid);
     dt_dev_pop_history_items_ext(&dev, dev.history_end);
-    char *system_prompt = dt_assistant_system_prompt_for_dev(&dev, intent);
-    char *context = dt_assistant_context_build_for_dev(&dev, &item->note);
-    char *stats = context ? dt_assistant_stats_build(
-                            imgid, batch->exposure_bias, NULL) : NULL;
 
-    char *first_user_prompt = NULL;
-    char *error = NULL;
-    char *text = NULL;
-    char *candidate = NULL;
-    if(context && stats && use_candidates)
-      candidate = dt_assistant_candidates_json_for_dev(&dev, stats, intent,
-                                                       NULL);
+    char *stats_error = NULL;
+    char *stats = dt_assistant_stats_build(imgid, batch->exposure_bias,
+                                           &stats_error);
+    dt_assistant_plan_t *plan = NULL;
+    const char *source = "none";
 
-    char *preview = NULL;
-    if(context && !candidate)
+    if(stats && batch->send_image && vision_ok
+       && !g_atomic_int_get(&batch->cancel))
     {
-      if(batch->send_image)
-        preview = dt_assistant_preview_build(imgid, DT_ASSISTANT_PREVIEW_DIM,
-                                             NULL);
-
-      first_user_prompt = g_strdup_printf(
-        "User interface language: %s\n\nUser request:\n%s\n\n"
-        "Image context (JSON):\n%s%s%s",
-        language, request, context,
-        stats ? "\n\nImage statistics (JSON):\n" : "",
-        stats ? stats : "");
-      text = dt_assistant_chat(config, system_prompt, first_user_prompt,
-                               preview, &batch->cancel, &error);
-      if(!text && preview && dt_assistant_error_is_image_retryable(error))
+      char *plan_json = NULL;
+      char *diagnosis = NULL;
+      char *vision_plan_error = NULL;
+      if(dt_assistant_vision_plan(&batch->config, imgid, stats, request, FALSE,
+                                  FALSE, &batch->cancel, &plan_json,
+                                  &diagnosis, &vision_plan_error))
       {
-        if(dt_assistant_error_is_vision_rejected(error))
+        plan = dt_assistant_plan_parse(plan_json, NULL);
+        source = "model";
+        if(diagnosis)
         {
-          batch->send_image = FALSE;
-          _batch_disable_send_image(batch);
+          g_free(batch->diagnosis);
+          batch->diagnosis = g_strdup(diagnosis);
+          g_free(diagnosis);
         }
-        else
-        {
-          // e.g. HTTP 413: skip the preview for the rest of this batch but do
-          // not claim the model is vision-incapable.
-          batch->send_image = FALSE;
-          dt_print(DT_DEBUG_AI,
-                   "[assistant] batch %d: preview rejected, text-only for the "
-                   "rest of the batch", imgid);
-        }
-        g_free(error);
-        error = NULL;
-        text = dt_assistant_chat(config, system_prompt, first_user_prompt, NULL,
-                                 &batch->cancel, &error);
+      }
+      else
+      {
+        dt_print(DT_DEBUG_AI, "[assistant] batch %d: vision failed: %s",
+                 imgid,
+                 vision_plan_error ? vision_plan_error : "unknown error");
+        g_free(vision_plan_error);
+        batch->send_image = FALSE;
+        vision_ok = FALSE;
+        _batch_disable_send_image(batch);
+      }
+      g_free(plan_json);
+    }
+
+    if(!plan && stats)
+    {
+      char *json = dt_assistant_candidates_json_for_dev(&dev, stats, intent,
+                                                        NULL);
+      if(json)
+      {
+        plan = dt_assistant_plan_parse(json, NULL);
+        source = "fast path";
+        g_free(json);
       }
     }
-    else if(candidate)
-      text = candidate;
-    else if(!item->note)
-      item->note = g_strdup(_("could not read the image context"));
 
-    g_free(system_prompt);
-
-    gboolean plan_applied = FALSE;
-    dt_assistant_plan_t *plan = text ? dt_assistant_plan_parse(text, NULL) : NULL;
-    const gboolean plan_parsed = plan != NULL;
     if(plan)
     {
-      char *sanitize_error = NULL;
-      if(dt_assistant_plan_sanitize(plan, &sanitize_error) > 0)
-        g_free(sanitize_error);
-      if(intent)
-        dt_assistant_plan_limit_to_intent(plan, intent, NULL);
+      dt_assistant_plan_sanitize(plan, NULL);
+      if(intent) dt_assistant_plan_limit_to_intent(plan, intent, NULL);
 
-      // The darkroom validates against the live develop copy. Here the same
-      // image was loaded for the context, so validate against that copy: a
-      // second tone mapper or more than two new modules must not reach the
-      // bulk apply.
       char *trim_note = NULL;
       if(dt_assistant_plan_trim_for_dev(&dev, plan, &trim_note) > 0)
         dt_print(DT_DEBUG_AI, "[assistant] batch %d: trimmed plan: %s", imgid,
                  trim_note ? trim_note : "no detail");
       g_free(trim_note);
 
-      char *clamp_note = NULL;
-      dt_assistant_plan_clamp_values_for_dev(&dev, plan, &clamp_note);
-      g_free(clamp_note);
+      dt_assistant_plan_clamp_values_for_dev(&dev, plan, NULL);
 
       char *validate_error = NULL;
       if(!dt_assistant_plan_validate_for_dev(&dev, plan, &validate_error))
       {
         dt_print(DT_DEBUG_AI, "[assistant] batch %d: invalid plan: %s", imgid,
                  validate_error ? validate_error : "invalid plan");
-        if(!item->note)
-          item->note = validate_error ? validate_error
-                                      : g_strdup(_("invalid plan"));
-        else
-          g_free(validate_error);
+        item->note = validate_error ? validate_error
+                                    : g_strdup(_("invalid plan"));
         dt_assistant_plan_free(plan);
         plan = NULL;
       }
     }
 
-    // Same deterministic fallback as the darkroom: the statistics already
-    // carry the configured bias and the suggested exposure; add the exposure
-    // change if the model omitted it. Refinement deltas are handled below and
-    // must not receive it twice.
-    if(plan)
-      dt_assistant_plan_add_exposure_from_stats(&dev, plan, stats,
-                                                explicit_request, intent);
-
-    if(plan)
+    // Optional visual refinement: apply the plan provisionally, describe what
+    // remains, merge the correction, restore, then apply the final plan with
+    // the original auto snapshot.
+    if(plan && batch->auto_refine && vision_ok
+       && plan->changes->len > 0 && !g_atomic_int_get(&batch->cancel))
     {
-      if(plan->changes->len > 0
-         && !g_atomic_int_get(&batch->cancel))
+      int prov_snap = 0;
+      int prov_hist = 0;
+      char *prov_error = NULL;
+      if(dt_assistant_apply_plan_to_image(imgid, plan, &prov_snap, &prov_hist,
+                                          &prov_error))
       {
-        char *apply_error = NULL;
-        if(dt_assistant_apply_plan_to_image(imgid, plan, &snap_id,
-                                            &history_end, &apply_error))
-          plan_applied = TRUE;
-        else if(!item->note)
-          item->note = apply_error ? apply_error
-                                   : g_strdup(_("could not apply the plan"));
-        else
-          g_free(apply_error);
-      }
-      else if(!item->note && !auto_applied)
-        item->note = g_strdup(_("no change proposed"));
-      dt_assistant_plan_free(plan);
-    }
-    else if(!item->note && !auto_applied && !plan_parsed)
-      item->note = error ? g_strdup(error) : g_strdup(_("invalid response"));
-
-    g_free(error);
-    g_free(context);
-    g_free(stats);
-    g_free(preview);
-    dt_dev_cleanup(&dev);
-
-    // Optional refinement on the provisional render, as in the darkroom: the
-    // delta is a second history step sharing the same snapshot.
-    if(plan_applied && auto_refine
-       && !g_atomic_int_get(&batch->cancel) && first_user_prompt)
-    {
-      dt_develop_t rdev;
-      dt_dev_init(&rdev, FALSE);
-      dt_dev_load_image(&rdev, imgid);
-      dt_dev_pop_history_items_ext(&rdev, rdev.history_end);
-      char *rsystem = dt_assistant_system_prompt_for_dev(&rdev, intent);
-
-      char *refine_note = NULL;
-      char *rcontext = dt_assistant_context_build_for_dev(&rdev, &refine_note);
-      char *rstats = rcontext ? dt_assistant_stats_build(
-                              imgid, batch->exposure_bias, NULL) : NULL;
-      char *rpreview = NULL;
-      if(batch->send_image)
-        rpreview = dt_assistant_preview_build(imgid, DT_ASSISTANT_PREVIEW_DIM,
-                                              NULL);
-
-      if(rcontext)
-      {
-        char *rprompt = g_strdup_printf(
-          "%s\n\nRefinement pass. The attached preview and the appended image "
-          "statistics show the result of this provisional plan:\n%s\n\n"
-          "Return only the additional corrections needed after the provisional "
-          "plan, relative to the current provisional values. Do not repeat "
-          "unchanged sliders. If you adjust a slider that is already in the "
-          "provisional plan, give its final absolute target value. Do not reset "
-          "sliders to their original values just because the preview looks "
-          "acceptable. Return an empty changes array only if no further "
-          "correction is useful. Do not add out-of-scope changes.%s%s",
-          first_user_prompt, text ? text : "",
-          rstats ? "\n\nImage statistics (JSON):\n" : "",
-          rstats ? rstats : "");
-
-        char *rerror = NULL;
-        char *rtext = dt_assistant_chat(config, rsystem, rprompt,
-                                        rpreview, &batch->cancel, &rerror);
-        if(!rtext && rpreview && dt_assistant_error_is_image_retryable(rerror))
+        char *provstats = dt_assistant_stats_build(
+          imgid, batch->exposure_bias, NULL);
+        char *refine_json = NULL;
+        char *refine_diagnosis = NULL;
+        char *refine_error = NULL;
+        if(provstats
+           && dt_assistant_vision_plan(&batch->config, imgid, provstats,
+                                       request, TRUE, FALSE, &batch->cancel,
+                                       &refine_json, &refine_diagnosis,
+                                       &refine_error))
         {
-          if(dt_assistant_error_is_vision_rejected(rerror))
+          dt_assistant_plan_t *delta
+            = dt_assistant_plan_parse(refine_json, NULL);
+          if(delta)
           {
-            batch->send_image = FALSE;
-            _batch_disable_send_image(batch);
-          }
-          else
-            batch->send_image = FALSE;
-          g_free(rerror);
-          rerror = NULL;
-          rtext = dt_assistant_chat(config, rsystem, rprompt, NULL,
-                                    &batch->cancel, &rerror);
-        }
-        dt_assistant_plan_t *delta
-          = rtext ? dt_assistant_plan_parse(rtext, NULL) : NULL;
-        if(delta)
-        {
-          char *sanitize_error = NULL;
-          if(dt_assistant_plan_sanitize(delta, &sanitize_error) > 0)
-            g_free(sanitize_error);
-          if(intent) dt_assistant_plan_limit_to_intent(delta, intent, NULL);
-
-          char *trim_note = NULL;
-          if(dt_assistant_plan_trim_for_dev(&rdev, delta, &trim_note) > 0)
-            dt_print(DT_DEBUG_AI,
-                     "[assistant] batch %d: trimmed refinement: %s", imgid,
-                     trim_note ? trim_note : "no detail");
-          g_free(trim_note);
-
-          char *clamp_note = NULL;
-          dt_assistant_plan_clamp_values_for_dev(&rdev, delta, &clamp_note);
-          g_free(clamp_note);
-
-          char *validate_error = NULL;
-          if(!dt_assistant_plan_validate_for_dev(&rdev, delta, &validate_error))
-          {
-            dt_print(DT_DEBUG_AI,
-                     "[assistant] batch %d: invalid refinement: %s", imgid,
-                     validate_error ? validate_error : "invalid plan");
-            g_free(validate_error);
+            if(delta->changes->len > 0)
+            {
+              dt_assistant_plan_t *merged
+                = dt_assistant_plan_copy(plan);
+              dt_assistant_plan_merge(merged, delta);
+              dt_assistant_plan_free(plan);
+              plan = merged;
+              source = "model+refine";
+            }
             dt_assistant_plan_free(delta);
-            delta = NULL;
           }
-        }
-        if(delta)
-        {
-          if(delta->changes->len > 0
-             && !g_atomic_int_get(&batch->cancel))
+          if(refine_diagnosis)
           {
-            char *refine_error = NULL;
-            if(!dt_assistant_apply_plan_to_image(imgid, delta, &snap_id,
-                                                 &history_end, &refine_error)
-               && refine_error)
-              dt_print(DT_DEBUG_AI, "[assistant] batch %d: %s", imgid,
-                       refine_error);
-            g_free(refine_error);
+            dt_print(DT_DEBUG_AI, "[assistant] batch %d refine: %s", imgid,
+                     refine_diagnosis);
+            g_free(refine_diagnosis);
           }
-          dt_assistant_plan_free(delta);
         }
-        else if(rerror)
-          dt_print(DT_DEBUG_AI, "[assistant] batch %d: refinement failed: %s",
-                   imgid, rerror);
+        else
+        {
+          dt_print(DT_DEBUG_AI, "[assistant] batch %d: refine failed: %s",
+                   imgid, refine_error ? refine_error : "unknown error");
+          g_free(refine_error);
+          batch->send_image = FALSE;
+          vision_ok = FALSE;
+          _batch_disable_send_image(batch);
+        }
+        g_free(provstats);
+        g_free(refine_json);
 
-        g_free(rtext);
-        g_free(rerror);
-        g_free(rprompt);
+        char *revert_error = NULL;
+        if(!dt_assistant_revert_image(imgid, prov_snap, prov_hist,
+                                      &revert_error))
+        {
+          dt_print(DT_DEBUG_AI,
+                   "[assistant] batch %d: could not restore provisional plan: "
+                   "%s", imgid, revert_error ? revert_error : "unknown error");
+          g_free(revert_error);
+        }
       }
-      else if(refine_note)
-        dt_print(DT_DEBUG_AI, "[assistant] batch %d: refinement context: %s",
-                 imgid, refine_note);
-
-      g_free(refine_note);
-      g_free(rcontext);
-      g_free(rstats);
-      g_free(rpreview);
-      g_free(rsystem);
-      dt_dev_cleanup(&rdev);
+      else
+      {
+        dt_print(DT_DEBUG_AI,
+                 "[assistant] batch %d: provisional plan failed: %s", imgid,
+                 prov_error ? prov_error : "unknown error");
+        g_free(prov_error);
+      }
     }
 
-    // Auto-only results are still a requested edit and must stay revertable.
-    if(plan_applied || auto_applied)
+    dt_print(DT_DEBUG_AI, "[assistant] batch %d: plan from %s", imgid, source);
+
+    gboolean plan_applied = FALSE;
+    if(plan && plan->changes->len > 0
+       && !g_atomic_int_get(&batch->cancel))
+    {
+      char *apply_error = NULL;
+      if(dt_assistant_apply_plan_to_image(imgid, plan, &snap_id, &history_end,
+                                          &apply_error))
+        plan_applied = TRUE;
+      else
+        item->note = apply_error ? apply_error
+                                 : g_strdup(_("could not apply the plan"));
+    }
+    else if(!auto_applied && !item->note)
+      item->note = g_strdup(stats ? _("no change proposed")
+                                  : _("image statistics unavailable"));
+
+    if(!plan_applied && auto_applied)
     {
       item->applied = TRUE;
       item->snap_id = snap_id;
       item->history_end = history_end;
     }
-    g_free(first_user_prompt);
-    g_free(text);
+    else if(plan_applied)
+    {
+      item->applied = TRUE;
+      item->snap_id = snap_id;
+      item->history_end = history_end;
+    }
+
+    if(item->applied)
+      batch->pretreated = g_list_prepend(batch->pretreated,
+                                         GINT_TO_POINTER(imgid));
+
+    dt_assistant_plan_free(plan);
+    g_free(stats);
+    g_free(stats_error);
+    dt_dev_cleanup(&dev);
     g_ptr_array_add(batch->results, item);
   }
 
   g_idle_add(_batch_done_idle, batch);
   return NULL;
-}
-
-static char *_series_reference_plan(const dt_assistant_config_t *config,
-                                    dt_develop_t *dev,
-                                    const char *stats,
-                                    const char *request,
-                                    const guint intent,
-                                    const char *language,
-                                    volatile gint *cancel)
-{
-  if(!config || !dev || !dt_assistant_config_is_ready(config, NULL))
-    return NULL;
-
-  char *context = dt_assistant_context_build_for_dev(dev, NULL);
-  if(!context) return NULL;
-
-  char *system = dt_assistant_system_prompt_for_dev(dev, intent);
-  char *prompt = g_strdup_printf(
-    "User interface language: %s\n\nUser request:\n%s\n\n"
-    "Image context (JSON):\n%s%s%s",
-    language, request, context,
-    stats ? "\n\nImage statistics (JSON):\n" : "",
-    stats ? stats : "");
-  char *text = dt_assistant_chat(config, system, prompt, NULL, cancel, NULL);
-  g_free(system);
-  g_free(prompt);
-  g_free(context);
-  if(!text) return NULL;
-
-  dt_assistant_plan_t *plan = dt_assistant_plan_parse(text, NULL);
-  if(!plan)
-  {
-    g_free(text);
-    return NULL;
-  }
-
-  dt_assistant_plan_sanitize(plan, NULL);
-  if(intent) dt_assistant_plan_limit_to_intent(plan, intent, NULL);
-  const gboolean usable = plan->changes->len > 0;
-  dt_assistant_plan_free(plan);
-  if(!usable)
-  {
-    g_free(text);
-    return NULL;
-  }
-
-  // The model may wrap the object in a markdown fence. The offset pass parses
-  // the plan directly, so keep only the JSON object.
-  const char *start = strchr(text, '{');
-  const char *end = strrchr(text, '}');
-  if(!start || !end || end < start)
-  {
-    g_free(text);
-    return NULL;
-  }
-  char *clean = g_strndup(start, (gsize)(end - start + 1));
-  g_free(text);
-  return clean;
 }
 
 static gpointer _series_thread(gpointer data)
@@ -3038,10 +2911,20 @@ static gpointer _series_thread(gpointer data)
   const char *request = explicit_request ? batch->request
                                          : _batch_default_request();
   const guint intent = batch->intent;
-  const gchar *const *languages = g_get_language_names();
-  const char *language = (languages && languages[0]) ? languages[0] : "en";
-  const gboolean use_candidates
-    = !batch->send_image && (!explicit_request || intent != 0);
+  gboolean vision_ok = batch->send_image;
+  char *vision_error = NULL;
+
+  if(vision_ok
+     && !dt_assistant_model_supports_vision(&batch->config, &vision_error))
+  {
+    dt_print(DT_DEBUG_AI, "[assistant] series: vision unavailable: %s",
+             vision_error ? vision_error : "unknown error");
+    batch->send_image = FALSE;
+    vision_ok = FALSE;
+    _batch_disable_send_image(batch);
+    g_free(vision_error);
+    vision_error = NULL;
+  }
 
   char *error = NULL;
   GPtrArray *items = dt_assistant_series_items_from_images(batch->images,
@@ -3080,27 +2963,163 @@ static gpointer _series_thread(gpointer data)
     char *base_json = NULL;
     char *refstats = NULL;
     const char *source = "none";
+    int ref_snap = 0;
+    int ref_hist = 0;
+    gboolean ref_auto = FALSE;
+
     if(dt_is_valid_imgid(refid))
     {
+      char *auto_error = NULL;
+      const guint auto_applied
+        = dt_assistant_auto_apply_image(refid, &batch->auto_cfg, &ref_snap,
+                                        &ref_hist, &auto_error);
+      ref_auto = auto_applied > 0;
+      if(auto_error)
+      {
+        dt_print(DT_DEBUG_AI, "[assistant] series %d: auto skipped: %s",
+                 refid, auto_error);
+        g_free(auto_error);
+      }
+
       dt_develop_t refdev;
       dt_dev_init(&refdev, FALSE);
       dt_dev_load_image(&refdev, refid);
       dt_dev_pop_history_items_ext(&refdev, refdev.history_end);
 
       refstats = dt_assistant_stats_build(refid, batch->exposure_bias, NULL);
-      if(use_candidates && refstats)
+      if(vision_ok && refstats)
+      {
+        char *diagnosis = NULL;
+        char *vision_plan_error = NULL;
+        if(dt_assistant_vision_plan(&batch->config, refid, refstats, request,
+                                    FALSE, FALSE, &batch->cancel, &base_json,
+                                    &diagnosis, &vision_plan_error))
+        {
+          source = "model";
+          if(diagnosis)
+          {
+            dt_print(DT_DEBUG_AI,
+                     "[assistant] series group %u reference %d diagnosis: %s",
+                     g + 1, refid, diagnosis);
+            g_free(batch->diagnosis);
+            batch->diagnosis = g_strdup(diagnosis);
+            g_free(diagnosis);
+          }
+        }
+        else
+        {
+          dt_print(DT_DEBUG_AI,
+                   "[assistant] series group %u reference %d: vision failed: %s",
+                   g + 1, refid,
+                   vision_plan_error ? vision_plan_error : "unknown error");
+          g_free(vision_plan_error);
+          batch->send_image = FALSE;
+          vision_ok = FALSE;
+          _batch_disable_send_image(batch);
+        }
+      }
+
+      if(!base_json && refstats)
       {
         base_json = dt_assistant_candidates_json_for_dev(&refdev, refstats,
                                                          intent, NULL);
         if(base_json) source = "fast path";
       }
-      if(!base_json)
+
+      // Optional group refinement: apply the group plan to the reference
+      // provisionally, describe what remains, merge, then restore.
+      if(base_json && batch->auto_refine && vision_ok
+         && !g_atomic_int_get(&batch->cancel))
       {
-        base_json = _series_reference_plan(&batch->config, &refdev, refstats,
-                                           request, intent, language,
-                                           &batch->cancel);
-        if(base_json) source = "model";
+        dt_assistant_plan_t *base_plan
+          = dt_assistant_plan_parse(base_json, NULL);
+        if(base_plan && base_plan->changes->len > 0)
+        {
+          int prov_snap = 0;
+          int prov_hist = 0;
+          char *prov_error = NULL;
+          if(dt_assistant_apply_plan_to_image(refid, base_plan, &prov_snap,
+                                              &prov_hist, &prov_error))
+          {
+            char *provstats = dt_assistant_stats_build(
+              refid, batch->exposure_bias, NULL);
+            char *refine_json = NULL;
+            char *refine_diagnosis = NULL;
+            char *refine_error = NULL;
+            if(provstats
+               && dt_assistant_vision_plan(&batch->config, refid, provstats,
+                                           request, TRUE, FALSE,
+                                           &batch->cancel, &refine_json,
+                                           &refine_diagnosis, &refine_error))
+            {
+              if(refine_diagnosis)
+              {
+                dt_print(DT_DEBUG_AI,
+                         "[assistant] series group %u refine: %s",
+                         g + 1, refine_diagnosis);
+                g_free(refine_diagnosis);
+              }
+
+              dt_assistant_plan_t *delta
+                = dt_assistant_plan_parse(refine_json, NULL);
+              if(delta)
+              {
+                if(delta->changes->len > 0)
+                {
+                  dt_assistant_plan_t *merged
+                    = dt_assistant_plan_copy(base_plan);
+                  dt_assistant_plan_merge(merged, delta);
+                  char *merged_json = dt_assistant_plan_to_json(merged);
+                  if(merged_json)
+                  {
+                    g_free(base_json);
+                    base_json = merged_json;
+                    source = "model+refine";
+                  }
+                  dt_assistant_plan_free(merged);
+                }
+                else
+                  dt_print(DT_DEBUG_AI,
+                           "[assistant] series group %u: no further refinement",
+                           g + 1);
+                dt_assistant_plan_free(delta);
+              }
+              g_free(refine_json);
+            }
+            else
+            {
+              dt_print(DT_DEBUG_AI,
+                       "[assistant] series group %u: refine failed: %s",
+                       g + 1, refine_error ? refine_error : "unknown error");
+              g_free(refine_error);
+              batch->send_image = FALSE;
+              vision_ok = FALSE;
+              _batch_disable_send_image(batch);
+            }
+            g_free(provstats);
+
+            char *revert_error = NULL;
+            if(!dt_assistant_revert_image(refid, prov_snap, prov_hist,
+                                          &revert_error))
+            {
+              dt_print(DT_DEBUG_AI,
+                       "[assistant] series %d: could not restore provisional "
+                       "plan: %s",
+                       refid, revert_error ? revert_error : "unknown error");
+              g_free(revert_error);
+            }
+          }
+          else
+          {
+            dt_print(DT_DEBUG_AI,
+                     "[assistant] series %d: provisional plan failed: %s",
+                     refid, prov_error ? prov_error : "unknown error");
+            g_free(prov_error);
+          }
+        }
+        dt_assistant_plan_free(base_plan);
       }
+
       dt_dev_cleanup(&refdev);
     }
 
@@ -3112,6 +3131,16 @@ static gpointer _series_thread(gpointer data)
     if(!base_json)
     {
       if(g_atomic_int_get(&batch->cancel)) break;
+      if(ref_auto)
+      {
+        char *revert_error = NULL;
+        if(!dt_assistant_revert_image(refid, ref_snap, ref_hist,
+                                      &revert_error))
+          dt_print(DT_DEBUG_AI,
+                   "[assistant] series %d: could not undo auto: %s", refid,
+                   revert_error ? revert_error : "unknown error");
+        g_free(revert_error);
+      }
       for(guint i = 0; i < group->items->len; i++)
       {
         const dt_assistant_series_item_t *item
@@ -3148,6 +3177,29 @@ static gpointer _series_thread(gpointer data)
       dt_assistant_batch_item_t *result
         = g_new0(dt_assistant_batch_item_t, 1);
       result->imgid = imgid;
+
+      int snap_id = 0;
+      int history_end = 0;
+      gboolean auto_applied = FALSE;
+      if(imgid == refid)
+      {
+        snap_id = ref_snap;
+        history_end = ref_hist;
+        auto_applied = ref_auto;
+      }
+      else
+      {
+        char *auto_error = NULL;
+        auto_applied
+          = dt_assistant_auto_apply_image(imgid, &batch->auto_cfg, &snap_id,
+                                          &history_end, &auto_error) > 0;
+        if(auto_error)
+        {
+          dt_print(DT_DEBUG_AI, "[assistant] series %d: auto skipped: %s",
+                   imgid, auto_error);
+          g_free(auto_error);
+        }
+      }
 
       dt_develop_t dev;
       dt_dev_init(&dev, FALSE);
@@ -3189,8 +3241,6 @@ static gpointer _series_thread(gpointer data)
         }
         else
         {
-          int snap_id = 0;
-          int history_end = 0;
           char *apply_error = NULL;
           if(dt_assistant_apply_plan_to_image(imgid, plan, &snap_id,
                                               &history_end, &apply_error))
@@ -3198,8 +3248,6 @@ static gpointer _series_thread(gpointer data)
             result->applied = TRUE;
             result->snap_id = snap_id;
             result->history_end = history_end;
-            batch->pretreated
-              = g_list_prepend(batch->pretreated, GINT_TO_POINTER(imgid));
             applied = TRUE;
           }
           else
@@ -3211,6 +3259,19 @@ static gpointer _series_thread(gpointer data)
       else if(!result->note)
         result->note = g_strdup(stats ? _("could not build the plan")
                                       : _("image statistics unavailable"));
+
+      // An auto 3DCF/AGX step is still a treatment and must be revertable.
+      if(!applied && auto_applied)
+      {
+        result->applied = TRUE;
+        result->snap_id = snap_id;
+        result->history_end = history_end;
+        applied = TRUE;
+      }
+
+      if(result->applied)
+        batch->pretreated = g_list_prepend(batch->pretreated,
+                                           GINT_TO_POINTER(imgid));
 
       g_free(plan_json);
       g_free(stats);
@@ -3291,9 +3352,16 @@ static void _series_clicked(GtkButton *button, gpointer user_data)
   batch->intent = explicit_request ? dt_assistant_request_intent(request) : 0;
   batch->config = dt_assistant_config_load();
   batch->send_image = batch->config.send_image;
-  batch->auto_refine = FALSE;
+  batch->auto_refine
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_REFINE) && batch->send_image;
   batch->exposure_bias
     = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
+  batch->auto_cfg.auto_3dcf = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF);
+  batch->auto_cfg.auto_3dcf_mode = _auto_3dcf_mode();
+  batch->auto_cfg.auto_agx_levels
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_LEVELS);
+  batch->auto_cfg.auto_agx_pivot
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_PIVOT);
   batch->results = g_ptr_array_new_with_free_func(_batch_item_free);
   batch->refs = 2;
   batch->started_us = g_get_monotonic_time();

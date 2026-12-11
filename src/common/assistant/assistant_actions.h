@@ -83,6 +83,7 @@ guint dt_assistant_plan_clamp_values_for_dev(struct dt_develop_t *dev,
                                              char **note);
 void dt_assistant_plan_free(dt_assistant_plan_t *plan);
 dt_assistant_plan_t *dt_assistant_plan_copy(const dt_assistant_plan_t *plan);
+char *dt_assistant_plan_to_json(const dt_assistant_plan_t *plan);
 gboolean dt_assistant_plan_validate(dt_assistant_plan_t *plan, char **error);
 gboolean dt_assistant_plan_validate_for_dev(struct dt_develop_t *dev,
                                             dt_assistant_plan_t *plan,

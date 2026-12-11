@@ -30,6 +30,7 @@ FILE(GLOB SOURCE_FILES
   "common/assistant/assistant_provider.c"
   "common/assistant/assistant_series.c"
   "common/assistant/assistant_stats.c"
+  "common/assistant/assistant_vision.c"
   "common/bilateral.c"
   "common/bilateralcl.c"
   "common/box_filters.cc"

@@ -46094,6 +46094,10 @@ msgstr "diagnostic invalide"
 msgid "vision analysis failed"
 msgstr "l’analyse visuelle a échoué"
 
+#: src/common/assistant/assistant_vision.c
+msgid "vision request failed"
+msgstr "la requête visuelle a échoué"
+
 #: src/libs/ai_assistant.c
 msgid "Vision diagnosis and local mapper."
 msgstr "Diagnostic visuel et mapper local."

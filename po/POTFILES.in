@@ -119,6 +119,7 @@ src/common/assistant/assistant_diagnosis.c
 src/common/assistant/assistant_image.c
 src/common/assistant/assistant_provider.c
 src/common/assistant/assistant_stats.c
+src/common/assistant/assistant_vision.c
 src/common/camera_control.c
 src/common/collection.c
 src/common/color_harmony.c

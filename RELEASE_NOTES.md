@@ -11,6 +11,10 @@
 - Auto-refine is only offered with the preview image. When enabled, a second
   diagnosis runs on the provisional render and corrects only the remaining
   issues; if nothing remains or the pass fails, the first plan is kept.
+- The lighttable per-image batch and group pre-processing now use the same
+  vision diagnosis and mapper when the preview is on. Both apply the auto
+  3DCF/AGX settings per image, tag and label applied images, and can refine
+  per image or per group.
 - Assistant batches now accept up to 100 images by default, show an estimated
   time remaining, and report how many images were applied, failed or left
   unchanged.

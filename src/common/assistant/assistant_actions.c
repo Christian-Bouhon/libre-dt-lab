@@ -650,6 +650,47 @@ dt_assistant_plan_t *dt_assistant_plan_copy(const dt_assistant_plan_t *plan)
   return copy;
 }
 
+char *dt_assistant_plan_to_json(const dt_assistant_plan_t *plan)
+{
+  if(!plan) return NULL;
+  JsonBuilder *builder = json_builder_new();
+  json_builder_begin_object(builder);
+  json_builder_set_member_name(builder, "summary");
+  json_builder_add_string_value(builder, plan->summary ? plan->summary : "");
+  json_builder_set_member_name(builder, "changes");
+  json_builder_begin_array(builder);
+  if(plan->changes)
+  {
+    for(guint i = 0; i < plan->changes->len; i++)
+    {
+      const dt_assistant_change_t *change
+        = g_ptr_array_index(plan->changes, i);
+      json_builder_begin_object(builder);
+      json_builder_set_member_name(builder, "operation");
+      json_builder_add_string_value(builder, change->operation);
+      json_builder_set_member_name(builder, "param");
+      json_builder_add_string_value(builder, change->param);
+      json_builder_set_member_name(builder, "value");
+      json_builder_add_double_value(builder, change->proposed);
+      json_builder_set_member_name(builder, "reason");
+      json_builder_add_string_value(builder,
+                                    change->reason ? change->reason : "");
+      json_builder_end_object(builder);
+    }
+  }
+  json_builder_end_array(builder);
+  json_builder_end_object(builder);
+
+  JsonNode *root = json_builder_get_root(builder);
+  JsonGenerator *generator = json_generator_new();
+  json_generator_set_root(generator, root);
+  char *data = json_generator_to_data(generator, NULL);
+  json_node_free(root);
+  g_object_unref(generator);
+  g_object_unref(builder);
+  return data;
+}
+
 dt_assistant_plan_t *dt_assistant_plan_parse(const char *text, char **error)
 {
   if(error) *error = NULL;

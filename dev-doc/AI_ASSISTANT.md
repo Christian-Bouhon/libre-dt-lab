@@ -121,9 +121,9 @@ that request, and the preview checkbox is turned off.
 A small 3-8B vision model is enough: it only describes the image. The mapper
 keeps the numeric work and the bounds in C.
 
-The lighttable batch and group pre-processing still use the earlier
-per-image/reference planning path in this version. The vision diagnosis
-pipeline is used by the darkroom.
+Both lighttable modes use the same diagnosis/mapper pipeline when the preview
+is on. The group mode diagnoses one reference per group; the per-image batch
+diagnoses each image. Both apply the auto 3DCF/AGX settings per image.
 
 ### Group pre-processing
 
@@ -133,11 +133,16 @@ appears once the box is ticked and the view is refreshed.
 
 The button groups the selection by capture time (20 minutes), camera, lens,
 ISO octave and, when known, median luminance. Each group is planned once on
-its median reference: the local fast path first, then a single model call when
-the fast path is skipped for an unrecognised explicit request or finds nothing.
+its median reference: one vision diagnosis, then the local mapper. When
+auto-refine is enabled, a second diagnosis runs on the provisional reference
+and its correction is merged before the final plan is applied to the group.
 Every image then receives the group plan plus
 bounded offsets: 0.3 EV of exposure, 0.15 of highlight or shadow correction.
 The result is validated against the target image before it is applied.
+
+Auto 3DCF/AGX runs per image before the statistics and the plan, and the same
+snapshot is reused by the plan so the batch Revert restores the image before
+the auto step.
 
 Applied images are tagged `assistant|pretreated` and receive the yellow color
 label. The run writes a versioned job file under
@@ -146,9 +151,8 @@ label. The run writes a versioned job file under
 existing Revert last batch control still removes the applied history steps;
 the tag and label remain and can be removed by hand.
 
-The group path does not use the 3DCF/AGX auto controls, the preview image or
-auto-refine. It is deliberately text-only and plans once per group, not once
-per image.
+The group path plans once per group, not once per image. The per-image batch
+remains available for small, heterogeneous selections.
 
 ### Optional preview image
 
@@ -424,25 +428,29 @@ their place. The batch always applies; it does not depend on the darkroom
 - click **Autoapply selection**.
 
 The number of images processed in one batch is limited by
-Preferences -> Assistant (default 10, minimum 1, maximum 1000). If the
+Preferences -> Assistant (default 100, minimum 1, maximum 1000). If the
 selection is larger, only the first N images are processed and the panel log
 reports how many were skipped. While a batch runs, a **Stop** button appears
 next to the batch buttons; it ends the batch after the image in progress, and
 the images already applied remain revertable with **Revert last batch**.
 
-Each image is analyzed and applied sequentially in a background worker. Before
-the assistant sees the image, the batch repeats the darkroom preflight on that
-image when the corresponding options are enabled:
+Each image is analyzed and applied sequentially in a background worker. With
+the preview off, the batch uses the local fast path only. With the preview on,
+it runs one vision diagnosis and mapper per image. Before the assistant sees
+the image, the batch repeats the darkroom preflight on that image when the
+corresponding options are enabled:
 
 - **auto-adjust 3DCF** computes the 3DCF preset from the image itself;
 - **AGX auto levels** reads the exposure from the image metadata and the
   exposure module;
 - **AGX auto pivot target output** samples the AGX input buffer;
-- if **auto-refine plans** is enabled, the first plan is applied, a new
-  preview and statistics are sent to the model, and the returned corrections
-  are applied as a second step.
+- if **auto-refine plans** is enabled, the first plan is applied temporarily,
+  a second diagnosis runs on the provisional render, the correction is merged
+  into the first plan, the provisional edit is restored, and the merged plan
+  is applied once.
 
-Auto 3DCF/AGX and the refinement are skipped per image when the corresponding
+The auto-refine checkbox is only shown when the preview is enabled. Auto
+3DCF/AGX and the refinement are skipped per image when the corresponding
 module is not active, and a failure or timeout never aborts the batch. As in the
 darkroom, the configured exposure bias is added deterministically when the
 model omits exposure and the request leaves exposure in scope; the value is
@@ -450,6 +458,8 @@ computed from the image statistics of that image. All the steps for one image
 share a single snapshot; **Revert last batch** restores every successfully
 modified image, including its auto steps. Images with no
 useful change or an error are reported in the panel log and left untouched.
+Applied images are tagged `assistant|pretreated` and receive the yellow color
+label, as in the group mode.
 
 For troubleshooting, run darktable with `-d ai`. The assistant then logs the
 model, endpoint, request preview, request/response sizes, HTTP status and retry
