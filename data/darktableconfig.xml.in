@@ -4584,4 +4584,11 @@
     <shortdescription>enable group pre-processing</shortdescription>
     <longdescription>show the group pre-processing button in the lighttable assistant panel. it plans once per capture group and applies bounded per-image offsets</longdescription>
   </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/darkroom_enabled</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>show the assistant in the darkroom</shortdescription>
+    <longdescription>show the assistant panel in the darkroom. disabled by default because the darkroom work happens in the module itself and the assistant is mostly useful in the lighttable</longdescription>
+  </dtconfig>
 </dtconfiglist>

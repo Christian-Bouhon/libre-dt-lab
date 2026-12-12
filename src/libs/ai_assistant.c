@@ -234,6 +234,8 @@ static void _auto_agx_cancel(dt_lib_ai_assistant_t *d);
 static void _update_3dcf_widgets(dt_lib_ai_assistant_t *d);
 static void _update_agx_widgets(dt_lib_ai_assistant_t *d);
 static void _update_send_image_widget(dt_lib_ai_assistant_t *d);
+static void _update_panel_visibility(dt_lib_module_t *self,
+                                     dt_lib_ai_assistant_t *d);
 
 const char *name(dt_lib_module_t *self)
 {
@@ -251,7 +253,13 @@ dt_view_type_flags_t views(dt_lib_module_t *self)
 {
   (void)self;
   if(!dt_assistant_is_enabled()) return 0;
-  return DT_VIEW_DARKROOM | DT_VIEW_LIGHTTABLE;
+  // The assistant is mostly a lighttable tool: the darkroom has the modules
+  // themselves. dt_lib_is_visible_in_view() calls this on every view change,
+  // so the preference applies without a restart.
+  dt_view_type_flags_t flags = DT_VIEW_LIGHTTABLE;
+  if(dt_conf_get_bool(DT_ASSISTANT_CONF_DARKROOM_ENABLED))
+    flags |= DT_VIEW_DARKROOM;
+  return flags;
 }
 
 uint32_t container(dt_lib_module_t *self)
@@ -3601,6 +3609,7 @@ static void _view_changed_callback(gpointer instance, dt_view_t *old_view,
   _update_agx_widgets(d);
   _update_buttons(d);
   _update_idle_status(d);
+  _update_panel_visibility(self, d);
 }
 
 static void _image_changed_callback(gpointer instance, gpointer user_data)
@@ -3794,6 +3803,24 @@ static void _update_agx_widgets(dt_lib_ai_assistant_t *d)
   if(d->auto_agx_pivot) gtk_widget_set_visible(d->auto_agx_pivot, visible);
 }
 
+static void _update_panel_visibility(dt_lib_module_t *self,
+                                     dt_lib_ai_assistant_t *d)
+{
+  if(!self || !d) return;
+  GtkWidget *panel = self->expander ? self->expander : self->widget;
+  if(!panel) return;
+
+  const gboolean darkroom = dt_view_get_current() == DT_VIEW_DARKROOM;
+  const gboolean allowed
+    = dt_assistant_is_enabled()
+      && (!darkroom
+          || dt_conf_get_bool(DT_ASSISTANT_CONF_DARKROOM_ENABLED));
+  if(allowed)
+    gtk_widget_show(panel);
+  else
+    gtk_widget_hide(panel);
+}
+
 static void _send_image_prefs_changed(gpointer instance, dt_lib_module_t *self)
 {
   (void)instance;
@@ -3805,13 +3832,11 @@ static void _send_image_prefs_changed(gpointer instance, dt_lib_module_t *self)
     if(d->batch) g_atomic_int_set(&d->batch->cancel, 1);
     if(d->auto_agx_running) _auto_agx_cancel(d);
     _abandon_pending(d);
-    GtkWidget *panel = self->expander ? self->expander : self->widget;
-    if(panel) gtk_widget_hide(panel);
+    _update_panel_visibility(self, d);
     return;
   }
 
-  GtkWidget *panel = self->expander ? self->expander : self->widget;
-  if(panel) gtk_widget_show(panel);
+  _update_panel_visibility(self, d);
 
   _update_send_image_widget(d);
   _update_3dcf_widgets(d);

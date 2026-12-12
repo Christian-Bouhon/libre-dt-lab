@@ -36,6 +36,8 @@
 #define DT_ASSISTANT_CONF_AUTO_AGX_PIVOT  "plugins/assistant/auto_agx_pivot"
 #define DT_ASSISTANT_CONF_BATCH_MAX       "plugins/assistant/batch_max_images"
 #define DT_ASSISTANT_CONF_BATCH_ENABLED   "plugins/assistant/batch_enabled"
+#define DT_ASSISTANT_CONF_DARKROOM_ENABLED \
+  "plugins/assistant/darkroom_enabled"
 
 typedef struct
 {

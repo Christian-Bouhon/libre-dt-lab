@@ -53,6 +53,7 @@ typedef struct
   GtkWidget *modules_status;
   GtkWidget *exposure_bias;
   GtkWidget *batch_enabled;
+  GtkWidget *darkroom_enabled;
   GtkWidget *tone_texture;
   GtkWidget *tone_mapper;
   GtkWidget *color;
@@ -396,6 +397,14 @@ static void _batch_enabled_toggled(GtkToggleButton *button, gpointer user_data)
 {
   (void)user_data;
   dt_conf_set_bool(DT_ASSISTANT_CONF_BATCH_ENABLED,
+                   gtk_toggle_button_get_active(button));
+}
+
+static void _darkroom_enabled_toggled(GtkToggleButton *button,
+                                      gpointer user_data)
+{
+  (void)user_data;
+  dt_conf_set_bool(DT_ASSISTANT_CONF_DARKROOM_ENABLED,
                    gtk_toggle_button_get_active(button));
 }
 
@@ -1020,6 +1029,19 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
   g_signal_connect(data->batch_enabled, "toggled",
                    G_CALLBACK(_batch_enabled_toggled), data);
   gtk_grid_attach(GTK_GRID(grid), data->batch_enabled, 1, row++, 2, 1);
+
+  data->darkroom_enabled
+    = gtk_check_button_new_with_label(_("show the assistant in the darkroom"));
+  gtk_widget_set_tooltip_text(
+    data->darkroom_enabled,
+    _("Show the assistant panel in the darkroom. When off, the panel is only "
+      "available in the lighttable, where the batch work happens."));
+  gtk_toggle_button_set_active(
+    GTK_TOGGLE_BUTTON(data->darkroom_enabled),
+    dt_conf_get_bool(DT_ASSISTANT_CONF_DARKROOM_ENABLED));
+  g_signal_connect(data->darkroom_enabled, "toggled",
+                   G_CALLBACK(_darkroom_enabled_toggled), data);
+  gtk_grid_attach(GTK_GRID(grid), data->darkroom_enabled, 1, row++, 2, 1);
 
   GtkWidget *modules_box = dt_gui_vbox();
   GtkWidget *modules_section = gtk_label_new(_("assistant modules"));
