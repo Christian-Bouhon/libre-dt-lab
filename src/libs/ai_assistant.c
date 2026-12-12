@@ -101,8 +101,6 @@ typedef struct
   GPtrArray *history;
   dt_assistant_apply_session_t *apply_session;
 
-  dt_imgid_t auto_3dcf_imgid;
-  int auto_3dcf_mode_done;
   gboolean auto_3dcf_running;
   guint auto_3dcf_timeout;
   guint auto_3dcf_generation;
@@ -1760,12 +1758,27 @@ static gpointer _worker_thread(gpointer data)
   return NULL;
 }
 
+typedef int (*auto_3dcf_get_mode_fn)(dt_iop_module_t *);
+
 static int _auto_3dcf_mode(void)
 {
   const char *value = dt_conf_get_string_const(DT_ASSISTANT_CONF_AUTO_3DCF_MODE);
   if(!g_strcmp0(value, "contrasty")) return 0;
   if(!g_strcmp0(value, "soft")) return 2;
   return 1;
+}
+
+static int _auto_3dcf_mode_for_darkroom(void)
+{
+  dt_iop_module_t *module = dt_workflow_find_module("3dcf");
+  if(module && module->gui_data && module->module)
+  {
+    gpointer symbol = NULL;
+    if(g_module_symbol(module->module, "dt_iop_3dcf_get_auto_mode", &symbol)
+       && symbol)
+      return ((auto_3dcf_get_mode_fn)symbol)(module);
+  }
+  return _auto_3dcf_mode();
 }
 
 static const char *_auto_3dcf_mode_name(const int mode)
@@ -1868,9 +1881,6 @@ static void _auto_3dcf_done(gpointer user_data)
       d->auto_3dcf_timeout = 0;
     }
     d->auto_3dcf_running = FALSE;
-    d->auto_3dcf_imgid = darktable.develop
-                          ? darktable.develop->image_storage.id : NO_IMGID;
-    d->auto_3dcf_mode_done = _auto_3dcf_mode();
     if(d->auto_3dcf_ctx == ctx)
     {
       d->auto_3dcf_ctx = NULL;
@@ -1946,10 +1956,7 @@ static gboolean _start_auto_3dcf(dt_lib_ai_assistant_t *d,
      || !dt_is_valid_imgid(darktable.develop->image_storage.id))
     return FALSE;
 
-  const dt_imgid_t imgid = darktable.develop->image_storage.id;
-  const int mode = _auto_3dcf_mode();
-  if(d->auto_3dcf_imgid == imgid && d->auto_3dcf_mode_done == mode)
-    return FALSE;
+  const int mode = _auto_3dcf_mode_for_darkroom();
 
   auto_3dcf_request_fn request = _auto_3dcf_symbol();
   if(!request) return FALSE;
@@ -1967,6 +1974,11 @@ static gboolean _start_auto_3dcf(dt_lib_ai_assistant_t *d,
     return FALSE;
   }
   g_free(snapshot_error);
+
+  // Apply the optional color look inside the same revert scope as the auto
+  // adjust, so a single revert undoes both. The look is only applied when its
+  // checkbox is set (see _apply_auto_3dcf_look), independent from the tone
+  // computation itself.
   const gboolean look_applied = _apply_auto_3dcf_look();
 
   g_free(d->pending_text);
@@ -2224,6 +2236,14 @@ static void _start_request(dt_lib_ai_assistant_t *d,
 {
   if(d->busy || d->pending || d->auto_3dcf_running || d->auto_agx_running)
     return;
+  // Only one automatic tone-mapper per image: 3DCF wins over AGX. Log the
+  // conflict so the user can see why their AGX settings were ignored.
+  if(dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF)
+     && (dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_LEVELS)
+         || dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_PIVOT)))
+    dt_print(DT_DEBUG_AI,
+             "[assistant] both 3DCF and AGX auto-adjust requested; "
+             "3DCF takes priority");
   if(_start_auto_3dcf(d, user_text, analyze)) return;
   if(_start_auto_agx(d, user_text, analyze)) return;
   _start_auto_3dcf_look_only(d);
@@ -2680,7 +2700,8 @@ static gboolean _batch_done_idle(gpointer data)
         = g_ptr_array_index(batch->results, i);
       if(item->applied)
         applied++;
-      else if(item->note)
+      else if(item->note && g_strcmp0(item->note, _("no change proposed")) != 0
+              && g_strcmp0(item->note, _("image statistics unavailable")) != 0)
       {
         failed++;
         char *line = g_strdup_printf(_("Batch image %d: %s"),
@@ -2815,13 +2836,18 @@ static gpointer _batch_thread(gpointer data)
       }
       else
       {
+        const gboolean rejected
+          = dt_assistant_error_is_vision_rejected(vision_plan_error);
         dt_print(DT_DEBUG_AI, "[assistant] batch %d: vision failed: %s",
                  imgid,
                  vision_plan_error ? vision_plan_error : "unknown error");
         g_free(vision_plan_error);
-        batch->send_image = FALSE;
-        vision_ok = FALSE;
-        _batch_disable_send_image(batch);
+        if(rejected)
+        {
+          batch->send_image = FALSE;
+          vision_ok = FALSE;
+          _batch_disable_send_image(batch);
+        }
       }
       g_free(plan_json);
     }
@@ -3650,8 +3676,6 @@ static void _image_changed_callback(gpointer instance, gpointer user_data)
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
 
   _auto_3dcf_cancel(d);
-  d->auto_3dcf_imgid = NO_IMGID;
-  d->auto_3dcf_mode_done = -1;
   _auto_agx_cancel(d);
   d->auto_agx_imgid = NO_IMGID;
   d->auto_agx_done_mask = 0;
@@ -3748,14 +3772,11 @@ static void _auto_3dcf_toggled(GtkToggleButton *button, gpointer user_data)
 
 static void _auto_3dcf_mode_changed(GtkComboBox *combo, gpointer user_data)
 {
-  dt_lib_module_t *self = (dt_lib_module_t *)user_data;
-  dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
+  (void)user_data;
   static const char *const modes[] = { "contrasty", "neutral", "soft" };
   const int index = gtk_combo_box_get_active(combo);
   dt_conf_set_string(DT_ASSISTANT_CONF_AUTO_3DCF_MODE,
                      modes[CLAMP(index, 0, 2)]);
-  d->auto_3dcf_imgid = NO_IMGID;
-  d->auto_3dcf_mode_done = -1;
 }
 
 static void _populate_3dcf_look_combo(dt_lib_ai_assistant_t *d)

@@ -32,6 +32,10 @@
 
 #define DT_ASSISTANT_HTTP_ATTEMPTS 3
 #define DT_ASSISTANT_NET_ATTEMPTS 2
+// Hard cap on a single provider response body. A misbehaving or hostile
+// server must not be able to grow the response GString without bound; the
+// callback aborts the transfer (CURLE_WRITE_ERROR) once this is exceeded.
+#define DT_ASSISTANT_MAX_RESPONSE_BYTES (32u * 1024u * 1024u)
 
 /* keyring slots written by the former cloud providers; cleared once on the
    first start after the upgrade */
@@ -419,6 +423,12 @@ static size_t _write_cb(char *ptr, size_t size, size_t nmemb, void *userdata)
 {
   GString *response = (GString *)userdata;
   const size_t bytes = size * nmemb;
+  if(response->len + bytes > DT_ASSISTANT_MAX_RESPONSE_BYTES)
+  {
+    // Abort the transfer; the caller turns CURLE_WRITE_ERROR into a clear
+    // "response too large" message.
+    return 0;
+  }
   g_string_append_len(response, ptr, bytes);
   return bytes;
 }
@@ -705,7 +715,10 @@ static gboolean _perform_model_post(const char *url,
 
   if(result != CURLE_OK)
   {
-    if(error) *error = g_strdup(curl_easy_strerror(result));
+    if(error)
+      *error = (result == CURLE_WRITE_ERROR)
+                 ? g_strdup(_("the model server response is too large to be processed"))
+                 : g_strdup(curl_easy_strerror(result));
     g_string_free(answer, TRUE);
     return FALSE;
   }
@@ -1043,7 +1056,10 @@ static gboolean _perform_model_get(const char *url,
 
   if(result != CURLE_OK)
   {
-    if(error) *error = g_strdup(curl_easy_strerror(result));
+    if(error)
+      *error = (result == CURLE_WRITE_ERROR)
+                 ? g_strdup(_("the model server response is too large to be processed"))
+                 : g_strdup(curl_easy_strerror(result));
     g_string_free(body, TRUE);
     return FALSE;
   }
@@ -1702,9 +1718,11 @@ static char *_chat(const dt_assistant_config_t *config,
     else if(result != CURLE_OK)
     {
       if(error)
-        *error = g_strdup_printf(_("the local model server request failed at "
-                                   "%s: %s"),
-                                 config->endpoint, curl_easy_strerror(result));
+        *error = (result == CURLE_WRITE_ERROR)
+                   ? g_strdup(_("the model server response is too large to be processed"))
+                   : g_strdup_printf(_("the local model server request failed at "
+                                       "%s: %s"),
+                                     config->endpoint, curl_easy_strerror(result));
       break;
     }
     else if(http_code >= 200 && http_code < 300)

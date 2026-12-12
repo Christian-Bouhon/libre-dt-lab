@@ -112,7 +112,7 @@ void dt_assistant_rec2020_to_linear_srgb(const float in[3], float out[3])
 
 static inline float _linear_to_srgb(const float v)
 {
-  if(v <= 0.0f) return 0.0f;
+  if(!isfinite(v) || v <= 0.0f) return 0.0f;
   if(v >= 1.0f) return 1.0f;
   return (v <= 0.0031308f) ? 12.92f * v : 1.055f * powf(v, 1.0f / 2.4f) - 0.055f;
 }
@@ -422,6 +422,7 @@ char *dt_assistant_stats_from_pixels(const float *pixels,
 gboolean dt_assistant_render_linear(const dt_imgid_t imgid,
                                     const int history_end,
                                     const int max_dim,
+                                    const char *filter,
                                     int *width,
                                     int *height,
                                     float **pixels,
@@ -459,7 +460,7 @@ gboolean dt_assistant_render_linear(const dt_imgid_t imgid,
                                FALSE,  // is_scaling
                                1.0,    // scale_factor
                                FALSE,  // thumbnail_export
-                               NULL,   // filter
+                               filter, // filter
                                FALSE,  // copy_metadata
                                FALSE,  // export_masks
                                DT_COLORSPACE_LIN_REC2020, NULL,
@@ -530,7 +531,7 @@ char *dt_assistant_stats_build(const dt_imgid_t imgid,
   int width = 0;
   int height = 0;
   float *pixels = NULL;
-  if(!dt_assistant_render_linear(imgid, -1, STATS_MAX_DIM, &width, &height,
+  if(!dt_assistant_render_linear(imgid, -1, STATS_MAX_DIM, NULL, &width, &height,
                                  &pixels, error))
   {
     if(error && !*error) *error = g_strdup(_("could not compute image statistics"));

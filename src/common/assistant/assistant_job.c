@@ -60,6 +60,31 @@ static gboolean _state_from_name(const char *name,
   return TRUE;
 }
 
+/* Type-checked JSON accessors. json_object_get_int_member() and
+   json_object_get_string_member() emit a runtime warning and return 0/NULL
+   when the member has the wrong type; a hand-edited or corrupted job file
+   must be tolerated rather than trusted. */
+static gboolean _json_int_member(JsonObject *object, const char *key,
+                                 gint64 *out)
+{
+  if(!object || !key || !out || !json_object_has_member(object, key))
+    return FALSE;
+  JsonNode *node = json_object_get_member(object, key);
+  if(!node || !JSON_NODE_HOLDS_VALUE(node)) return FALSE;
+  if(json_node_get_value_type(node) != G_TYPE_INT64) return FALSE;
+  *out = json_node_get_int(node);
+  return TRUE;
+}
+
+static const char *_json_string_member(JsonObject *object, const char *key)
+{
+  if(!object || !key || !json_object_has_member(object, key)) return NULL;
+  JsonNode *node = json_object_get_member(object, key);
+  if(!node || !JSON_NODE_HOLDS_VALUE(node)) return NULL;
+  if(json_node_get_value_type(node) != G_TYPE_STRING) return NULL;
+  return json_node_get_string(node);
+}
+
 char *dt_assistant_job_default_path(const char *id)
 {
   if(!id || !id[0]) return NULL;
@@ -299,9 +324,8 @@ dt_assistant_job_t *dt_assistant_job_load(const char *path, char **error)
   }
 
   JsonObject *object = json_node_get_object(root);
-  const gint64 version = json_object_has_member(object, "schema_version")
-                           ? json_object_get_int_member(object, "schema_version")
-                           : 0;
+  gint64 version = 0;
+  _json_int_member(object, "schema_version", &version);
   if(version != JOB_SCHEMA_VERSION)
   {
     if(error)
@@ -314,18 +338,10 @@ dt_assistant_job_t *dt_assistant_job_load(const char *path, char **error)
   dt_assistant_job_t *job = g_new0(dt_assistant_job_t, 1);
   job->schema_version = JOB_SCHEMA_VERSION;
   job->path = g_strdup(path);
-  const char *id = json_object_has_member(object, "id")
-                     ? json_object_get_string_member(object, "id")
-                     : NULL;
+  const char *id = _json_string_member(object, "id");
   job->id = g_strdup(id && id[0] ? id : "unknown");
-  job->created_us
-    = json_object_has_member(object, "created_us")
-        ? json_object_get_int_member(object, "created_us")
-        : 0;
-  job->updated_us
-    = json_object_has_member(object, "updated_us")
-        ? json_object_get_int_member(object, "updated_us")
-        : 0;
+  _json_int_member(object, "created_us", &job->created_us);
+  _json_int_member(object, "updated_us", &job->updated_us);
   job->items = g_ptr_array_new_with_free_func(_item_free);
 
   if(!json_object_has_member(object, "items")
@@ -341,23 +357,20 @@ dt_assistant_job_t *dt_assistant_job_load(const char *path, char **error)
   for(guint i = 0; i < json_array_get_length(items); i++)
   {
     JsonObject *entry = json_array_get_object_element(items, i);
-    if(!entry || !json_object_has_member(entry, "imgid")) continue;
+    if(!entry) continue;
 
-    const gint64 imgid = json_object_get_int_member(entry, "imgid");
+    gint64 imgid = 0;
+    if(!_json_int_member(entry, "imgid", &imgid)) continue;
     if(!dt_is_valid_imgid((dt_imgid_t)imgid)) continue;
 
     dt_assistant_job_state_t state = DT_ASSISTANT_JOB_PENDING;
-    const char *state_name = json_object_has_member(entry, "state")
-                               ? json_object_get_string_member(entry, "state")
-                               : "pending";
+    const char *state_name = _json_string_member(entry, "state");
     if(!_state_from_name(state_name, &state)) state = DT_ASSISTANT_JOB_PENDING;
 
     dt_assistant_job_item_t *item = g_new0(dt_assistant_job_item_t, 1);
     item->imgid = (dt_imgid_t)imgid;
     item->state = state;
-    const char *note = json_object_has_member(entry, "note")
-                         ? json_object_get_string_member(entry, "note")
-                         : NULL;
+    const char *note = _json_string_member(entry, "note");
     item->note = (note && note[0]) ? g_strdup(note) : NULL;
     g_ptr_array_add(job->items, item);
   }

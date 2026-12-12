@@ -282,7 +282,7 @@ static gboolean _stats_double(JsonObject *object, const char *key, double *out)
   if(type != G_TYPE_DOUBLE && type != G_TYPE_INT64 && type != G_TYPE_INT)
     return FALSE;
   *out = json_node_get_double(node);
-  return TRUE;
+  return isfinite(*out);
 }
 
 static void _read_stats(const char *json, _series_stats_t *out)
@@ -386,7 +386,8 @@ char *dt_assistant_series_offset_json(const char *base_json,
     }
 
     if(fabs(delta) < 1e-6) continue;
-    const double value = json_object_get_double_member(change, "value");
+    double value = 0.0;
+    if(!_stats_double(change, "value", &value)) continue;
     json_object_set_double_member(change, "value", value + delta);
   }
 

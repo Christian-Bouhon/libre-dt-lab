@@ -705,6 +705,7 @@ static float st_auto_eval_y_tm(float y_scene, double peak_nits)
 static inline double st_auto_percent_to_nits(float percent) { return 200.0 * (1.0 + (double)percent / 100.0); }
 static inline float  st_auto_nits_to_percent(double nits)   { return (float)((nits / 200.0 - 1.0) * 100.0); }
 
+
 /**
    Computes a set of tone/contrast settings from scene content and writes
    them into params.
@@ -723,10 +724,14 @@ static inline float  st_auto_nits_to_percent(double nits)   { return (float)((ni
                    space). > 0: used as a direct exposure anchor (no bias),
                    instead of the trimmed geometric mean. <= 0: trimmed
                    geometric mean (automatic behavior). */
+// upstream_exposure_ev: NAN means legacy/manual behavior (unchanged). A finite
+// value enables policy B for batch/group: compensate scene luminance but
+// preserve creative exposure, so measured grey is interpreted as (scene * 2^ev).
 static void auto_adjust_3dcf_params(const float *in, int width, int height, int ch,
                                      dt_iop_3dcf_params_t *params,
                                      dt_iop_st_auto_mode_t mode,
-                                     float picked_grey_y)
+                                     float picked_grey_y,
+                                     const float upstream_exposure_ev)
 {
   const size_t total_pixels = (size_t)width * (size_t)height;
   if(!in || total_pixels == 0 || !params || ch < 3) return;
@@ -765,7 +770,7 @@ static void auto_adjust_3dcf_params(const float *in, int width, int height, int 
     const float b = in[ch * i + 2];
     const float y = (float)(luma_r * r + luma_g * g + luma_b * b);
 
-    if(y > 1e-6f)
+    if(isfinite(y) && y > 1e-6f)
     {
       sample_count++;
 
@@ -844,14 +849,24 @@ static void auto_adjust_3dcf_params(const float *in, int width, int height, int 
   else
     scene_grey_y = target_middle_grey; /* safety fallback: degenerate scene */
 
-  const float ev_shift = log2f(target_middle_grey / scene_grey_y);
-  params->input_exposure = fmaxf(fminf(ev_shift, 2.0f), -2.0f); /* slider bound */
+  // Policy B (batch/group only, when upstream_exposure_ev is finite):
+  // compensate scene luminance while preserving upstream exposure.
+  // The sampled buffer is after exposure, so scene_grey = scene_grey_y / 2^ev_exp.
+  // Manual auto keeps legacy math unchanged (upstream_exposure_ev == NAN).
+  const gboolean policy_b = isfinite(upstream_exposure_ev);
+  const float scene_grey = policy_b
+                             ? (scene_grey_y / exp2f(upstream_exposure_ev))
+                             : scene_grey_y;
+  const float ev_shift = log2f(target_middle_grey / fmaxf(scene_grey, 1e-12f));
+  const float applied_shift = fmaxf(fminf(ev_shift, 2.0f), -2.0f); /* slider bound */
+  params->input_exposure = applied_shift;
+  const float shift_for_calc = policy_b ? applied_shift : ev_shift;
 
   /* High percentile of the scene (before exposure), re-expressed in linear
-     AFTER the exposure shift just set. */
+     AFTER the exposure shift. */
   {
     const double ev_high_scene = ST_AUTO_HIST_EV_MIN + ((double)hi_bin + 0.5) / hist_scale;
-    const float y_high_shifted = exp2f((float)ev_high_scene + ev_shift);
+    const float y_high_shifted = exp2f((float)ev_high_scene + shift_for_calc);
 
     /* Bisection on peak_luminance (in nits). See the section header comment:
        y_tm GROWS with peak_nits for a fixed scene value, so reducing
@@ -888,16 +903,17 @@ static void auto_adjust_3dcf_params(const float *in, int width, int height, int 
     params->peak_luminance = fmaxf(fminf(st_auto_nits_to_percent(peak_nits), 100.0f), -100.0f);
   }
 
-  /* 1.3 Contrast pivot: where the middle grey point, exactly as exposed
-     (target_middle_grey -- ev_shift lands it exactly on 0.18 by
-     construction, see above), lands in the y_tm domain with the
-     peak_luminance determined above. The pipeline uses this parameter
-     inverted (ctx->contrast_pivot = 1 - p->contrast_pivot). Anchoring the
-     pivot on anything other than the actually-exposed point misaligns the
-     S-curve from the subject. */
+  /* 1.3 Contrast pivot: where the middle grey point, as actually exposed
+     (scene anchor shifted by the clamped exposure), lands in the y_tm domain
+     with the peak_luminance determined above. The pipeline uses this
+     parameter inverted (ctx->contrast_pivot = 1 - p->contrast_pivot).
+     Anchoring the pivot on anything other than the actually-exposed point
+     misaligns the S-curve from the subject. */
   {
     const double peak_nits = st_auto_percent_to_nits(params->peak_luminance);
-    const float y_tm_grey = st_auto_eval_y_tm(target_middle_grey, peak_nits);
+    const float exposed_grey = policy_b ? (scene_grey_y * exp2f(applied_shift))
+                                        : target_middle_grey;
+    const float y_tm_grey = st_auto_eval_y_tm(exposed_grey, peak_nits);
     params->contrast_pivot = fmaxf(fminf(1.0f - y_tm_grey, 0.99f), 0.01f);
   }
 
@@ -910,8 +926,9 @@ static void auto_adjust_3dcf_params(const float *in, int width, int height, int 
   size_t var_count = 0;
   double sum_sq_shadow = 0.0, sum_sq_highlight = 0.0;
   size_t shadow_count = 0, highlight_count = 0;
-  const float log_pivot = log2f(target_middle_grey);
-  const float exposure_factor = exp2f(ev_shift);
+  const float log_pivot = log2f(policy_b ? fmaxf(scene_grey_y * exp2f(applied_shift), 1e-12f)
+                                         : target_middle_grey);
+  const float exposure_factor = exp2f(shift_for_calc);
 
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static) \
@@ -924,7 +941,7 @@ static void auto_adjust_3dcf_params(const float *in, int width, int height, int 
     const float b = in[ch * i + 2];
     const float y = (float)(luma_r * r + luma_g * g + luma_b * b) * exposure_factor;
 
-    if(y > 1e-3f)
+    if(isfinite(y) && y > 1e-3f)
     {
       const float diff = log2f(y) - log_pivot;
       sum_sq_diff += (double)diff * (double)diff;
@@ -1027,7 +1044,8 @@ gboolean dt_iop_3dcf_auto_apply(dt_iop_module_t *self,
                                 const int width,
                                 const int height,
                                 const int ch,
-                                const int mode)
+                                const int mode,
+                                const float upstream_exposure_ev)
 {
   if(!self || !self->params || !in || width <= 0 || height <= 0 || ch < 3
      || self->params_size < (int)sizeof(dt_iop_3dcf_params_t))
@@ -1041,7 +1059,8 @@ gboolean dt_iop_3dcf_auto_apply(dt_iop_module_t *self,
   dt_iop_3dcf_params_t before;
   memcpy(&before, self->params, sizeof(before));
   auto_adjust_3dcf_params(in, width, height, ch,
-                          (dt_iop_3dcf_params_t *)self->params, auto_mode, 0.0f);
+                          (dt_iop_3dcf_params_t *)self->params, auto_mode,
+                          0.0f, upstream_exposure_ev);
   return memcmp(&before, self->params, sizeof(before)) != 0;
 }
 
@@ -1082,6 +1101,21 @@ void dt_iop_3dcf_cancel_auto(dt_iop_module_t *self)
   g->assistant_auto_done = NULL;
   g->assistant_auto_data = NULL;
 }
+
+/* Return the current auto-adjust mode selected in the module UI.
+   Used by the darkroom assistant so it triggers the same pipette mode as the
+   manual auto-adjust button. */
+__attribute__((visibility("default")))
+int dt_iop_3dcf_get_auto_mode(dt_iop_module_t *self)
+{
+  if(!self || !self->gui_data) return DT_ST_AUTO_NEUTRAL;
+  dt_iop_3dcf_gui_data_t *g = self->gui_data;
+  const int combo_idx = dt_bauhaus_combobox_get(g->auto_mode_combo);
+  if(combo_idx >= DT_ST_AUTO_CONTRASTY && combo_idx <= DT_ST_AUTO_SOFT)
+    return combo_idx;
+  return DT_ST_AUTO_NEUTRAL;
+}
+
 
 /* Changing the combobox selection doesn't move the picker's sampled area:
    the framework (_record_point_area() in gui/color_picker_proxy.c) only
@@ -2795,8 +2829,9 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
         res->self = self;
         res->generation = g->auto_requested_generation;
         memcpy(&res->params, &d->params, sizeof(dt_iop_3dcf_params_t));
+        // Manual auto-adjust keeps its historical behavior.
         auto_adjust_3dcf_params((const float *)ivoid, width, height, ch, &res->params,
-                                mode, picked_grey);
+                                mode, picked_grey, NAN);
         g_idle_add(_auto_apply_to_gui, res); /* passe la main au thread GUI */
       }
     }

@@ -1243,7 +1243,46 @@ gboolean dt_imageio_export_with_flags(const dt_imgid_t imgid,
 
   if(filter)
   {
-    if(!strncmp(filter, "pre:", 4))
+    if(!strncmp(filter, "prem:", 5))
+    {
+      // disable a specific module instance and everything after it: returns the
+      // module's real input buffer (pipeline order), not a history prefix
+      const char *spec = filter + 5;
+      const char *sep = strrchr(spec, '#');
+      if(sep)
+      {
+        char *op = g_strndup(spec, (gsize)(sep - spec));
+        const int prio = atoi(sep + 1);
+        gboolean found = FALSE;
+        for(GList *nodes = pipe.nodes; nodes; nodes = g_list_next(nodes))
+        {
+          dt_dev_pixelpipe_iop_t *piece = nodes->data;
+          if(piece && piece->module && !g_strcmp0(piece->module->op, op)
+             && piece->module->multi_priority == prio)
+          {
+            found = TRUE;
+            break;
+          }
+        }
+        if(found)
+        {
+          for(GList *nodes = g_list_last(pipe.nodes); nodes; nodes = g_list_previous(nodes))
+          {
+            dt_dev_pixelpipe_iop_t *piece = nodes->data;
+            if(!piece) continue;
+            const gboolean target = piece->module
+                                    && !g_strcmp0(piece->module->op, op)
+                                    && piece->module->multi_priority == prio;
+            piece->enabled = FALSE;
+            if(target) break;
+          }
+        }
+        g_free(op);
+      }
+      else
+        dt_dev_pixelpipe_disable_after(&pipe, spec);
+    }
+    else if(!strncmp(filter, "pre:", 4))
       dt_dev_pixelpipe_disable_after(&pipe, filter + 4);
     if(!strncmp(filter, "post:", 5))
       dt_dev_pixelpipe_disable_before(&pipe, filter + 5);

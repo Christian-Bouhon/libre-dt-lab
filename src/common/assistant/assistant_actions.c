@@ -1717,7 +1717,7 @@ static gboolean _revert_snapshot(const dt_imgid_t imgid,
 // ---- headless auto 3DCF / AGX used by the lighttable batch ----------------
 
 typedef gboolean (*auto_3dcf_apply_fn)(dt_iop_module_t *, const float *,
-                                       int, int, int, int);
+                                       int, int, int, int, float);
 typedef gboolean (*auto_3dcf_set_look_fn)(dt_iop_module_t *, int);
 typedef void (*auto_agx_levels_fn)(dt_iop_module_t *, float);
 typedef gboolean (*auto_agx_pivot_fn)(dt_iop_module_t *, const float *,
@@ -1734,64 +1734,55 @@ static gpointer _module_symbol(dt_iop_module_t *module, const char *name)
 
 // dt_dev_exposure_get_effective_exposure() is gated on the darkroom view and
 // looks at the live develop copy, so the batch asks the exposure module itself.
-static float _effective_exposure_for_dev(dt_develop_t *dev)
+// When target is non-NULL, sum enabled exposure modules before target in pipeline
+// order (policy B: auto compensates scene luminance but preserves exposure).
+static float _effective_exposure_for_dev(dt_develop_t *dev,
+                                         dt_iop_module_t *target)
 {
+  float ev = 0.0f;
   for(GList *l = dev->iop; l; l = g_list_next(l))
   {
     dt_iop_module_t *module = l->data;
+    if(target && module == target) break;
     if(module && module->enabled && !g_strcmp0(module->op, "exposure"))
     {
       exposure_effective_fn effective
         = (exposure_effective_fn)_module_symbol(module,
                                                 "dt_iop_exposure_effective_ev");
-      return effective ? effective(module) : 0.0f;
+      if(effective) ev += effective(module);
     }
   }
-  return 0.0f;
-}
-
-// Number of history items that precede `operation` at the current history end,
-// i.e. the history_end to render the module's input buffer.
-static int _history_before_module(dt_develop_t *dev, const char *operation)
-{
-  int index = 0;
-  for(GList *l = dev->history; l && index < dev->history_end;
-      l = g_list_next(l), index++)
-  {
-    const dt_dev_history_item_t *hist = l->data;
-    if(hist && !g_strcmp0(hist->op_name, operation)
-       && hist->multi_priority == 0)
-      return index;
-  }
-  return -1;
+  return ev;
 }
 
 static gboolean _render_module_input(dt_develop_t *dev,
                                      const dt_imgid_t imgid,
-                                     const char *operation,
+                                     dt_iop_module_t *module,
                                      int *width,
                                      int *height,
                                      float **pixels)
 {
-  const int end = _history_before_module(dev, operation);
-  if(end <= 0)
-  {
-    dt_print(DT_DEBUG_AI,
-             "[assistant] cannot sample the input of `%s`: no history before it",
-             operation);
+  if(!dev || !module)
     return FALSE;
-  }
 
+  // `prem:<op>#<multi_priority>` disables the target module instance and
+  // everything after it in pipeline order, so the render returns the target's
+  // real input buffer. This uses current history state (history_end = -1) and
+  // pipeline order, never a history prefix.
+  char *filter = g_strdup_printf("prem:%s#%d", module->op,
+                                 module->multi_priority);
   char *render_error = NULL;
-  if(!dt_assistant_render_linear(imgid, end, 1024, width, height, pixels,
-                                 &render_error))
+  const gboolean ok = dt_assistant_render_linear(imgid, -1, 1024, filter,
+                                                 width, height, pixels,
+                                                 &render_error);
+  if(!ok)
   {
     dt_print(DT_DEBUG_AI, "[assistant] cannot sample the input of `%s`: %s",
-             operation, render_error ? render_error : "render failed");
+             module->op, render_error ? render_error : "render failed");
     g_free(render_error);
-    return FALSE;
   }
-  return TRUE;
+  g_free(filter);
+  return ok;
 }
 
 static gboolean _ensure_snapshot(const dt_imgid_t imgid,
@@ -1842,11 +1833,14 @@ static gboolean _auto_apply_3dcf(const dt_imgid_t imgid,
       int width = 0;
       int height = 0;
       float *pixels = NULL;
-      if(apply && _render_module_input(&dev, imgid, "3dcf", &width, &height,
+      if(apply && _render_module_input(&dev, imgid, module, &width, &height,
                                        &pixels))
       {
+        // Policy B (batch/group only): compensate scene luminance but preserve
+        // creative exposure. Manual darkroom pipette keeps historical behavior.
+        const float upstream_ev = _effective_exposure_for_dev(&dev, module);
         changed = apply(module, pixels, width, height, 4,
-                        config->auto_3dcf_mode);
+                        config->auto_3dcf_mode, upstream_ev);
         g_free(pixels);
       }
       else
@@ -1911,7 +1905,7 @@ static gboolean _auto_apply_agx(const dt_imgid_t imgid,
     {
       auto_agx_levels_fn levels
         = (auto_agx_levels_fn)_module_symbol(module, "dt_iop_agx_auto_levels");
-      if(levels) levels(module, _effective_exposure_for_dev(&dev));
+      if(levels) levels(module, _effective_exposure_for_dev(&dev, module));
     }
 
     if(want_pivot)
@@ -1921,7 +1915,7 @@ static gboolean _auto_apply_agx(const dt_imgid_t imgid,
       int width = 0;
       int height = 0;
       float *pixels = NULL;
-      if(pivot && _render_module_input(&dev, imgid, "agx", &width, &height,
+      if(pivot && _render_module_input(&dev, imgid, module, &width, &height,
                                        &pixels))
       {
         // The buffer is linear Rec2020, so describe it with that profile even
