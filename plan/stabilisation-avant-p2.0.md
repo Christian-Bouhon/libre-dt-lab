@@ -1,7 +1,7 @@
 # Stabilisation assistant avant P2.0
 
 Date: 2026-12-12
-Statut: validé par l'utilisateur (analyse + décisions ci-dessous)
+Statut: **S0 clôturé** (2026-12-12). Validé par l'utilisateur, codé, testé et commité. S1 (banc) reste à faire.
 Portée: debug / stabilité / robustesse de l'assistant existant. P2.6 reste l'objectif, mais P2.0 vient d'abord.
 
 ## Décisions validées
@@ -141,6 +141,42 @@ Critères de sortie S0 :
 - pas de crash NaN/Inf ;
 - rapport lot correct (applied/skipped/failed) ;
 - doc mise à jour pour décrire le comportement réel.
+
+## Bilan S0 (clôturé le 2026-12-12)
+
+État vérifié dans le code, pas de mémoire. Commits : `a7f2530d91` (stabilisation),
+`cf358f6d4a` (auto 3DCF chambre noire par le chemin lot), `295bb3575e` (préférence
+panneau chambre noire), `4ddff2a7c3` (doc + fr), `343c6094b4` (pivot clampé).
+
+| Item | État | Où |
+|---|---|---|
+| S0.1 entrée = buffer réel du module | fait | `assistant_actions.c:1758` `_render_module_input()`, filtre `prem:%s#%d` + `history_end = -1` |
+| S0.2 politique B | fait | `3dcf.c:856` `policy_b = isfinite(upstream_exposure_ev)` |
+| S0.3 mode depuis le combo module, pas de skip stale | fait | `ai_assistant.c:1756` `_auto_3dcf_mode()`, appelé en 1847, 3457, 3533 |
+| S0.4 clamp `applied_shift` propagé | fait | `343c6094b4` : `shift_clamped`, `shift_for_calc`, `pivot_anchor` |
+| S0.4 plafond réponse provider 32 Mio | fait | `assistant_provider.c:38` `DT_ASSISTANT_MAX_RESPONSE_BYTES`, test en 426 |
+| S0.4 NaN/Inf stats, JSON job/series | fait | `assistant_stats.c`, `assistant_job.c`, `assistant_series.c` + 3 tests |
+| S0.5 une entrée d'historique par module | fait | `_ensure_snapshot()` + `dt_assistant_auto_apply_3dcf_image()` |
+| S0.5 erreurs de parse capturées | fait | 5 sites dans `ai_assistant.c` |
+| S0.5 fallback aperçu limité au rejet vision | fait | `dt_assistant_error_is_vision_rejected()` → `_batch_disable_send_image()`, `ai_assistant.c:2751` |
+| S0.5 rapport lot applied/failed/unchanged | fait | boucle `_batch_done_idle`, `ai_assistant.c:2599` |
+| S0.6 tests | fait | 13 ctest verts, dont `test_3dcf` (5 cas) |
+| Doc alignée sur le réel | fait | `dev-doc/AI_ASSISTANT.md`, `RELEASE_NOTES.md`, `po/fr.po` |
+
+Résultat mesuré du correctif de pivot (balayage synthétique texturé ±2 EV,
+chemin manuel) : gris 0.02 → pivot 0.59556 à 0.71871 ; gris 0.005 → 0.89537 ;
+gris 1.0 → `peak_luminance` 0.0 à 91.4 %. Contraste, toe et épaule invariants
+(mesurés en EV). Chemin lot : sortie identique au bit près.
+
+### Reporté à la période de freeze avant 1.2.0
+
+- Test unitaire du plafond provider : le seuil n'est pas paramétrable, il faudrait
+  l'exposer pour le test.
+- Test du compteur applied/failed/unchanged : la logique est inline dans un
+  callback idle GUI, il faudrait en extraire un helper.
+- Parité chambre noire / lot en GUI sur IMCB5518.DNG (imgid 28358), et revert de
+  lot : validation manuelle, à faire pendant le freeze.
+- Banc S1 (500 images).
 
 ## S1 — P2.0 (banc, après S0)
 
