@@ -860,7 +860,17 @@ static void auto_adjust_3dcf_params(const float *in, int width, int height, int 
   const float ev_shift = log2f(target_middle_grey / fmaxf(scene_grey, 1e-12f));
   const float applied_shift = fmaxf(fminf(ev_shift, 2.0f), -2.0f); /* slider bound */
   params->input_exposure = applied_shift;
-  const float shift_for_calc = policy_b ? applied_shift : ev_shift;
+  /* The slider bound can cut the shift. When it does, the module cannot reach
+     target_middle_grey: the grey it produces is scene_grey_y * 2^applied.
+     Both the deviation scaling and the pivot must then follow the applied
+     shift, or they describe an exposure the module never makes. Inside the
+     bound, the legacy math below is kept bit for bit. */
+  const gboolean shift_clamped = (applied_shift != ev_shift);
+  const float shift_for_calc
+    = (policy_b || shift_clamped) ? applied_shift : ev_shift;
+  const float pivot_anchor
+    = (policy_b || shift_clamped) ? scene_grey_y * exp2f(applied_shift)
+                                  : target_middle_grey;
 
   /* High percentile of the scene (before exposure), re-expressed in linear
      AFTER the exposure shift. */
@@ -911,8 +921,7 @@ static void auto_adjust_3dcf_params(const float *in, int width, int height, int 
      misaligns the S-curve from the subject. */
   {
     const double peak_nits = st_auto_percent_to_nits(params->peak_luminance);
-    const float exposed_grey = policy_b ? (scene_grey_y * exp2f(applied_shift))
-                                        : target_middle_grey;
+    const float exposed_grey = pivot_anchor;
     const float y_tm_grey = st_auto_eval_y_tm(exposed_grey, peak_nits);
     params->contrast_pivot = fmaxf(fminf(1.0f - y_tm_grey, 0.99f), 0.01f);
   }
@@ -926,8 +935,7 @@ static void auto_adjust_3dcf_params(const float *in, int width, int height, int 
   size_t var_count = 0;
   double sum_sq_shadow = 0.0, sum_sq_highlight = 0.0;
   size_t shadow_count = 0, highlight_count = 0;
-  const float log_pivot = log2f(policy_b ? fmaxf(scene_grey_y * exp2f(applied_shift), 1e-12f)
-                                         : target_middle_grey);
+  const float log_pivot = log2f(fmaxf(pivot_anchor, 1e-12f));
   const float exposure_factor = exp2f(shift_for_calc);
 
 #ifdef _OPENMP
