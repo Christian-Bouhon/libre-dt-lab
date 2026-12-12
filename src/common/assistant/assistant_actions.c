@@ -1945,6 +1945,18 @@ static gboolean _auto_apply_agx(const dt_imgid_t imgid,
   return changed;
 }
 
+guint dt_assistant_auto_apply_3dcf_image(
+  const dt_imgid_t imgid,
+  const dt_assistant_auto_config_t *config,
+  int *snap_id,
+  int *history_end,
+  char **error)
+{
+  if(error) *error = NULL;
+  if(!dt_is_valid_imgid(imgid) || !config) return 0;
+  return _auto_apply_3dcf(imgid, config, snap_id, history_end, error) ? 1 : 0;
+}
+
 guint dt_assistant_auto_apply_image(const dt_imgid_t imgid,
                                     const dt_assistant_auto_config_t *config,
                                     int *snap_id,
@@ -1957,7 +1969,9 @@ guint dt_assistant_auto_apply_image(const dt_imgid_t imgid,
   // 3DCF first: its history item must be in the database before AGX samples
   // its own input buffer, like the darkroom order.
   guint applied = 0;
-  if(_auto_apply_3dcf(imgid, config, snap_id, history_end, error)) applied++;
+  if(dt_assistant_auto_apply_3dcf_image(imgid, config, snap_id, history_end,
+                                        error))
+    applied++;
   if(error && *error) return applied;
   if(_auto_apply_agx(imgid, config, snap_id, history_end, error)) applied++;
   if(applied)
@@ -2001,6 +2015,7 @@ gboolean dt_assistant_apply_plan_to_image(const dt_imgid_t imgid,
   }
 
   gboolean applied = FALSE;
+  GList *touched = NULL; // modules that received at least one change
   for(guint i = 0; i < plan->changes->len; i++)
   {
     dt_assistant_change_t *change = g_ptr_array_index(plan->changes, i);
@@ -2041,11 +2056,18 @@ gboolean dt_assistant_apply_plan_to_image(const dt_imgid_t imgid,
 
     *(float *)((char *)module->params + field->header.offset) = proposed;
     module->enabled = TRUE;
-    // This develop copy is headless: dt_dev_init(dev, FALSE) leaves the pixel
-    // pipes NULL, so the history item must not try to flag them as changed.
-    dt_dev_add_history_item_ext(&dev, module, TRUE, TRUE);
+    if(!g_list_find(touched, module)) touched = g_list_append(touched, module);
     applied = TRUE;
   }
+
+  // One history entry per module, as the darkroom apply session does: a plan
+  // touching several parameters of the same module stays a single step.
+  // This develop copy is headless: dt_dev_init(dev, FALSE) leaves the pixel
+  // pipes NULL, so the history item must not try to flag them as changed.
+  for(GList *l = touched; l; l = g_list_next(l))
+    dt_dev_add_history_item_ext(&dev, l->data, TRUE, TRUE);
+  g_list_free(touched);
+  touched = NULL;
 
   if(!applied)
   {
@@ -2068,6 +2090,7 @@ gboolean dt_assistant_apply_plan_to_image(const dt_imgid_t imgid,
   return TRUE;
 
 fail:
+  g_list_free(touched);
   if(own_snapshot) dt_history_snapshot_clear(imgid, local_snap);
   dt_dev_cleanup(&dev);
   return FALSE;

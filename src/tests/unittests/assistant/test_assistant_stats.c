@@ -266,6 +266,45 @@ static void test_exposure_fields(void **state)
   assert_false(dt_assistant_stats_get_exposure(NULL, &bias, &suggested));
 }
 
+static void test_non_finite_pixels(void **state)
+{
+  (void)state;
+  // Broken GPU kernels or uninitialised buffers can hand over NaN and
+  // infinite pixels. They must be neutralised, not propagated into the JSON
+  // that the assistant sends to the model.
+  float *pixels = _uniform_pixels(0.05f, 0.05f, 0.05f, 8, 8);
+  for(int i = 0; i < 6; i++)
+  {
+    pixels[i * 4 + 0] = NAN;
+    pixels[i * 4 + 1] = NAN;
+    pixels[i * 4 + 2] = NAN;
+  }
+  for(int i = 6; i < 12; i++)
+  {
+    pixels[i * 4 + 0] = INFINITY;
+    pixels[i * 4 + 1] = -INFINITY;
+    pixels[i * 4 + 2] = INFINITY;
+  }
+
+  const stats_json_t stats = _stats_from_pixels(pixels, 8, 8, 0.0f);
+  g_free(pixels);
+
+  GList *members = json_object_get_members(stats.object);
+  guint checked = 0;
+  for(GList *l = members; l; l = g_list_next(l))
+  {
+    JsonNode *node = json_object_get_member(stats.object, l->data);
+    if(!node) continue;
+    const GType type = json_node_get_value_type(node);
+    if(type != G_TYPE_DOUBLE && type != G_TYPE_INT64) continue;
+    assert_true(isfinite(json_node_get_double(node)));
+    checked++;
+  }
+  g_list_free(members);
+  assert_true(checked > 5);
+  _stats_free(stats);
+}
+
 int main(int argc, char *argv[])
 {
   (void)argc;
@@ -281,6 +320,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_dark_image_stats),
     cmocka_unit_test(test_subject_shadow_stats),
     cmocka_unit_test(test_exposure_fields),
+    cmocka_unit_test(test_non_finite_pixels),
   };
 
   return cmocka_run_group_tests(tests, NULL, NULL);

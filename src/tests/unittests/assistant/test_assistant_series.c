@@ -16,6 +16,7 @@
     along with darktable.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -231,6 +232,26 @@ static void test_offsets_invalid(void **state)
   g_free(error);
 }
 
+static void test_offsets_non_finite_stats(void **state)
+{
+  (void)state;
+  // A statistics payload with a wrongly typed member must read as zero, not
+  // poison the offset. The resulting value has to stay finite.
+  const char *base
+    = "{\"changes\":[{\"operation\":\"exposure\",\"param\":\"exposure\","
+      "\"value\":0.4}]}";
+  const char *reference = "{\"suggested_exposure_ev\":0.0}";
+  const char *image = "{\"suggested_exposure_ev\":\"not a number\"}";
+
+  char *json = dt_assistant_series_offset_json(base, image, reference, NULL);
+  assert_non_null(json);
+  double value = 0.0;
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(isfinite(value));
+  assert_true(fabs(value - 0.4) < 1e-5);
+  g_free(json);
+}
+
 int main(int argc, char *argv[])
 {
   (void)argc;
@@ -245,6 +266,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_offsets_cap),
     cmocka_unit_test(test_offsets_without_stats),
     cmocka_unit_test(test_offsets_invalid),
+    cmocka_unit_test(test_offsets_non_finite_stats),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

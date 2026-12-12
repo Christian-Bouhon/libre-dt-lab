@@ -31,6 +31,7 @@
 #include "common/darktable.h"
 #include "common/history_snapshot.h"
 #include "common/image.h"
+#include "common/iop_order.h"
 #include "common/selection.h"
 #include "common/tags.h"
 #include "control/control.h"
@@ -51,7 +52,6 @@
 
 DT_MODULE(1)
 
-typedef struct dt_assistant_3dcf_ctx_t dt_assistant_3dcf_ctx_t;
 typedef struct dt_assistant_agx_ctx_t dt_assistant_agx_ctx_t;
 
 typedef struct
@@ -101,10 +101,9 @@ typedef struct
   GPtrArray *history;
   dt_assistant_apply_session_t *apply_session;
 
-  gboolean auto_3dcf_running;
-  guint auto_3dcf_timeout;
-  guint auto_3dcf_generation;
-  dt_assistant_3dcf_ctx_t *auto_3dcf_ctx;
+  int auto_3dcf_snap;
+  int auto_3dcf_history_end;
+  dt_imgid_t auto_3dcf_imgid;
   char *pending_text;
   gboolean pending_analyze;
 
@@ -165,13 +164,6 @@ typedef struct
   char *user;
   char *assistant;
 } dt_assistant_turn_t;
-
-struct dt_assistant_3dcf_ctx_t
-{
-  dt_lib_ai_assistant_t *panel;
-  guint generation;
-  gint refs;
-};
 
 struct dt_assistant_agx_ctx_t
 {
@@ -237,7 +229,7 @@ static void _start_prompt(dt_lib_ai_assistant_t *d,
 static void _start_request_now(dt_lib_ai_assistant_t *d,
                                const char *user_text,
                                gboolean analyze);
-static void _auto_3dcf_cancel(dt_lib_ai_assistant_t *d);
+static void _auto_3dcf_forget(dt_lib_ai_assistant_t *d);
 static void _auto_agx_cancel(dt_lib_ai_assistant_t *d);
 static void _update_3dcf_widgets(dt_lib_ai_assistant_t *d);
 static void _update_agx_widgets(dt_lib_ai_assistant_t *d);
@@ -460,10 +452,11 @@ static void _update_buttons(dt_lib_ai_assistant_t *d)
     = darktable.develop && dt_is_valid_imgid(darktable.develop->image_storage.id);
   const gboolean has_selected = _selected_changes(d) > 0;
   const gboolean has_revert = (d->revert && d->revert->len > 0)
+                              || d->auto_3dcf_snap > 0
                               || dt_assistant_apply_session_has_changes(
                                    d->apply_session);
 
-  const gboolean idle = !d->busy && !d->auto_3dcf_running
+  const gboolean idle = !d->busy
                         && !d->auto_agx_running && !d->pending;
   const gboolean lighttable = dt_view_get_current() == DT_VIEW_LIGHTTABLE;
   const gboolean no_batch = d->batch == NULL;
@@ -473,8 +466,7 @@ static void _update_buttons(dt_lib_ai_assistant_t *d)
   gtk_widget_set_sensitive(d->apply_button, has_image && idle && has_selected);
   gtk_widget_set_sensitive(d->revert_button, has_image && idle && has_revert);
   gtk_widget_set_sensitive(d->stop_button,
-                           d->busy || d->auto_3dcf_running
-                           || d->auto_agx_running);
+                           d->busy || d->auto_agx_running);
   gtk_widget_set_sensitive(d->settings_button, TRUE);
   gtk_widget_set_sensitive(d->send_image, d->send_image_available && no_batch);
   const gboolean send_image
@@ -516,11 +508,6 @@ static void _update_buttons(dt_lib_ai_assistant_t *d)
 
 static void _update_idle_status(dt_lib_ai_assistant_t *d)
 {
-  if(d->auto_3dcf_running)
-  {
-    _set_status(d, _("Auto-adjusting 3DCF…"));
-    return;
-  }
   if(d->auto_agx_running)
   {
     _set_status(d, _("Computing AGX auto levels…"));
@@ -1758,27 +1745,12 @@ static gpointer _worker_thread(gpointer data)
   return NULL;
 }
 
-typedef int (*auto_3dcf_get_mode_fn)(dt_iop_module_t *);
-
 static int _auto_3dcf_mode(void)
 {
   const char *value = dt_conf_get_string_const(DT_ASSISTANT_CONF_AUTO_3DCF_MODE);
   if(!g_strcmp0(value, "contrasty")) return 0;
   if(!g_strcmp0(value, "soft")) return 2;
   return 1;
-}
-
-static int _auto_3dcf_mode_for_darkroom(void)
-{
-  dt_iop_module_t *module = dt_workflow_find_module("3dcf");
-  if(module && module->gui_data && module->module)
-  {
-    gpointer symbol = NULL;
-    if(g_module_symbol(module->module, "dt_iop_3dcf_get_auto_mode", &symbol)
-       && symbol)
-      return ((auto_3dcf_get_mode_fn)symbol)(module);
-  }
-  return _auto_3dcf_mode();
 }
 
 static const char *_auto_3dcf_mode_name(const int mode)
@@ -1796,45 +1768,15 @@ static gboolean _auto_3dcf_visible(void)
   return module && module->enabled;
 }
 
-static void _auto_3dcf_ctx_unref(dt_assistant_3dcf_ctx_t *ctx)
+// Drop the revert snapshot of the last darkroom auto 3DCF. The batch-style
+// path creates it headless, so the panel only keeps the raw ids.
+static void _auto_3dcf_forget(dt_lib_ai_assistant_t *d)
 {
-  if(!ctx) return;
-  if(--ctx->refs <= 0) g_free(ctx);
-}
-
-typedef void (*auto_3dcf_cancel_fn)(dt_iop_module_t *);
-
-static void _auto_3dcf_cancel_request(void)
-{
-  dt_iop_module_t *module = dt_workflow_find_module("3dcf");
-  if(!module || !module->module) return;
-  gpointer symbol = NULL;
-  if(g_module_symbol(module->module, "dt_iop_3dcf_cancel_auto", &symbol)
-     && symbol)
-    ((auto_3dcf_cancel_fn)symbol)(module);
-}
-
-static void _auto_3dcf_cancel(dt_lib_ai_assistant_t *d)
-{
-  if(d->auto_3dcf_running) _auto_3dcf_cancel_request();
-  if(d->auto_3dcf_timeout)
-  {
-    g_source_remove(d->auto_3dcf_timeout);
-    d->auto_3dcf_timeout = 0;
-  }
-  d->auto_3dcf_generation++;
-  d->auto_3dcf_running = FALSE;
-  if(d->auto_3dcf_ctx)
-  {
-    // The 3DCF generation bump above prevents its queued idle callback from
-    // running, so the context cannot be used after this point.
-    d->auto_3dcf_ctx->panel = NULL;
-    g_free(d->auto_3dcf_ctx);
-    d->auto_3dcf_ctx = NULL;
-  }
-  g_free(d->pending_text);
-  d->pending_text = NULL;
-  d->pending_analyze = FALSE;
+  if(d->auto_3dcf_snap > 0 && dt_is_valid_imgid(d->auto_3dcf_imgid))
+    dt_history_snapshot_clear(d->auto_3dcf_imgid, d->auto_3dcf_snap);
+  d->auto_3dcf_snap = 0;
+  d->auto_3dcf_history_end = 0;
+  d->auto_3dcf_imgid = NO_IMGID;
 }
 
 static void _start_pending_request(dt_lib_ai_assistant_t *d)
@@ -1845,70 +1787,6 @@ static void _start_pending_request(dt_lib_ai_assistant_t *d)
   d->pending_analyze = FALSE;
   _start_request_now(d, text, analyze);
   g_free(text);
-}
-
-static gboolean _auto_3dcf_timeout_cb(gpointer user_data)
-{
-  dt_lib_ai_assistant_t *d = user_data;
-  d->auto_3dcf_timeout = 0;
-  if(!d->auto_3dcf_running) return G_SOURCE_REMOVE;
-
-  dt_print(DT_DEBUG_AI, "[assistant] 3DCF auto-adjust timed out; continuing");
-  _auto_3dcf_cancel_request();
-  d->auto_3dcf_running = FALSE;
-  d->auto_3dcf_generation++;
-  if(d->auto_3dcf_ctx)
-  {
-    d->auto_3dcf_ctx->panel = NULL;
-    g_free(d->auto_3dcf_ctx);
-    d->auto_3dcf_ctx = NULL;
-  }
-  _start_pending_request(d);
-  return G_SOURCE_REMOVE;
-}
-
-static void _auto_3dcf_done(gpointer user_data)
-{
-  dt_assistant_3dcf_ctx_t *ctx = user_data;
-  if(!ctx) return;
-  dt_lib_ai_assistant_t *d = ctx->panel;
-  if(d && d->auto_3dcf_running
-     && ctx->generation == d->auto_3dcf_generation)
-  {
-    if(d->auto_3dcf_timeout)
-    {
-      g_source_remove(d->auto_3dcf_timeout);
-      d->auto_3dcf_timeout = 0;
-    }
-    d->auto_3dcf_running = FALSE;
-    if(d->auto_3dcf_ctx == ctx)
-    {
-      d->auto_3dcf_ctx = NULL;
-      _auto_3dcf_ctx_unref(ctx);
-    }
-    _start_pending_request(d);
-  }
-  else if(d && d->auto_3dcf_ctx == ctx)
-  {
-    d->auto_3dcf_ctx = NULL;
-    _auto_3dcf_ctx_unref(ctx);
-  }
-  _auto_3dcf_ctx_unref(ctx);
-}
-
-typedef gboolean (*auto_3dcf_request_fn)(dt_iop_module_t *,
-                                         int,
-                                         void (*)(gpointer),
-                                         gpointer);
-
-static auto_3dcf_request_fn _auto_3dcf_symbol(void)
-{
-  dt_iop_module_t *module = dt_workflow_find_module("3dcf");
-  if(!module || !module->module) return NULL;
-  gpointer symbol = NULL;
-  if(!g_module_symbol(module->module, "dt_iop_3dcf_request_auto", &symbol))
-    return NULL;
-  return (auto_3dcf_request_fn)symbol;
 }
 
 typedef gboolean (*auto_3dcf_set_look_fn)(dt_iop_module_t *, int);
@@ -1956,58 +1834,61 @@ static gboolean _start_auto_3dcf(dt_lib_ai_assistant_t *d,
      || !dt_is_valid_imgid(darktable.develop->image_storage.id))
     return FALSE;
 
-  const int mode = _auto_3dcf_mode_for_darkroom();
+  dt_develop_t *dev = darktable.develop;
+  const dt_imgid_t imgid = dev->image_storage.id;
+  const int mode = _auto_3dcf_mode();
 
-  auto_3dcf_request_fn request = _auto_3dcf_symbol();
-  if(!request) return FALSE;
+  // The batch path samples through a headless copy loaded from the database,
+  // so the edits made in the live view must be written before it runs.
+  dt_dev_write_history(dev);
 
-  if(d->apply_session) dt_assistant_apply_session_free(d->apply_session);
-  d->apply_session = dt_assistant_apply_session_new();
-  char *snapshot_error = NULL;
-  if(!dt_assistant_apply_session_begin(d->apply_session, &snapshot_error))
+  dt_assistant_auto_config_t config = { 0 };
+  config.auto_3dcf = TRUE;
+  config.auto_3dcf_mode = mode;
+  config.auto_3dcf_look = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK);
+  config.auto_3dcf_look_value
+    = dt_conf_get_int(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK_VALUE);
+
+  int snap_id = 0;
+  int history_end = 0;
+  char *apply_error = NULL;
+  const guint applied = dt_assistant_auto_apply_3dcf_image(
+    imgid, &config, &snap_id, &history_end, &apply_error);
+  if(!applied)
   {
     dt_print(DT_DEBUG_AI, "[assistant] 3DCF auto-adjust skipped: %s",
-             snapshot_error ? snapshot_error : "no snapshot");
-    g_free(snapshot_error);
-    dt_assistant_apply_session_free(d->apply_session);
-    d->apply_session = NULL;
+             apply_error ? apply_error : "no change");
+    g_free(apply_error);
     return FALSE;
   }
-  g_free(snapshot_error);
+  g_free(apply_error);
 
-  // Apply the optional color look inside the same revert scope as the auto
-  // adjust, so a single revert undoes both. The look is only applied when its
-  // checkbox is set (see _apply_auto_3dcf_look), independent from the tone
-  // computation itself.
-  const gboolean look_applied = _apply_auto_3dcf_look();
+  // Pull the new history item into the live view. dt_dev_reload_history_items()
+  // reads the database and leaves dev->history_end at the new value; the
+  // history_end returned with the snapshot is the pre-change one, so it must
+  // only be used by the revert, never to bound the live history.
+  dt_dev_undo_start_record(dev);
+  dt_dev_reload_history_items(dev);
+  dt_dev_pixelpipe_rebuild(dev);
+  dt_ioppr_resync_modules_order(dev);
+  dt_dev_modulegroups_set(dev, dt_dev_modulegroups_get(dev));
+  dt_image_update_final_size(imgid);
+  dt_dev_write_history(dev);
+  dt_dev_undo_end_record(dev);
+  dt_control_queue_redraw_center();
+
+  _auto_3dcf_forget(d);
+  d->auto_3dcf_snap = snap_id;
+  d->auto_3dcf_history_end = history_end;
+  d->auto_3dcf_imgid = imgid;
+
+  dt_print(DT_DEBUG_AI, "[assistant] 3DCF auto-adjust applied (mode=%s)",
+           _auto_3dcf_mode_name(mode));
 
   g_free(d->pending_text);
   d->pending_text = g_strdup(user_text ? user_text : "");
   d->pending_analyze = analyze;
-
-  dt_assistant_3dcf_ctx_t *ctx = g_new0(dt_assistant_3dcf_ctx_t, 1);
-  ctx->panel = d;
-  ctx->refs = 2;
-  ctx->generation = ++d->auto_3dcf_generation;
-  d->auto_3dcf_ctx = ctx;
-  d->auto_3dcf_running = TRUE;
-  d->auto_3dcf_timeout = g_timeout_add(5000, _auto_3dcf_timeout_cb, d);
-  dt_print(DT_DEBUG_AI, "[assistant] 3DCF auto-adjust requested (mode=%s)",
-           _auto_3dcf_mode_name(mode));
-
-  if(!request(dt_workflow_find_module("3dcf"), mode, _auto_3dcf_done, ctx))
-  {
-    _auto_3dcf_cancel(d);
-    if(!look_applied)
-    {
-      dt_assistant_apply_session_free(d->apply_session);
-      d->apply_session = NULL;
-    }
-    return FALSE;
-  }
-
-  _set_status(d, _("Auto-adjusting 3DCF…"));
-  _update_buttons(d);
+  _start_pending_request(d);
   return TRUE;
 }
 
@@ -2234,7 +2115,7 @@ static void _start_request(dt_lib_ai_assistant_t *d,
                            const char *user_text,
                            const gboolean analyze)
 {
-  if(d->busy || d->pending || d->auto_3dcf_running || d->auto_agx_running)
+  if(d->busy || d->pending || d->auto_agx_running)
     return;
   // Only one automatic tone-mapper per image: 3DCF wins over AGX. Log the
   // conflict so the user can see why their AGX settings were ignored.
@@ -2383,6 +2264,14 @@ static void _start_prompt(dt_lib_ai_assistant_t *d,
            user_prompt ? strlen(user_prompt) : 0);
   g_free(request_preview);
 
+  // The worker exports through the database history while the darkroom keeps
+  // the live state in memory. Flush it first, from the GUI thread, so the
+  // statistics, the preview and the auto 3DCF input describe what the user
+  // currently sees on screen.
+  if(with_stats && dt_view_get_current() == DT_VIEW_DARKROOM
+     && darktable.develop && darktable.develop->image_storage.id > 0)
+    dt_dev_write_history(darktable.develop);
+
   dt_assistant_worker_t *worker = g_new0(dt_assistant_worker_t, 1);
   worker->result = result;
   worker->config = config;
@@ -2529,7 +2418,23 @@ static void _revert_clicked(GtkButton *button, gpointer user_data)
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
 
   char *error = NULL;
-  if(dt_assistant_apply_session_has_changes(d->apply_session))
+  if(d->auto_3dcf_snap > 0)
+  {
+    if(!dt_assistant_revert_image(d->auto_3dcf_imgid, d->auto_3dcf_snap,
+                                  d->auto_3dcf_history_end, &error))
+    {
+      _set_status(d, _("Could not revert the changes."));
+      _log_append(d, error ? error : _("unknown error"));
+      g_free(error);
+      return;
+    }
+    g_free(error);
+    // _revert_snapshot() already cleared the database snapshot.
+    d->auto_3dcf_snap = 0;
+    d->auto_3dcf_history_end = 0;
+    d->auto_3dcf_imgid = NO_IMGID;
+  }
+  else if(dt_assistant_apply_session_has_changes(d->apply_session))
   {
     if(!dt_assistant_apply_session_revert(d->apply_session, &error))
     {
@@ -2573,13 +2478,6 @@ static void _stop_clicked(GtkButton *button, gpointer user_data)
   {
     g_atomic_int_set(&d->batch->cancel, 1);
     _set_status(d, _("Stopping batch…"));
-    return;
-  }
-  if(d->auto_3dcf_running)
-  {
-    _auto_3dcf_cancel(d);
-    _set_status(d, _("3DCF auto-adjust cancelled."));
-    _update_buttons(d);
     return;
   }
   if(d->auto_agx_running)
@@ -2813,6 +2711,7 @@ static gpointer _batch_thread(gpointer data)
     char *stats = dt_assistant_stats_build(imgid, batch->exposure_bias,
                                            &stats_error);
     dt_assistant_plan_t *plan = NULL;
+    char *plan_parse_error = NULL;
     const char *source = "none";
 
     if(stats && batch->send_image && vision_ok
@@ -2825,8 +2724,12 @@ static gpointer _batch_thread(gpointer data)
                                   FALSE, &batch->cancel, &plan_json,
                                   &diagnosis, &vision_plan_error))
       {
-        plan = dt_assistant_plan_parse(plan_json, NULL);
+        plan = dt_assistant_plan_parse(plan_json, &plan_parse_error);
         source = "model";
+        if(!plan)
+          dt_print(DT_DEBUG_AI,
+                   "[assistant] batch %d: model plan could not be parsed: %s",
+                   imgid, plan_parse_error ? plan_parse_error : "invalid JSON");
         if(diagnosis)
         {
           g_free(batch->diagnosis);
@@ -2858,8 +2761,14 @@ static gpointer _batch_thread(gpointer data)
                                                         NULL);
       if(json)
       {
-        plan = dt_assistant_plan_parse(json, NULL);
+        g_free(plan_parse_error);
+        plan = dt_assistant_plan_parse(json, &plan_parse_error);
         source = "fast path";
+        if(!plan)
+          dt_print(DT_DEBUG_AI,
+                   "[assistant] batch %d: fast-path plan could not be parsed: "
+                   "%s", imgid,
+                   plan_parse_error ? plan_parse_error : "invalid JSON");
         g_free(json);
       }
     }
@@ -2908,8 +2817,15 @@ static gpointer _batch_thread(gpointer data)
                                        &refine_json, &refine_diagnosis,
                                        &refine_error))
         {
+          char *delta_error = NULL;
           dt_assistant_plan_t *delta
-            = dt_assistant_plan_parse(refine_json, NULL);
+            = dt_assistant_plan_parse(refine_json, &delta_error);
+          if(!delta)
+            dt_print(DT_DEBUG_AI,
+                     "[assistant] batch %d: refinement plan could not be "
+                     "parsed: %s", imgid,
+                     delta_error ? delta_error : "invalid JSON");
+          g_free(delta_error);
           if(delta)
           {
             if(delta->changes->len > 0)
@@ -3025,8 +2941,11 @@ static gpointer _batch_thread(gpointer data)
                                  : g_strdup(_("could not apply the plan"));
     }
     else if(!auto_applied && !item->note)
-      item->note = g_strdup(stats ? _("no change proposed")
-                                  : _("image statistics unavailable"));
+      item->note = plan_parse_error
+                     ? g_strdup_printf(_("the proposed plan could not be "
+                                         "read: %s"), plan_parse_error)
+                     : g_strdup(stats ? _("no change proposed")
+                                      : _("image statistics unavailable"));
 
     if(!plan_applied && auto_applied)
     {
@@ -3046,6 +2965,7 @@ static gpointer _batch_thread(gpointer data)
                                          GINT_TO_POINTER(imgid));
 
     dt_assistant_plan_free(plan);
+    g_free(plan_parse_error);
     g_free(stats);
     g_free(stats_error);
     dt_dev_cleanup(&dev);
@@ -3183,8 +3103,15 @@ static gpointer _series_thread(gpointer data)
       if(base_json && batch->auto_refine && vision_ok
          && !g_atomic_int_get(&batch->cancel))
       {
+        char *base_parse_error = NULL;
         dt_assistant_plan_t *base_plan
-          = dt_assistant_plan_parse(base_json, NULL);
+          = dt_assistant_plan_parse(base_json, &base_parse_error);
+        if(!base_plan)
+          dt_print(DT_DEBUG_AI,
+                   "[assistant] series group %u: plan could not be parsed: "
+                   "%s", g + 1,
+                   base_parse_error ? base_parse_error : "invalid JSON");
+        g_free(base_parse_error);
         if(base_plan && base_plan->changes->len > 0)
         {
           int prov_snap = 0;
@@ -3212,8 +3139,15 @@ static gpointer _series_thread(gpointer data)
                 g_free(refine_diagnosis);
               }
 
+              char *delta_error = NULL;
               dt_assistant_plan_t *delta
-                = dt_assistant_plan_parse(refine_json, NULL);
+                = dt_assistant_plan_parse(refine_json, &delta_error);
+              if(!delta)
+                dt_print(DT_DEBUG_AI,
+                         "[assistant] series group %u: refinement plan could "
+                         "not be parsed: %s", g + 1,
+                         delta_error ? delta_error : "invalid JSON");
+              g_free(delta_error);
               if(delta)
               {
                 if(delta->changes->len > 0)
@@ -3675,7 +3609,7 @@ static void _image_changed_callback(gpointer instance, gpointer user_data)
   dt_lib_module_t *self = (dt_lib_module_t *)user_data;
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
 
-  _auto_3dcf_cancel(d);
+  _auto_3dcf_forget(d);
   _auto_agx_cancel(d);
   d->auto_agx_imgid = NO_IMGID;
   d->auto_agx_done_mask = 0;
@@ -3869,7 +3803,6 @@ static void _send_image_prefs_changed(gpointer instance, dt_lib_module_t *self)
   if(!dt_assistant_is_enabled())
   {
     if(d->batch) g_atomic_int_set(&d->batch->cancel, 1);
-    if(d->auto_3dcf_running) _auto_3dcf_cancel(d);
     if(d->auto_agx_running) _auto_agx_cancel(d);
     _abandon_pending(d);
     GtkWidget *panel = self->expander ? self->expander : self->widget;
@@ -4130,7 +4063,7 @@ void gui_cleanup(dt_lib_module_t *self)
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
   if(!d) return;
 
-  _auto_3dcf_cancel(d);
+  _auto_3dcf_forget(d);
   _auto_agx_cancel(d);
   _abandon_pending(d);
   _clear_plan(d);

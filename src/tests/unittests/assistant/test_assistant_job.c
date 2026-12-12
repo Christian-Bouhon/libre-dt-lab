@@ -125,6 +125,28 @@ static void test_schema_version(void **state)
   g_free(path);
 }
 
+static void test_wrong_types(void **state)
+{
+  (void)state;
+  // Members with the wrong JSON type must be rejected with a clear error
+  // instead of being read through json_object_get_int_member() and turned
+  // into garbage.
+  char *path = _temp_path();
+  assert_true(g_file_set_contents(
+    path,
+    "{\"schema_version\":\"one\",\"id\":42,\"items\":"
+    "[{\"imgid\":\"x\",\"state\":{}}]}", -1, NULL));
+
+  char *error = NULL;
+  dt_assistant_job_t *job = dt_assistant_job_load(path, &error);
+  assert_null(job);
+  assert_non_null(error);
+  g_free(error);
+
+  g_remove(path);
+  g_free(path);
+}
+
 static void test_missing_file(void **state)
 {
   (void)state;
@@ -145,6 +167,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_roundtrip),
     cmocka_unit_test(test_invalid_json),
     cmocka_unit_test(test_schema_version),
+    cmocka_unit_test(test_wrong_types),
     cmocka_unit_test(test_missing_file),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);

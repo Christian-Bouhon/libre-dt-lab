@@ -156,6 +156,17 @@ guint dt_assistant_auto_apply_image(const dt_imgid_t imgid,
                                     int *snap_id,
                                     int *history_end,
                                     char **error);
+
+// Auto 3DCF alone, through the same headless path as the lighttable batch (a
+// `prem:` sample of the module input, the configured mode, policy B with the
+// upstream exposure). The darkroom uses it so both views compute the same
+// numbers. Returns 1 when the module changed, 0 otherwise.
+guint dt_assistant_auto_apply_3dcf_image(
+  const dt_imgid_t imgid,
+  const dt_assistant_auto_config_t *config,
+  int *snap_id,
+  int *history_end,
+  char **error);
 gboolean dt_assistant_revert_image(const dt_imgid_t imgid,
                                    int snap_id,
                                    int history_end,
