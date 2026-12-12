@@ -16,8 +16,13 @@
   Tone & Texture path can move the pivot and the CSF adaptation, kept between
   40% and 60%.
 - The assistant can apply a selected 3DCF color look automatically before the
-  preview, in the darkroom and in the lighttable batch. The look uses the
-  existing 3DCF presets and keeps the module's look opacity.
+  preview, in the lighttable batch and, when the darkroom panel is enabled, in
+  the darkroom. The look uses the existing 3DCF presets and keeps the module's
+  look opacity.
+- The assistant panel is shown in the lighttable by default. The new
+  "show the assistant in the darkroom" option in Preferences > Assistant is off
+  by default and adds the same panel to the darkroom, where the automatic 3DCF
+  pass now goes through the lighttable batch code path.
 - Shadow lifting is measured on a central subject mask, so a bright studio
   background no longer hides crushed subject shadows in the global
   percentiles. A confident vision diagnosis reinforces the mask when it covers

@@ -45370,6 +45370,14 @@ msgstr "activer le prétraitement par groupes"
 msgid "Show the group pre-processing button in the lighttable assistant panel. It plans once per capture group and applies bounded per-image offsets."
 msgstr "Affiche le bouton de prétraitement par groupes dans le panneau Assistant de la table lumineuse. Il planifie une fois par groupe de prise de vue et applique des offsets bornés par image."
 
+#: src/gui/preferences_assistant.c
+msgid "show the assistant in the darkroom"
+msgstr "afficher l’assistant dans la chambre noire"
+
+#: src/gui/preferences_assistant.c
+msgid "Show the assistant panel in the darkroom. When off, the panel is only available in the lighttable, where the batch work happens."
+msgstr "Affiche le panneau Assistant dans la chambre noire. Désactivé, le panneau n’est disponible que dans la table lumineuse, où s’effectue le travail par lots."
+
 #: src/libs/ai_assistant.c
 msgid "starting group pre-processing…"
 msgstr "démarrage du prétraitement par groupes…"

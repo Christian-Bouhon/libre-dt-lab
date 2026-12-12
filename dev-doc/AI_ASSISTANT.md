@@ -1,8 +1,8 @@
-# Assistant (darkroom)
+# Assistant (lighttable and darkroom)
 
 A native, photographer-friendly assistant that proposes **slider adjustments**
-for the image currently open in the darkroom. It is not an MCP client and needs
-no command line or external agent.
+for the lighttable selection or for the image currently open in the darkroom. It
+is not an MCP client and needs no command line or external agent.
 
 The assistant can adjust modules that are already active, and can **activate
 allowed modules** that are available but inactive. The photographer reviews the
@@ -297,7 +297,13 @@ change is written to the history until **Apply**.
 
 ## Using it
 
-Open an image in the darkroom, then open the **Assistant** panel on the right.
+The panel is available in the lighttable by default, where the batch work
+happens. A second copy is added to the darkroom only when *Preferences >
+Assistant > show the assistant in the darkroom*
+(`plugins/assistant/darkroom_enabled`) is ticked; it is off by default and
+takes effect without a restart.
+
+In the darkroom, open an image, then open the **Assistant** panel on the right.
 
 - **Analyze**: sends metadata, current/default slider values and local image
   statistics, then shows a proposal. Duplicate sliders, excess changes and
@@ -398,9 +404,9 @@ image**. When enabled:
 - if the refinement is empty or fails, step 1 remains applied;
 - no final **Apply** click is needed.
 
-This is still limited to the darkroom image. Batch processing from the
-lighttable requires a headless per-image apply context and is not implemented
-yet.
+**autoapply plans** itself remains limited to the darkroom image. The
+lighttable batch does not need it: each image goes through a headless per-image
+apply context that repeats the same preflight and applies the plan directly.
 
 ### 3DCF auto-adjust before the preview
 
