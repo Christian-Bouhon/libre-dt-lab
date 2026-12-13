@@ -3,13 +3,31 @@
 ## Principe
 
 - **Partie 1** optimise l'assistant **par image**, dans la chambre noire et la table
-  lumineuse. C'est un produit complet, livrable, et on peut s'arrêter là.
+  lumineuse. C'est un produit complet et livrable en soi.
 - **Partie 2** ajoute l'intelligence **par collection** : groupes de prise de vue,
   job long, reprise, rapport. Elle est strictement additive.
 
-Règle d'or : la Partie 2 dépend de la Partie 1, jamais l'inverse. Si on abandonne
-la Partie 2, `main` reste un produit cohérent, sans code mort ni promesse
-inachevée.
+Règle d'or : la Partie 2 dépend de la Partie 1, jamais l'inverse. Tout ajout de
+Partie 2 entre par `main` derrière un interrupteur éteint par défaut, documenté
+et testé, de sorte qu'une Partie 2 inachevée ne dégrade jamais le produit livré.
+
+## Décision de processus (2026-12-13)
+
+**Un seul tronc : `main`.** La branche `assistant-batch` a servi au démarrage du
+projet puis a été fusionnée dans `main` avant la 1.1.9 ; son HEAD
+(`ccccd5d899`) n'a plus rien d'unique et elle n'est plus utilisée. On ne revertera
+pas non plus le code de Partie 2 déjà présent : la chirurgie de branche est
+exclue par `plan/stabilisation-avant-p2.0.md`.
+
+- `main` est poussée sur GitHub : c'est le canal de distribution suivi par des
+  utilisateurs. Elle doit rester utilisable et ne promettre que ce qui existe.
+- La **1.2.0** est repoussée à **début 2027** et contiendra l'ensemble du projet
+  terminé, pas seulement la Partie 1.
+- Les lots de Partie 2 déjà livrés (P2.2, P2.3, une partie de P2.5) restent dans
+  `main` et sont traités comme livrés, avec leurs réserves documentées.
+
+Conséquence sur chaque poussée : build Release et `ctest` verts, fonctions
+expérimentales éteintes par défaut, notes de version limitées au réel.
 
 ---
 
@@ -33,6 +51,10 @@ lumineuse ; on fiabilise les deux.
 | **P1.4** | Lot existant durci : 100 images, progression, ETA, erreurs isolées, rapport, stop/revert | lot de 100 images fiable |
 | **P1.5** | Journal local optionnel des décisions (appliqué/ignoré/annulé), sans apprentissage | observabilité, pas de changement de comportement |
 | **P1.6** | Tests, doc, traductions, release notes, build Release | version 1.2.0 |
+
+État au 2026-12-13 : les six lots sont livrés. P1.0 a produit les timers `-d ai`
+et un banc headless (`bench_assistant`), avec une campagne de 500 images à
+1,16 s/image en moyenne. P1.5 est le journal local (`e694adc05e`).
 
 ## Détail
 
@@ -111,21 +133,23 @@ On garde le lot actuel : un plan par image, LLM si nécessaire.
 2. Une demande courante peut être traitée sans modèle, en < 100 ms.
 3. Le prompt est < 2,5 Ko et la latence a baissé de façon mesurable.
 4. Un lot de 100 images va au bout, avec rapport et revert.
-5. Les tests passent, la doc ne parle que de la Partie 1.
-6. Aucun code, aucune clé, aucun texte de la Partie 2 n'est présent dans `main`.
+5. Chaque élément de Partie 2 présent dans `main` est complet, documenté,
+   éteint par défaut, et sans promesse non tenue.
+6. Build Release et `ctest` verts sur le dernier commit poussé.
 
-À ce moment-là, on peut taguer **1.2.0** et s'arrêter. Le produit est complet :
-assistant conversationnel plus rapide, chemin local, lot de 100 images fiable,
-statut expérimental assumé.
+La Partie 1 est livrée (2026-12-13). La **1.2.0** n'est plus son jalon d'arrêt :
+elle est repoussée à début 2027 et couvre l'ensemble du projet. Le jalon de
+sûreté reste : à chaque poussée, `main` doit pouvoir être publiée en l'état.
 
 ## Ce que la Partie 1 ne fait pas
 
-- Pas de regroupement par prise de vue.
-- Pas de plan par groupe.
-- Pas de reprise de job après crash.
-- Pas de garantie 500 images.
-- Pas d'apprentissage des préférences.
-- Pas de revue et tri après correction assistée.
+- Pas de reprise de job après arrêt (P2.1, à brancher).
+- Pas de garantie 500 images (P2.1).
+- Pas d'apprentissage des préférences (P2.6).
+- Pas de collection ni de rapport d'exceptions pour le tri (P2.5, partiel).
+
+Le regroupement par prise de vue, le plan par groupe et le tag de tri ne sont
+plus dans cette liste : ils sont livrés dans `main`, derrière un interrupteur.
 
 Ces éléments appartiennent à la Partie 2. La Partie 1 ne doit pas en dépendre.
 
@@ -142,25 +166,33 @@ des groupes.
 
 ## Lots
 
-| Lot | Contenu | Livrable |
+| Lot | Contenu | État au 2026-12-13 |
 |---|---|---|
-| **P2.0** | Banc 500 images, extrapolation | budget temps et goulets |
-| **P2.1** | Job persistant : reprise, ETA, 500+, erreurs isolées, rapport | lot long fiable |
-| **P2.2** | Groupes de prise de vue, image de référence médiane | 5-20 groupes pour 500 images |
-| **P2.3** | Plan par groupe + offsets par image, bornes et garde-fous | cohérence de collection |
-| **P2.4** | Analyste léger optionnel sur les références | <= 20 appels pour 500 images |
-| **P2.5** | Tri après correction assistée : tags, label, collection, rapport | exceptions repérées en < 5 min |
-| **P2.6** | Apprentissage du tri : biais, récence, ancres | le lot suivant reprend vos corrections |
-| **P2.7** | Versionnage, doc, release | 1.3.0 ou bêta |
+| **P2.0** | Banc 500 images, extrapolation | fait : `bench_assistant`, 579,5 s pour 500 images |
+| **P2.1** | Job persistant : reprise, ETA, 500+, erreurs isolées, rapport | **partiel** : fichier écrit, reprise non branchée |
+| **P2.2** | Groupes de prise de vue, image de référence médiane | fait (`assistant_series.c`) |
+| **P2.3** | Plan par groupe + offsets par image, bornes et garde-fous | fait, deux réserves à trancher |
+| **P2.4** | Analyste léger optionnel sur les références | fait |
+| **P2.5** | Tri après correction assistée : tags, label, collection, rapport | **partiel** : tag + label, sans collection ni rapport |
+| **P2.6** | Apprentissage du tri : biais, récence, ancres | non commencé (journal en place) |
+| **P2.7** | Versionnage, doc, release | partiel : `schema_version` présent, `catalog_hash` absent |
 
 ## Détail
 
-### P2.1 — Job persistant (2 sem.)
+### P2.1 — Job persistant (2 sem., décision : brancher)
 
-- `assistant_job.c` : fichier de job versionné dans le cache.
-- Reprise après arrêt, annulation, progression, ETA.
-- Paquets de 100, sans retraiter les images déjà faites.
-- Une erreur n'arrête jamais le job.
+Décidé le 2026-12-13 : on branche la reprise plutôt que de retirer la promesse.
+
+- `assistant_job.c` : fichier de job versionné — **écrit** (4 sites d'appel dans
+  `ai_assistant.c`), **relu nulle part**. `dt_assistant_job_load()` n'a aucun
+  appelant hors tests.
+- À faire : appeler `dt_assistant_job_load()` au démarrage du panneau, ignorer les
+  images déjà `done`, reprendre aux `pending` et `failed`.
+- Invalider un job dont `schema_version` ou `catalog_hash` ne correspond plus
+  (ferme une partie de P2.7).
+- Tant que ce n'est pas fait, `RELEASE_NOTES.md:45` et
+  `dev-doc/AI_ASSISTANT.md:170` promettent une reprise inexistante ; à corriger
+  dans le même commit que le branchement.
 - Critère : 500 images, reprise au milieu, rapport complet.
 
 ### P2.2 — Groupes de prise de vue (1,5 sem.)
@@ -216,27 +248,37 @@ des groupes.
 
 ---
 
-## Contrat de non-couplage
+## Contrat d'intégration
 
-1. La Partie 2 vit sur la branche `assistant-batch`, jamais à moitié dans `main`.
-2. Elle n'ajoute que des fichiers nouveaux et un seul point d'intégration dans la
-   table lumineuse, derrière `plugins/assistant/batch_enabled`.
-3. Elle ne modifie ni le comportement du chat, ni les textes des Préférences, ni
-   les clés de configuration de la Partie 1.
-4. Elle réutilise l'API du socle ; si elle a besoin d'une fonction, elle l'ajoute,
-   elle ne change pas la sémantique existante.
+La branche `assistant-batch` n'est plus le lieu de développement de la Partie 2 :
+elle a été fusionnée dans `main` avant la 1.1.9 et son HEAD (`ccccd5d899`) n'a
+plus rien d'unique. Le contrat porte donc sur `main`.
+
+1. Tout ajout de Partie 2 arrive par `main`, derrière un interrupteur éteint par
+   défaut (`plugins/assistant/batch_enabled`, `plugins/assistant/journal`, ou un
+   interrupteur dédié).
+2. Aucun lot n'est intégré à moitié : un fichier présent est complet, testé et
+   documenté, ou il n'est pas présent.
+3. La Partie 1 garde la priorité fonctionnelle : le chat, la table lumineuse par
+   image et les textes existants ne changent pas de comportement sans une note
+   de version.
+4. La Partie 2 réutilise l'API du socle ; si elle a besoin d'une fonction, elle
+   l'ajoute, elle ne change pas la sémantique existante.
 5. Elle utilise ses propres fichiers de cache ; aucun changement de schéma DB.
-6. Si on abandonne, on supprime la branche. `main` reste la 1.2.0, intacte.
+6. Chaque poussée sur `main` est un état publiable : build Release et `ctest`
+   verts, aucune promesse que le code ne tient pas.
 
 ## Ordre et jalons
 
 ```text
-Partie 1 : P1.0 -> P1.1 -> P1.2 -> P1.3 -> P1.4 -> P1.5 -> P1.6 -> 1.2.0
-Partie 2 : P2.0 -> P2.1 -> P2.2 -> P2.3 -> P2.4 -> P2.5 -> P2.6 -> P2.7 -> 1.3.0
+main : P1.0 -> P1.6                              (livrés)
+       P2.1 -> P2.3 -> P2.5 -> P2.6 -> P2.7      (en continu, même tronc)
+       1.2.0 : début 2027, projet complet
 ```
 
-Jalon d'arrêt : à la fin de P1.6, on peut publier et ne jamais ouvrir la Partie 2.
-Le produit reste cohérent.
+Jalon de sûreté : à chaque poussée, `main` peut être publiée en l'état. Un lot
+inachevé reste éteint et absent des notes de version. La 1.2.0 n'est taguée
+qu'une fois le projet complet.
 
 ## Métriques
 
@@ -251,17 +293,21 @@ Le produit reste cohérent.
 | Partie 2 | Cible |
 |---|---|
 | Appels modèle pour 500 images | <= 20 |
-| Temps sans débruitage | < 30 min |
+| Temps sans débruitage | < 30 min (mesuré : 9,7 min au banc) |
 | Clipping ajouté | 0 |
-| Reprise après arrêt | oui |
+| Reprise après arrêt | oui (à brancher en P2.1) |
 | Tri des exceptions | < 5 min |
 
 ## Décisions à confirmer
 
-1. Partie 1, lot : limite à 100 images (recommandé) ou on reste à 10 par défaut ?
-2. Partie 1, chemin rapide : activé pour toutes les intentions reconnues, avec un
-   bouton « forcer le modèle » (recommandé) ?
-3. Partie 1, journal : on l'inclut (P1.5) ou on le repousse en Partie 2 ?
+1. P2.3, offsets : sémantique absolue ou delta depuis la valeur courante ?
+2. P2.3, garde-fou : bloquer l'exposition positive au-delà d'un `clip_high_pct`
+   donné ?
+3. P2.1, invalidation : quel critère quand le catalogue a changé
+   (`catalog_hash`, `schema_version`) ?
 4. Partie 2, corrections techniques : profil d'objectif et débruitage ISO inclus,
    ou option séparée ?
 5. Partie 2, images déjà éditées : ignorer (recommandé) ou ajouter à la suite ?
+
+Décisions closes : limite de lot à 100 (max 1000) ; chemin rapide activé pour
+les intentions reconnues ; journal local inclus en Partie 1 (P1.5).

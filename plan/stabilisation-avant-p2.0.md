@@ -203,7 +203,7 @@ P2.6 est greenfield (pas de journal/biais/ancres). Avant implémentation :
 - `dev-doc/AI_ASSISTANT.md` : reprise de job, regroupement par luminance, comportement auto 3DCF.
 - `RELEASE_NOTES.md` : ne promettre que ce qui existe.
 - `dev-doc/ai_assistant_plan_v2.md` : marquer historique ou mettre à jour (cloud adaptateurs mentionnés alors que le code est local-only).
-- `/home/cc/.opencode/plan/assistant-deux-parties.md` : noter que la Partie 2 est déjà dans `main` (priorité stabilité/robustesse), ou ajuster la stratégie de branche.
+- `plan/assistant-deux-parties.md` : **fait le 2026-12-13** — tronc unique `main`, 1.2.0 repoussée à début 2027, contrat d'intégration réécrit, P2.1 tranché (brancher la reprise).
 
 ## Hors portée S0
 
