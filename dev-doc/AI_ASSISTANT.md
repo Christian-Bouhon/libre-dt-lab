@@ -159,7 +159,10 @@ and its correction is merged before the final plan is applied to the group.
 Every image then receives the group plan plus
 bounded offsets: 0.3 EV of exposure, 0.15 of highlight or shadow correction.
 A positive exposure offset is refused when the image already clips its
-highlights, so a group correction never adds clipping.
+highlights, so a group correction never adds clipping. The group plan is read
+as an offset from the reference image's settings and applied to each image's
+own values: an image keeps its own base exposure and tone instead of inheriting
+the reference's absolute settings.
 The result is validated against the target image before it is applied.
 
 Auto 3DCF/AGX runs per image before the statistics and the plan, and the same

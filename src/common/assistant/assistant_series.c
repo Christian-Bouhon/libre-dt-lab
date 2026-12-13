@@ -422,6 +422,118 @@ char *dt_assistant_series_offset_json(const char *base_json,
   return result;
 }
 
+static JsonParser *_current_map_new(const char *json)
+{
+  if(!json || !json[0]) return NULL;
+  JsonParser *parser = json_parser_new();
+  if(!json_parser_load_from_data(parser, json, -1, NULL))
+  {
+    g_object_unref(parser);
+    return NULL;
+  }
+  JsonNode *root = json_parser_get_root(parser);
+  if(!root || !JSON_NODE_HOLDS_OBJECT(root))
+  {
+    g_object_unref(parser);
+    return NULL;
+  }
+  return parser;
+}
+
+static gboolean _current_map_double(const JsonParser *parser, const char *key,
+                                    double *out)
+{
+  if(!parser || !key || !out) return FALSE;
+  JsonNode *root = json_parser_get_root((JsonParser *)parser);
+  if(!root || !JSON_NODE_HOLDS_OBJECT(root)) return FALSE;
+  return _stats_double(json_node_get_object(root), key, out);
+}
+
+static const char *_stats_string(JsonObject *object, const char *key)
+{
+  if(!object || !key || !json_object_has_member(object, key)) return NULL;
+  JsonNode *node = json_object_get_member(object, key);
+  if(!node || !JSON_NODE_HOLDS_VALUE(node)) return NULL;
+  if(json_node_get_value_type(node) != G_TYPE_STRING) return NULL;
+  return json_node_get_string(node);
+}
+
+char *dt_assistant_series_rebase_json(const char *plan_json,
+                                     const char *reference_current,
+                                     const char *image_current,
+                                     char **error)
+{
+  if(error) *error = NULL;
+  if(!plan_json || !plan_json[0])
+  {
+    if(error) *error = g_strdup("no group plan");
+    return NULL;
+  }
+
+  JsonParser *parser = json_parser_new();
+  if(!json_parser_load_from_data(parser, plan_json, -1, NULL))
+  {
+    g_object_unref(parser);
+    if(error) *error = g_strdup("the group plan is not valid JSON");
+    return NULL;
+  }
+
+  JsonNode *root = json_parser_get_root(parser);
+  if(!root || !JSON_NODE_HOLDS_OBJECT(root))
+  {
+    g_object_unref(parser);
+    if(error) *error = g_strdup("the group plan is not a JSON object");
+    return NULL;
+  }
+
+  JsonObject *object = json_node_get_object(root);
+  if(!json_object_has_member(object, "changes")
+     || !JSON_NODE_HOLDS_ARRAY(json_object_get_member(object, "changes")))
+  {
+    g_object_unref(parser);
+    if(error) *error = g_strdup("the group plan has no changes array");
+    return NULL;
+  }
+
+  // Without both maps the plan is returned as is: the absolute value is what
+  // the previous versions applied, and the caller still clamps it.
+  JsonParser *references = _current_map_new(reference_current);
+  JsonParser *images = _current_map_new(image_current);
+
+  JsonArray *changes = json_object_get_array_member(object, "changes");
+  for(guint i = 0; i < json_array_get_length(changes); i++)
+  {
+    JsonObject *change = json_array_get_object_element(changes, i);
+    if(!change) continue;
+    const char *operation = _stats_string(change, "operation");
+    const char *param = _stats_string(change, "param");
+    if(!operation || !param) continue;
+
+    double value = 0.0;
+    if(!_stats_double(change, "value", &value)) continue;
+
+    char *key = g_strdup_printf("%s|%s", operation, param);
+    double reference = 0.0;
+    double current = 0.0;
+    const gboolean have_reference = _current_map_double(references, key, &reference);
+    const gboolean have_current = _current_map_double(images, key, &current);
+    g_free(key);
+    if(!have_reference || !have_current) continue;
+
+    json_object_set_double_member(change, "value", current + (value - reference));
+  }
+
+  if(references) g_object_unref(references);
+  if(images) g_object_unref(images);
+
+  JsonGenerator *generator = json_generator_new();
+  json_generator_set_root(generator, root);
+  char *result = json_generator_to_data(generator, NULL);
+  g_object_unref(generator);
+  g_object_unref(parser);
+  return result;
+}
+
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
 // vim: shiftwidth=2 expandtab tabstop=2 cindent

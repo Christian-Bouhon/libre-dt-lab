@@ -253,6 +253,105 @@ static void test_offsets_no_positive_when_clipping(void **state)
   g_free(json);
 }
 
+static void test_rebase(void **state)
+{
+  (void)state;
+  const char *plan
+    = "{\"changes\":["
+      "{\"operation\":\"exposure\",\"param\":\"exposure\","
+      "\"value\":0.4},"
+      "{\"operation\":\"toneequal\",\"param\":\"highlights\","
+      "\"value\":-0.2}]}";
+  // The reference sat at 0.2 EV and -0.10 of highlights, so the group intent
+  // is +0.2 EV and -0.10 of highlights.
+  const char *reference_current
+    = "{\"exposure|exposure\":0.2,\"toneequal|highlights\":-0.10}";
+  // The target image sits at -0.5 EV and 0.0 of highlights.
+  const char *image_current
+    = "{\"exposure|exposure\":-0.5,\"toneequal|highlights\":0.0}";
+
+  char *error = NULL;
+  char *json = dt_assistant_series_rebase_json(plan, reference_current,
+                                              image_current, &error);
+  assert_non_null(json);
+  assert_null(error);
+
+  double value = 0.0;
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - (-0.3)) < 1e-5); // -0.5 + 0.2
+  assert_true(_find_value(json, "toneequal", "highlights", &value));
+  assert_true(fabs(value - (-0.10)) < 1e-5); // 0.0 + (-0.10)
+  g_free(json);
+
+  // The reference itself keeps the group values: both bases are the same.
+  json = dt_assistant_series_rebase_json(plan, reference_current,
+                                        reference_current, NULL);
+  assert_non_null(json);
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.4) < 1e-5);
+  assert_true(_find_value(json, "toneequal", "highlights", &value));
+  assert_true(fabs(value - (-0.2)) < 1e-5);
+  g_free(json);
+}
+
+static void test_rebase_without_current(void **state)
+{
+  (void)state;
+  const char *plan
+    = "{\"changes\":[{\"operation\":\"exposure\",\"param\":\"exposure\","
+      "\"value\":0.4}]}";
+  const char *reference_current = "{\"exposure|exposure\":0.2}";
+  const char *image_current = "{\"exposure|exposure\":-0.5}";
+
+  double value = 0.0;
+  // No maps at all: the absolute value is kept, the caller clamps it.
+  char *json = dt_assistant_series_rebase_json(plan, NULL, NULL, NULL);
+  assert_non_null(json);
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.4) < 1e-5);
+  g_free(json);
+
+  // Only one side known: the intent cannot be read, so nothing moves either.
+  json = dt_assistant_series_rebase_json(plan, reference_current, NULL, NULL);
+  assert_non_null(json);
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.4) < 1e-5);
+  g_free(json);
+
+  json = dt_assistant_series_rebase_json(plan, NULL, image_current, NULL);
+  assert_non_null(json);
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.4) < 1e-5);
+  g_free(json);
+
+  // A parameter absent from the maps keeps the group value.
+  const char *partial = "{\"exposure|exposure\":0.2}";
+  const char *other
+    = "{\"changes\":[{\"operation\":\"toneequal\",\"param\":\"shadows\","
+      "\"value\":0.3}]}";
+  json = dt_assistant_series_rebase_json(other, partial, partial, NULL);
+  assert_non_null(json);
+  assert_true(_find_value(json, "toneequal", "shadows", &value));
+  assert_true(fabs(value - 0.3) < 1e-5);
+  g_free(json);
+}
+
+static void test_rebase_invalid(void **state)
+{
+  (void)state;
+  char *error = NULL;
+  char *json = dt_assistant_series_rebase_json("{", "{}", "{}", &error);
+  assert_null(json);
+  assert_non_null(error);
+  g_free(error);
+
+  error = NULL;
+  json = dt_assistant_series_rebase_json("[]", "{}", "{}", &error);
+  assert_null(json);
+  assert_non_null(error);
+  g_free(error);
+}
+
 static void test_offsets_without_stats(void **state)
 {
   (void)state;
@@ -314,6 +413,9 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_offsets_without_stats),
     cmocka_unit_test(test_offsets_invalid),
     cmocka_unit_test(test_offsets_non_finite_stats),
+    cmocka_unit_test(test_rebase),
+    cmocka_unit_test(test_rebase_without_current),
+    cmocka_unit_test(test_rebase_invalid),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -44,8 +44,10 @@
   until enabled; it plans once per capture group, applies bounded per-image
   offsets, tags and labels the applied images, and keeps a job file that can be
   resumed: after an interruption, the panel offers a Resume button that skips
-  the images already processed. A per-image exposure offset never brightens an
-  image that already clips its highlights. The job records, for every image, whether it
+  the images already processed. Every image receives the group look as an
+  offset from its own current settings, so it keeps its own base exposure. A
+  per-image exposure offset never brightens an image that already clips its
+  highlights. The job records, for every image, whether it
   was applied, left unchanged, rejected or failed, and why, so a finished run
   can be reviewed; job files written by older versions are still read.
 - The assistant can keep an optional local journal of its decisions: one JSON

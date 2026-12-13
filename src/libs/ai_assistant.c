@@ -48,6 +48,7 @@
 
 #include <gmodule.h>
 #include <gtk/gtk.h>
+#include <json-glib/json-glib.h>
 #include <math.h>
 #include <string.h>
 
@@ -2719,9 +2720,76 @@ static gboolean _batch_done_idle(gpointer data)
   return G_SOURCE_REMOVE;
 }
 
-static const char *_batch_default_request(void)
+// Current value of every parameter a plan touches, keyed "<operation>|<param>".
+// The group plan holds absolute values computed on the reference image, so
+// these maps let the series path read it as a delta (from the reference) and
+// apply that delta to each target image's own settings.
+static const char *_plan_string_member(JsonObject *object, const char *key)
 {
-  return _("Analyze the current settings and propose up to 5 conservative "
+  if(!object || !key || !json_object_has_member(object, key)) return NULL;
+  JsonNode *node = json_object_get_member(object, key);
+  if(!node || !JSON_NODE_HOLDS_VALUE(node)) return NULL;
+  if(json_node_get_value_type(node) != G_TYPE_STRING) return NULL;
+  return json_node_get_string(node);
+}
+
+static char *_plan_current_json(const char *plan_json, dt_develop_t *dev)
+{
+  if(!plan_json || !dev) return NULL;
+
+  JsonParser *parser = json_parser_new();
+  if(!json_parser_load_from_data(parser, plan_json, -1, NULL))
+  {
+    g_object_unref(parser);
+    return NULL;
+  }
+
+  char *result = NULL;
+  JsonNode *root = json_parser_get_root(parser);
+  if(root && JSON_NODE_HOLDS_OBJECT(root))
+  {
+    JsonObject *object = json_node_get_object(root);
+    if(json_object_has_member(object, "changes")
+       && JSON_NODE_HOLDS_ARRAY(json_object_get_member(object, "changes")))
+    {
+      JsonObject *out = json_object_new();
+      JsonArray *changes = json_object_get_array_member(object, "changes");
+      for(guint i = 0; i < json_array_get_length(changes); i++)
+      {
+        JsonObject *change = json_array_get_object_element(changes, i);
+        if(!change) continue;
+        const char *operation = _plan_string_member(change, "operation");
+        const char *param = _plan_string_member(change, "param");
+        if(!operation || !param) continue;
+
+        float value = 0.0f;
+        if(!dt_assistant_module_float_for_dev(dev, operation, param, &value))
+          continue;
+        char *key = g_strdup_printf("%s|%s", operation, param);
+        json_object_set_double_member(out, key, value);
+        g_free(key);
+      }
+
+      if(json_object_get_size(out) > 0)
+      {
+        JsonNode *node = json_node_new(JSON_NODE_OBJECT);
+        json_node_take_object(node, out);
+        JsonGenerator *generator = json_generator_new();
+        json_generator_set_root(generator, node);
+        result = json_generator_to_data(generator, NULL);
+        g_object_unref(generator);
+        json_node_free(node);
+      }
+      else json_object_unref(out);
+    }
+  }
+
+  g_object_unref(parser);
+  return result;
+}
+
+static const char *_batch_default_request(void)
+{  return _("Analyze the current settings and propose up to 5 conservative "
            "slider adjustments for a first pass. Return JSON only.");
 }
 
@@ -3160,6 +3228,7 @@ static gpointer _series_thread(gpointer data)
     int ref_snap = 0;
     int ref_hist = 0;
     gboolean ref_auto = FALSE;
+    char *ref_current_json = NULL;
 
     if(dt_is_valid_imgid(refid))
     {
@@ -3328,6 +3397,11 @@ static gpointer _series_thread(gpointer data)
         dt_assistant_plan_free(base_plan);
       }
 
+      // The group plan holds absolute values computed on this reference. Keep
+      // what each of them is relative to, so the plan can be read as an
+      // offset on every other image instead of an absolute setting.
+      if(base_json) ref_current_json = _plan_current_json(base_json, &refdev);
+
       dt_dev_cleanup(&refdev);
     }
 
@@ -3426,8 +3500,20 @@ static gpointer _series_thread(gpointer data)
                           ? dt_assistant_series_offset_json(base_json, stats,
                                                             refstats, NULL)
                           : NULL;
+      // Read the group plan as an offset from the reference, then apply that
+      // offset to this image's own values, so it keeps its own base.
+      char *rebased_json = NULL;
+      if(plan_json)
+      {
+        char *image_current_json = _plan_current_json(base_json, &dev);
+        rebased_json = dt_assistant_series_rebase_json(
+          plan_json, ref_current_json, image_current_json, NULL);
+        g_free(image_current_json);
+      }
+      g_free(plan_json);
       dt_assistant_plan_t *plan
-        = plan_json ? dt_assistant_plan_parse(plan_json, &result->note) : NULL;
+        = rebased_json ? dt_assistant_plan_parse(rebased_json, &result->note)
+                       : NULL;
       if(plan) result->strong = _plan_has_strong_change(plan);
       result->low_confidence = g_strcmp0(source, "model") != 0;
 
@@ -3513,7 +3599,7 @@ static gpointer _series_thread(gpointer data)
         batch->pretreated = g_list_prepend(batch->pretreated,
                                            GINT_TO_POINTER(imgid));
 
-      g_free(plan_json);
+      g_free(rebased_json);
       g_free(stats);
       dt_dev_cleanup(&dev);
       g_ptr_array_add(batch->results, result);
@@ -3532,6 +3618,7 @@ static gpointer _series_thread(gpointer data)
       if(batch->job) dt_assistant_job_save(batch->job, NULL, NULL);
     }
 
+    g_free(ref_current_json);
     g_free(base_json);
     g_free(refstats);
   }

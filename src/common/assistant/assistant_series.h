@@ -66,6 +66,22 @@ char *dt_assistant_series_offset_json(const char *base_json,
                                       const char *reference_stats,
                                       char **error);
 
+// Rebase a group plan on one image. The plan holds absolute values computed on
+// the reference image, so the group's intent is the delta between those values
+// and the reference's current settings. This function keeps that delta and
+// applies it to the image's own current values, so every image keeps its own
+// base exposure and tone instead of inheriting the reference's absolute
+// settings.
+//
+// Both current maps are JSON objects keyed "<operation>|<param>", built by the
+// caller from the develop copies. A parameter missing from either map keeps
+// the group value untouched; the caller still bounds every value against the
+// target image. Returns a new JSON string.
+char *dt_assistant_series_rebase_json(const char *plan_json,
+                                     const char *reference_current,
+                                     const char *image_current,
+                                     char **error);
+
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
 // vim: shiftwidth=2 expandtab tabstop=2 cindent
