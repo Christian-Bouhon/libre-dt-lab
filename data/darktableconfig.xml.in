@@ -4591,4 +4591,11 @@
     <shortdescription>show the assistant in the darkroom</shortdescription>
     <longdescription>show the assistant panel in the darkroom. disabled by default because the darkroom work happens in the module itself and the assistant is mostly useful in the lighttable</longdescription>
   </dtconfig>
+  <dtconfig>
+    <name>plugins/assistant/journal</name>
+    <type>bool</type>
+    <default>false</default>
+    <shortdescription>keep a local journal of the assistant decisions</shortdescription>
+    <longdescription>write one json line per assistant decision to assistant/feedback.jsonl in the cache directory: timestamp, a short hash of the image, the proposed changes and the outcome. no file name, folder, gps coordinate or metadata is written. observation only, nothing is read back</longdescription>
+  </dtconfig>
 </dtconfiglist>

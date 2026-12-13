@@ -20,6 +20,7 @@
 
 #include "bauhaus/bauhaus.h"
 #include "common/assistant/assistant_catalog.h"
+#include "common/assistant/assistant_journal.h"
 #include "common/assistant/assistant_provider.h"
 #include "common/darktable.h"
 #include "control/conf.h"
@@ -413,6 +414,22 @@ static void _send_image_toggled(GtkToggleButton *button, gpointer user_data)
   (void)user_data;
   dt_conf_set_bool(DT_ASSISTANT_CONF_SEND_IMAGE,
                    gtk_toggle_button_get_active(button));
+}
+
+static void _journal_toggled(GtkToggleButton *button, gpointer user_data)
+{
+  (void)user_data;
+  dt_conf_set_bool(DT_ASSISTANT_CONF_JOURNAL,
+                   gtk_toggle_button_get_active(button));
+}
+
+static void _journal_clear_clicked(GtkButton *button, gpointer user_data)
+{
+  (void)user_data;
+  const guint removed = dt_assistant_journal_clear();
+  char *label = g_strdup_printf(_("journal cleared (%u file(s))"), removed);
+  gtk_button_set_label(button, label);
+  g_free(label);
 }
 
 static void _detect_ctx_unref(_detect_ctx_t *ctx)
@@ -1042,6 +1059,27 @@ void init_tab_assistant(GtkWidget *dialog, GtkWidget *stack,
   g_signal_connect(data->darkroom_enabled, "toggled",
                    G_CALLBACK(_darkroom_enabled_toggled), data);
   gtk_grid_attach(GTK_GRID(grid), data->darkroom_enabled, 1, row++, 2, 1);
+
+  GtkWidget *journal
+    = gtk_check_button_new_with_label(_("keep a local journal of the decisions"));
+  gtk_widget_set_tooltip_text(
+    journal,
+    _("Write one JSON line per assistant decision to feedback.jsonl in the "
+      "cache directory: timestamp, a short hash of the image, the proposed "
+      "changes and the outcome. No file name, folder, GPS coordinate or "
+      "metadata is written, and nothing is read back."));
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(journal),
+                               dt_conf_get_bool(DT_ASSISTANT_CONF_JOURNAL));
+  g_signal_connect(journal, "toggled", G_CALLBACK(_journal_toggled), data);
+  gtk_grid_attach(GTK_GRID(grid), journal, 1, row++, 2, 1);
+
+  GtkWidget *journal_clear = gtk_button_new_with_label(_("clear the journal"));
+  gtk_widget_set_tooltip_text(
+    journal_clear,
+    _("Remove feedback.jsonl and its rotated copy from the cache directory."));
+  g_signal_connect(journal_clear, "clicked",
+                   G_CALLBACK(_journal_clear_clicked), data);
+  gtk_grid_attach(GTK_GRID(grid), journal_clear, 1, row++, 2, 1);
 
   GtkWidget *modules_box = dt_gui_vbox();
   GtkWidget *modules_section = gtk_label_new(_("assistant modules"));

@@ -23,6 +23,7 @@
 #include "common/assistant/assistant_diagnosis.h"
 #include "common/assistant/assistant_image.h"
 #include "common/assistant/assistant_job.h"
+#include "common/assistant/assistant_journal.h"
 #include "common/assistant/assistant_provider.h"
 #include "common/assistant/assistant_series.h"
 #include "common/assistant/assistant_stats.h"
@@ -2417,6 +2418,13 @@ static void _apply_clicked(GtkButton *button, gpointer user_data)
   }
   d->applied = TRUE;
 
+  // Observation only: the journal records what was kept, never the file name.
+  dt_assistant_journal_record(
+    (darktable.develop && dt_is_valid_imgid(darktable.develop->image_storage.id))
+      ? darktable.develop->image_storage.id
+      : NO_IMGID,
+    "darkroom", DT_ASSISTANT_OUTCOME_APPLIED, d->plan, NULL, 0.0, NULL);
+
   // Show without ambiguity that the proposal has been consumed: clear every
   // tick and grey the rows out. Revert stays the only action on this plan.
   for(guint i = 0;
@@ -2441,6 +2449,12 @@ static void _revert_clicked(GtkButton *button, gpointer user_data)
   dt_lib_module_t *self = (dt_lib_module_t *)user_data;
   dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
 
+  // The auto 3DCF branch reverts a stored image id, the others the live one.
+  dt_imgid_t reverted_imgid
+    = (darktable.develop && dt_is_valid_imgid(darktable.develop->image_storage.id))
+        ? darktable.develop->image_storage.id
+        : NO_IMGID;
+
   char *error = NULL;
   if(d->auto_3dcf_snap > 0)
   {
@@ -2454,6 +2468,7 @@ static void _revert_clicked(GtkButton *button, gpointer user_data)
     }
     g_free(error);
     // _revert_snapshot() already cleared the database snapshot.
+    reverted_imgid = d->auto_3dcf_imgid;
     d->auto_3dcf_snap = 0;
     d->auto_3dcf_history_end = 0;
     d->auto_3dcf_imgid = NO_IMGID;
@@ -2487,6 +2502,9 @@ static void _revert_clicked(GtkButton *button, gpointer user_data)
   else
     return;
   _clear_plan(d);
+  dt_assistant_journal_record(reverted_imgid, "darkroom",
+                              DT_ASSISTANT_OUTCOME_REVERTED, NULL, NULL, 0.0,
+                              NULL);
   _log_append(d, _("Changes reverted."));
   _set_status(d, _("Changes reverted."));
   _update_buttons(d);
@@ -2715,6 +2733,7 @@ static gpointer _batch_thread(gpointer data)
     const gint64 item_started_us = g_get_monotonic_time();
     double auto_s = 0.0, load_s = 0.0, stats_s = 0.0, llm_s = 0.0;
     double parse_s = 0.0, apply_s = 0.0;
+    gboolean plan_rejected = FALSE, plan_apply_failed = FALSE;
 
     int snap_id = 0;
     int history_end = 0;
@@ -2958,6 +2977,7 @@ static gpointer _batch_thread(gpointer data)
           item->note = validate_error ? validate_error
                                       : g_strdup(_("invalid plan"));
           plan = NULL;
+          plan_rejected = TRUE;
         }
       }
     }
@@ -2985,8 +3005,11 @@ static gpointer _batch_thread(gpointer data)
       if(applied_ok)
         plan_applied = TRUE;
       else
+      {
+        plan_apply_failed = TRUE;
         item->note = apply_error ? apply_error
                                  : g_strdup(_("could not apply the plan"));
+      }
     }
     else if(!auto_applied && !item->note)
       item->note = plan_parse_error
@@ -3019,6 +3042,17 @@ static gpointer _batch_thread(gpointer data)
              imgid, (double)(g_get_monotonic_time() - item_started_us) / 1e6,
              auto_s, load_s, stats_s, llm_s, parse_s, apply_s, source,
              item->applied ? 1 : 0);
+
+    const dt_assistant_outcome_t journal_outcome
+      = item->applied ? DT_ASSISTANT_OUTCOME_APPLIED
+      : (plan_apply_failed || !stats) ? DT_ASSISTANT_OUTCOME_FAILED
+      : (plan_rejected || plan_parse_error) ? DT_ASSISTANT_OUTCOME_REJECTED
+      : DT_ASSISTANT_OUTCOME_NO_CHANGE;
+    dt_assistant_journal_record(imgid, auto_applied && !plan ? "auto" : source,
+                                journal_outcome, plan, item->note,
+                                (double)(g_get_monotonic_time() - item_started_us)
+                                  / 1e6,
+                                NULL);
 
     dt_assistant_plan_free(plan);
     g_free(plan_parse_error);
@@ -3618,6 +3652,9 @@ static void _batch_revert_clicked(GtkButton *button, gpointer user_data)
     if(dt_assistant_revert_image(item->imgid, item->snap_id,
                                  item->history_end, &error))
     {
+      dt_assistant_journal_record(item->imgid, "batch revert",
+                                  DT_ASSISTANT_OUTCOME_REVERTED, NULL, NULL,
+                                  0.0, NULL);
       g_ptr_array_remove_index(d->batch_revert, i);
       reverted++;
     }

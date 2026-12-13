@@ -27,6 +27,7 @@ FILE(GLOB SOURCE_FILES
   "common/assistant/assistant_diagnosis.c"
   "common/assistant/assistant_image.c"
   "common/assistant/assistant_job.c"
+  "common/assistant/assistant_journal.c"
   "common/assistant/assistant_provider.c"
   "common/assistant/assistant_series.c"
   "common/assistant/assistant_stats.c"

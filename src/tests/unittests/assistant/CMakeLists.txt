@@ -30,6 +30,10 @@ add_cmocka_test(test_assistant_job
                 SOURCES test_assistant_job.c
                 LINK_LIBRARIES lib_darktable cmocka)
 
+add_cmocka_test(test_assistant_journal
+                SOURCES test_assistant_journal.c
+                LINK_LIBRARIES lib_darktable cmocka)
+
 # Headless bench harness for the batch path. Not a test: it needs a catalogue
 # copy, the source images on disk and, for the vision stage, a model server.
 # Built here to reuse the lib_darktable linking, but never registered with
@@ -51,5 +55,6 @@ if(WIN32)
     _copy_required_library(test_assistant_diagnosis lib_darktable)
     _copy_required_library(test_assistant_series lib_darktable)
     _copy_required_library(test_assistant_job lib_darktable)
+    _copy_required_library(test_assistant_journal lib_darktable)
     _copy_required_library(bench_assistant lib_darktable)
 endif(WIN32)

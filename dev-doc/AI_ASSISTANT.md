@@ -68,6 +68,24 @@ assistant continues text-only and logs the fallback. When the rejection clearly
 means the model cannot accept images (as opposed to a payload-size limit), the
 **send preview image** option is unchecked and saved off.
 
+An optional **local journal** records what the assistant proposed and what was
+kept, so the decisions can be reviewed later. It is off by default and switched
+in *Preferences > Assistant*. The journal is written to
+`<cachedir>/assistant/feedback.jsonl`, one JSON object per line:
+
+- the timestamp and a short hash of the image, with no file name, folder, GPS
+  coordinate or metadata;
+- the module, the parameter, the previous and the proposed value, and whether
+  the change was kept;
+- the source (`fast path` or `model`) and the outcome: `applied`, `ignored`,
+  `no change`, `rejected`, `failed` or `reverted`.
+
+Errors are scrubbed before they are written: any token containing a slash, and
+therefore any path or URL, is replaced by `<path>`. Nothing reads the journal
+back in this version: it is observation only, not learning. The file is rotated
+to `feedback.jsonl.1` once it reaches 8 MiB, and **clear the journal** in the
+preferences removes both files.
+
 ## Setup
 
 Preferences -> **Assistant**.
@@ -762,6 +780,8 @@ configuration prints decimal commas:
 - `src/common/assistant/assistant_image.c` - optional in-memory JPEG preview.
 - `src/gui/preferences_assistant.c` - Assistant preferences tab and module list.
 - `data/ai_assistant_modules.json` - editable module catalog.
+- `src/common/assistant/assistant_journal.c` - opt-in local journal of the
+  assistant decisions, observation only.
 - `src/tests/unittests/assistant/bench_assistant.c` - headless batch bench
   harness, built but not registered with ctest.
 

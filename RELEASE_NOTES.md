@@ -43,6 +43,11 @@
 - Group pre-processing is available from Preferences > Assistant. It stays off
   until enabled; it plans once per capture group, applies bounded per-image
   offsets, tags and labels the applied images, and keeps a resumable job file.
+- The assistant can keep an optional local journal of its decisions: one JSON
+  line per proposal in the cache directory, with a short hash of the image, the
+  proposed changes and the outcome, and no file name, folder, GPS coordinate or
+  metadata. It is off by default and observation only; Preferences > Assistant
+  has the switch and a button that clears both the journal and its rotated copy.
 - Added the optical bloom & glow module, a scene-referred RGB creative
   effect with soft highlight extraction, multi-scale diffusion, anisotropic
   glow, halo tint and halation, diffraction stars and one to three lens

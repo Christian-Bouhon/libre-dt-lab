@@ -46247,3 +46247,31 @@ msgstr "l’endpoint doit être une adresse de bouclage ou du réseau privé se 
 #: src/libs/ai_assistant.c
 msgid "No image is sent unless this is enabled. Attach a 1280 px JPEG preview of the current darkroom render. It contains no metadata and is sent only to the configured local model endpoint. The model must support vision or the request falls back to text-only."
 msgstr "Aucune image n’est envoyée tant que cette option est désactivée. Joindre un aperçu JPEG de 1280 px du rendu actuel de la chambre noire. Il ne contient aucune métadonnée et est envoyé uniquement à l’endpoint de modèles local configuré. Le modèle doit gérer la vision, sinon la requête se rabat sur le texte seul."
+
+#: src/gui/preferences_assistant.c
+msgid "keep a local journal of the assistant decisions"
+msgstr "conserver un journal local des décisions de l’assistant"
+
+#: src/gui/preferences_assistant.c
+msgid "write one json line per assistant decision to assistant/feedback.jsonl in the cache directory: timestamp, a short hash of the image, the proposed changes and the outcome. no file name, folder, gps coordinate or metadata is written. observation only, nothing is read back"
+msgstr "écrit une ligne json par décision de l’assistant dans assistant/feedback.jsonl du dossier de cache : horodatage, un court hachage de l’image, les modifications proposées et le résultat. aucun nom de fichier, dossier, coordonnée gps ou métadonnée n’est écrit. observation uniquement, rien n’est relu"
+
+#: src/gui/preferences_assistant.c
+msgid "keep a local journal of the decisions"
+msgstr "conserver un journal local des décisions"
+
+#: src/gui/preferences_assistant.c
+msgid "Write one JSON line per assistant decision to feedback.jsonl in the cache directory: timestamp, a short hash of the image, the proposed changes and the outcome. No file name, folder, GPS coordinate or metadata is written, and nothing is read back."
+msgstr "Écrit une ligne JSON par décision de l’assistant dans feedback.jsonl du dossier de cache : horodatage, un court hachage de l’image, les modifications proposées et le résultat. Aucun nom de fichier, dossier, coordonnée GPS ou métadonnée n’est écrit, et rien n’est relu."
+
+#: src/gui/preferences_assistant.c
+msgid "clear the journal"
+msgstr "effacer le journal"
+
+#: src/gui/preferences_assistant.c
+msgid "Remove feedback.jsonl and its rotated copy from the cache directory."
+msgstr "Supprime feedback.jsonl et sa copie de rotation du dossier de cache."
+
+#: src/gui/preferences_assistant.c
+msgid "journal cleared (%u file(s))"
+msgstr "journal effacé (%u fichier(s))"
