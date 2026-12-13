@@ -1641,6 +1641,11 @@ static char *_chat(const dt_assistant_config_t *config,
            image_base64 ? "yes" : "no",
            image_base64 ? strlen(image_base64) : 0);
 
+  // Stage timings. They are logged once per request as a single line so that a
+  // bench run can attribute the cost instead of only seeing a total.
+  const gint64 chat_started_us = g_get_monotonic_time();
+  double build_s = 0.0, http_s = 0.0, parse_s = 0.0;
+
   // Transient failures (server errors, timeouts) are retried with a short
   // backoff, an answer cut short by the token limit is retried once with a
   // larger budget, and structured output is dropped when the model rejects it
@@ -1659,8 +1664,10 @@ static char *_chat(const dt_assistant_config_t *config,
       *error = NULL;
     }
 
+    const gint64 build_started_us = g_get_monotonic_time();
     char *body = _build_request_body(config, system_prompt, user_prompt,
                                      image_base64, structured, wide_limits);
+    build_s += (double)(g_get_monotonic_time() - build_started_us) / 1e6;
     if(!body)
     {
       if(error) *error = g_strdup(_("could not build the request"));
@@ -1677,7 +1684,9 @@ static char *_chat(const dt_assistant_config_t *config,
              attempt, DT_ASSISTANT_HTTP_ATTEMPTS, strlen(body),
              _structured_mode_name(structured), wide_limits ? "on" : "off");
 
+    const gint64 http_started_us = g_get_monotonic_time();
     const CURLcode result = curl_easy_perform(curl);
+    http_s += (double)(g_get_monotonic_time() - http_started_us) / 1e6;
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
     g_free(body);
@@ -1728,7 +1737,9 @@ static char *_chat(const dt_assistant_config_t *config,
     else if(http_code >= 200 && http_code < 300)
     {
       gboolean truncated = FALSE;
+      const gint64 parse_started_us = g_get_monotonic_time();
       text = _parse_response(config->backend, response->str, &truncated, error);
+      parse_s += (double)(g_get_monotonic_time() - parse_started_us) / 1e6;
       if(text)
       {
         char *preview = _truncate_utf8(text, 600);
@@ -1817,6 +1828,13 @@ static char *_chat(const dt_assistant_config_t *config,
   }
 
   curl_slist_free_all(headers);
+  dt_print(DT_DEBUG_AI,
+           "[assistant] timings: total=%.3fs build=%.3fs http=%.3fs "
+           "parse=%.3fs attempts=%d prompt=%zuB response_last=%zuB",
+           (double)(g_get_monotonic_time() - chat_started_us) / 1e6, build_s,
+           http_s, parse_s, attempt,
+           user_prompt ? strlen(user_prompt) : 0, response->len);
+
   curl_easy_cleanup(curl);
   g_string_free(response, TRUE);
 

@@ -1578,10 +1578,14 @@ static gpointer _worker_thread(gpointer data)
 
   char *stats = NULL;
   char *stats_error = NULL;
+  const gint64 request_started_us = g_get_monotonic_time();
+  double stats_s = 0.0, preview_s = 0.0, llm_s = 0.0;
   if(worker->with_stats)
   {
+    const gint64 stage_us = g_get_monotonic_time();
     stats = dt_assistant_stats_build(worker->imgid, worker->exposure_bias,
                                      &stats_error);
+    stats_s += (double)(g_get_monotonic_time() - stage_us) / 1e6;
     if(stats)
     {
       float bias_applied = 0.0f;
@@ -1658,9 +1662,11 @@ static gpointer _worker_thread(gpointer data)
   else
   {
     char *preview_error = NULL;
+    const gint64 preview_us = g_get_monotonic_time();
     preview = dt_assistant_preview_build(worker->imgid,
                                          DT_ASSISTANT_PREVIEW_DIM,
                                          &preview_error);
+    preview_s += (double)(g_get_monotonic_time() - preview_us) / 1e6;
     if(!preview)
       vision_error = preview_error ? g_strdup(preview_error)
                                    : g_strdup(_("preview image unavailable"));
@@ -1672,6 +1678,7 @@ static gpointer _worker_thread(gpointer data)
 
   if(preview && !vision_error && !g_atomic_int_get(&result->cancel))
   {
+    const gint64 llm_started_us = g_get_monotonic_time();
     char *system = dt_assistant_diagnosis_system_prompt();
     char *prompt = result->refine
                      ? dt_assistant_diagnosis_refine_prompt(worker->request,
@@ -1681,6 +1688,7 @@ static gpointer _worker_thread(gpointer data)
     char *text = dt_assistant_chat_json(&worker->config, system, prompt,
                                         preview, &result->cancel,
                                         &vision_error);
+    llm_s += (double)(g_get_monotonic_time() - llm_started_us) / 1e6;
     g_free(system);
     g_free(prompt);
 
@@ -1742,6 +1750,14 @@ static gpointer _worker_thread(gpointer data)
   result->request = worker->request;
   worker->request = NULL;
   _worker_free(worker);
+
+  dt_print(DT_DEBUG_AI,
+           "[assistant] request %d timings: total=%.3fs stats=%.3fs "
+           "preview=%.3fs llm=%.3fs local=%d vision=%d",
+           result->request_id,
+           (double)(g_get_monotonic_time() - request_started_us) / 1e6,
+           stats_s, preview_s, llm_s, result->local ? 1 : 0,
+           result->vision ? 1 : 0);
 
   if(g_atomic_int_get(&result->abandoned))
   {
@@ -2694,14 +2710,22 @@ static gpointer _batch_thread(gpointer data)
     batch->current_imgid = imgid;
     g_idle_add(_batch_progress_idle, batch);
 
+    // Per-image stage timings, logged once at the end of the iteration so a
+    // bench run gets one CSV-ready line per image.
+    const gint64 item_started_us = g_get_monotonic_time();
+    double auto_s = 0.0, load_s = 0.0, stats_s = 0.0, llm_s = 0.0;
+    double parse_s = 0.0, apply_s = 0.0;
+
     int snap_id = 0;
     int history_end = 0;
     guint auto_applied = 0;
     if(!g_atomic_int_get(&batch->cancel))
     {
       char *auto_error = NULL;
+      const gint64 stage_us = g_get_monotonic_time();
       auto_applied = dt_assistant_auto_apply_image(
         imgid, &batch->auto_cfg, &snap_id, &history_end, &auto_error);
+      auto_s += (double)(g_get_monotonic_time() - stage_us) / 1e6;
       if(auto_error)
       {
         dt_print(DT_DEBUG_AI, "[assistant] batch %d: auto 3DCF/AGX skipped: %s",
@@ -2711,13 +2735,17 @@ static gpointer _batch_thread(gpointer data)
     }
 
     dt_develop_t dev;
+    const gint64 load_us = g_get_monotonic_time();
     dt_dev_init(&dev, FALSE);
     dt_dev_load_image(&dev, imgid);
     dt_dev_pop_history_items_ext(&dev, dev.history_end);
+    load_s += (double)(g_get_monotonic_time() - load_us) / 1e6;
 
     char *stats_error = NULL;
+    const gint64 stats_us = g_get_monotonic_time();
     char *stats = dt_assistant_stats_build(imgid, batch->exposure_bias,
                                            &stats_error);
+    stats_s += (double)(g_get_monotonic_time() - stats_us) / 1e6;
     dt_assistant_plan_t *plan = NULL;
     char *plan_parse_error = NULL;
     const char *source = "none";
@@ -2728,11 +2756,17 @@ static gpointer _batch_thread(gpointer data)
       char *plan_json = NULL;
       char *diagnosis = NULL;
       char *vision_plan_error = NULL;
-      if(dt_assistant_vision_plan(&batch->config, imgid, stats, request, FALSE,
-                                  FALSE, &batch->cancel, &plan_json,
-                                  &diagnosis, &vision_plan_error))
+      const gint64 llm_us = g_get_monotonic_time();
+      const gboolean vision_done
+        = dt_assistant_vision_plan(&batch->config, imgid, stats, request,
+                                   FALSE, FALSE, &batch->cancel, &plan_json,
+                                   &diagnosis, &vision_plan_error);
+      llm_s += (double)(g_get_monotonic_time() - llm_us) / 1e6;
+      if(vision_done)
       {
+        const gint64 parse_us_first = g_get_monotonic_time();
         plan = dt_assistant_plan_parse(plan_json, &plan_parse_error);
+        parse_s += (double)(g_get_monotonic_time() - parse_us_first) / 1e6;
         source = "model";
         if(!plan)
           dt_print(DT_DEBUG_AI,
@@ -2770,7 +2804,9 @@ static gpointer _batch_thread(gpointer data)
       if(json)
       {
         g_free(plan_parse_error);
+        const gint64 parse_us_second = g_get_monotonic_time();
         plan = dt_assistant_plan_parse(json, &plan_parse_error);
+        parse_s += (double)(g_get_monotonic_time() - parse_us_second) / 1e6;
         source = "fast path";
         if(!plan)
           dt_print(DT_DEBUG_AI,
@@ -2941,8 +2977,12 @@ static gpointer _batch_thread(gpointer data)
        && !g_atomic_int_get(&batch->cancel))
     {
       char *apply_error = NULL;
-      if(dt_assistant_apply_plan_to_image(imgid, plan, &snap_id, &history_end,
-                                          &apply_error))
+      const gint64 apply_us = g_get_monotonic_time();
+      const gboolean applied_ok
+        = dt_assistant_apply_plan_to_image(imgid, plan, &snap_id, &history_end,
+                                           &apply_error);
+      apply_s += (double)(g_get_monotonic_time() - apply_us) / 1e6;
+      if(applied_ok)
         plan_applied = TRUE;
       else
         item->note = apply_error ? apply_error
@@ -2971,6 +3011,14 @@ static gpointer _batch_thread(gpointer data)
     if(item->applied)
       batch->pretreated = g_list_prepend(batch->pretreated,
                                          GINT_TO_POINTER(imgid));
+
+    dt_print(DT_DEBUG_AI,
+             "[assistant] batch %d timings: total=%.3fs auto=%.3fs "
+             "load=%.3fs stats=%.3fs llm=%.3fs parse=%.3fs apply=%.3fs "
+             "src=%s applied=%d",
+             imgid, (double)(g_get_monotonic_time() - item_started_us) / 1e6,
+             auto_s, load_s, stats_s, llm_s, parse_s, apply_s, source,
+             item->applied ? 1 : 0);
 
     dt_assistant_plan_free(plan);
     g_free(plan_parse_error);
