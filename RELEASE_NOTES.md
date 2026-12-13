@@ -37,6 +37,12 @@
 - Assistant batches now accept up to 100 images by default, show an estimated
   time remaining, and report how many images were applied, failed or left
   unchanged.
+- Applied batch images also register an `Assistant: pretreated` collection
+  preset filtering on the `assistant|pretreated` tag, so the triage selection
+  is one click away. The end-of-batch report adds the strong-correction and
+  low-confidence counts with a capped list of the images that most need a
+  review, and a batch interrupted before completion can have its applied
+  images reverted from the panel after a restart.
 - Vision requests now use a larger model context, so a 1280 px preview and the
   repair or refine pass no longer overflow the server context. A context
   overflow is reported instead of being retried text-only with a generic plan.

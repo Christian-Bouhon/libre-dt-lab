@@ -23,8 +23,8 @@ exclue par `plan/stabilisation-avant-p2.0.md`.
   utilisateurs. Elle doit rester utilisable et ne promettre que ce qui existe.
 - La **1.2.0** est repoussée à **début 2027** et contiendra l'ensemble du projet
   terminé, pas seulement la Partie 1.
-- Les lots de Partie 2 déjà livrés (P2.2, P2.3, une partie de P2.5) restent dans
-  `main` et sont traités comme livrés, avec leurs réserves documentées.
+- Les lots de Partie 2 déjà livrés (P2.2, P2.3, P2.5) restent dans `main` et
+  sont traités comme livrés, avec leurs réserves documentées.
 
 Conséquence sur chaque poussée : build Release et `ctest` verts, fonctions
 expérimentales éteintes par défaut, notes de version limitées au réel.
@@ -146,7 +146,8 @@ sûreté reste : à chaque poussée, `main` doit pouvoir être publiée en l'ét
 - Pas de reprise de job après arrêt (P2.1, à brancher).
 - Pas de garantie 500 images (P2.1).
 - Pas d'apprentissage des préférences (P2.6).
-- Pas de collection ni de rapport d'exceptions pour le tri (P2.5, partiel).
+- Le tri après correction (tag, label, collection, rapport d'exceptions) est
+  livré en Partie 2, cf. P2.5.
 
 Le regroupement par prise de vue, le plan par groupe et le tag de tri ne sont
 plus dans cette liste : ils sont livrés dans `main`, derrière un interrupteur.
@@ -173,7 +174,7 @@ des groupes.
 | **P2.2** | Groupes de prise de vue, image de référence médiane | fait (`assistant_series.c`) |
 | **P2.3** | Plan par groupe + offsets par image, bornes et garde-fous | fait : delta borné depuis la valeur courante de chaque image, garde-fou « pas d'exposition positive si clipping » testé ; reste le contrôle visuel sur 30 images |
 | **P2.4** | Analyste léger optionnel sur les références | fait |
-| **P2.5** | Tri après correction assistée : tags, label, collection, rapport | **partiel** : tag + label, sans collection ni rapport |
+| **P2.5** | Tri après correction assistée : tags, label, collection, rapport | fait : tag, label, preset de collection, rapport (applied/failed/unchanged, fortes/faible confiance), revert du lot interrompu ; reste la validation « exceptions en < 5 min » |
 | **P2.6** | Apprentissage du tri : biais, récence, ancres | non commencé (journal en place) |
 | **P2.7** | Versionnage, doc, release | partiel : `schema_version` et `catalog_hash` présents, jobs invalides rejetés ; doc alignée |
 

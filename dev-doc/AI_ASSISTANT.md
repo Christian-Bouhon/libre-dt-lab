@@ -170,7 +170,13 @@ snapshot is reused by the plan so the batch Revert restores the image before
 the auto step.
 
 Applied images are tagged `assistant|pretreated` and receive the yellow color
-label. The run writes a versioned job file under
+label, and the panel registers a collection preset `Assistant: pretreated`
+(a stable, untranslated name) filtering on that tag, so the triage selection is
+one click away in the collections module. When a batch finishes, the panel
+reports how many images were applied, failed, unchanged and processed, plus how
+many applied images carry a strong correction or a low-confidence plan; a
+capped list (at most 12 entries) names the images that most need a review.
+The run writes a versioned job file under
 `~/.cache/libre-dt-lab/assistant/jobs/` with one state per image (`pending`,
 `done`, `failed`, `skipped`) and a per-image report: the outcome (`applied`,
 `no_change`, `rejected`, `failed`, `skipped`), the reason code when something
@@ -183,8 +189,11 @@ loaded: images already `done` are skipped, `failed` ones are queued again, and
 images that left the library are marked `skipped`. If anything is left, a
 `Resume (n/total)` button appears next to the batch buttons. A job written with
 another module catalogue is rejected instead of being replayed with wrong
-bounds. The existing Revert last batch control still removes the applied
-history steps; the tag and label remain and can be removed by hand.
+bounds. The existing Revert last batch control removes the applied history
+steps. For a batch interrupted before completion, the panel rebuilds that
+revert from the history length recorded in the job, so the images applied
+before the stop can still be undone after a restart; the tag and label remain
+and can be removed by hand.
 
 The group path plans once per group, not once per image. The per-image batch
 remains available for small, heterogeneous selections.
@@ -537,8 +546,10 @@ computed from the image statistics of that image. All the steps for one image
 share a single snapshot; **Revert last batch** restores every successfully
 modified image, including its auto steps. Images with no
 useful change or an error are reported in the panel log and left untouched.
-Applied images are tagged `assistant|pretreated` and receive the yellow color
-label, as in the group mode.
+Applied images are tagged `assistant|pretreated`, receive the yellow color
+label, and feed the same `Assistant: pretreated` collection preset and
+end-of-batch report (applied / failed / unchanged, strong corrections and
+low-confidence plans) as the group mode.
 
 For troubleshooting, run darktable with `-d ai`. The assistant then logs the
 model, endpoint, request preview, request/response sizes, HTTP status and retry

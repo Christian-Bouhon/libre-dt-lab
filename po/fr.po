@@ -46320,6 +46320,10 @@ msgstr "Plus rien à reprendre dans le dernier lot."
 msgid "The last group batch was interrupted; %u image(s) can be resumed."
 msgstr "Le dernier lot de groupe a été interrompu ; %u image(s) peuvent être reprises."
 
+#: src/libs/ai_assistant.c
+msgid "%u applied image(s) from the interrupted batch can be reverted."
+msgstr "%u image(s) appliquée(s) du lot interrompu peuvent être annulées."
+
 #: src/common/assistant/assistant_job.c src/libs/ai_assistant.c
 msgid "image no longer in the library"
 msgstr "image absente de la bibliothèque"

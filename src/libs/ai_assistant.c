@@ -188,6 +188,9 @@ typedef struct
   gboolean applied;
   gboolean strong;
   gboolean low_confidence;
+  // Stable, language-independent classification of what happened, so the
+  // end-of-batch report never has to compare translated notes.
+  dt_assistant_outcome_t outcome;
   char *note;
 } dt_assistant_batch_item_t;
 
@@ -2696,9 +2699,7 @@ static gboolean _batch_done_idle(gpointer data)
       const dt_assistant_batch_item_t *item
         = g_ptr_array_index(batch->results, i);
       const gboolean is_failed
-        = !item->applied && item->note
-          && g_strcmp0(item->note, _("no change proposed")) != 0
-          && g_strcmp0(item->note, _("image statistics unavailable")) != 0;
+        = (item->outcome == DT_ASSISTANT_OUTCOME_FAILED);
 
       if(item->applied) applied++;
       else if(is_failed) failed++;
@@ -3197,13 +3198,13 @@ static gpointer _batch_thread(gpointer data)
              auto_s, load_s, stats_s, llm_s, parse_s, apply_s, source,
              item->applied ? 1 : 0);
 
-    const dt_assistant_outcome_t journal_outcome
+    item->outcome
       = item->applied ? DT_ASSISTANT_OUTCOME_APPLIED
       : (plan_apply_failed || !stats) ? DT_ASSISTANT_OUTCOME_FAILED
       : (plan_rejected || plan_parse_error) ? DT_ASSISTANT_OUTCOME_REJECTED
       : DT_ASSISTANT_OUTCOME_NO_CHANGE;
     dt_assistant_journal_record(imgid, auto_applied && !plan ? "auto" : source,
-                                journal_outcome, plan, item->note,
+                                item->outcome, plan, item->note,
                                 (double)(g_get_monotonic_time() - item_started_us)
                                   / 1e6,
                                 NULL);
@@ -3649,6 +3650,15 @@ static gpointer _series_thread(gpointer data)
         reason = NULL;
       }
 
+      // Map the stable outcome code to the enum used by the end-of-batch
+      // report, so the panel classifies failures without touching any
+      // translated string.
+      result->outcome
+        = !g_strcmp0(outcome, "applied") ? DT_ASSISTANT_OUTCOME_APPLIED
+        : !g_strcmp0(outcome, "failed") ? DT_ASSISTANT_OUTCOME_FAILED
+        : !g_strcmp0(outcome, "rejected") ? DT_ASSISTANT_OUTCOME_REJECTED
+        : DT_ASSISTANT_OUTCOME_NO_CHANGE;
+
       if(result->applied)
         batch->pretreated = g_list_prepend(batch->pretreated,
                                            GINT_TO_POINTER(imgid));
@@ -3883,6 +3893,41 @@ static void _resume_probe(dt_lib_ai_assistant_t *d)
   GList *pending = dt_assistant_job_pending_images(job);
   const guint remaining = g_list_length(pending);
   g_list_free(pending);
+
+  // An interrupted batch may already have applied images before the stop.
+  // Their in-memory snapshots are gone after a restart, but the job records
+  // the pre-apply history length, so "Revert last batch" can still undo them
+  // by truncating the history. Only rebuild this for an interrupted job (there
+  // is still work to resume): a fully finished batch keeps its same-session
+  // revert, and reviving an old revert days later could discard edits made
+  // since.
+  if(remaining > 0 && d->batch_revert && d->batch_revert->len == 0)
+  {
+    guint revertable = 0;
+    for(guint i = 0; i < job->items->len; i++)
+    {
+      const dt_assistant_job_item_t *item = g_ptr_array_index(job->items, i);
+      if(!item->outcome || g_strcmp0(item->outcome, "applied") != 0) continue;
+      if(item->history_end < 0) continue;
+      dt_assistant_batch_item_t *entry
+        = g_new0(dt_assistant_batch_item_t, 1);
+      entry->imgid = item->imgid;
+      entry->applied = TRUE;
+      entry->history_end = item->history_end;
+      entry->snap_id = 0;  // the memory snapshot did not survive the restart
+      g_ptr_array_add(d->batch_revert, entry);
+      revertable++;
+    }
+    if(revertable > 0)
+    {
+      char *revert_line = g_strdup_printf(
+        _("%u applied image(s) from the interrupted batch can be reverted."),
+        revertable);
+      _log_append(d, revert_line);
+      g_free(revert_line);
+    }
+  }
+
   if(remaining == 0)
   {
     dt_assistant_job_free(job);
@@ -3987,7 +4032,10 @@ static void _batch_revert_clicked(GtkButton *button, gpointer user_data)
   {
     const dt_assistant_batch_item_t *item
       = g_ptr_array_index(d->batch_revert, i);
-    if(!item->applied || item->snap_id <= 0)
+    // Durable entries loaded from a job carry snap_id = 0 (the memory
+    // snapshot died with the previous process) but a valid history_end; the
+    // revert call falls back to a truncation for those.
+    if(!item->applied || (item->snap_id <= 0 && item->history_end < 0))
     {
       g_ptr_array_remove_index(d->batch_revert, i);
       continue;

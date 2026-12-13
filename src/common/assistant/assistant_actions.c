@@ -2102,7 +2102,17 @@ gboolean dt_assistant_revert_image(const dt_imgid_t imgid,
                                    int history_end,
                                    char **error)
 {
-  return _revert_snapshot(imgid, snap_id, history_end, error);
+  if(error) *error = NULL;
+  if(snap_id > 0)
+  {
+    if(_revert_snapshot(imgid, snap_id, history_end, error)) return TRUE;
+    // The in-memory snapshot is gone after a restart (it lived in the
+    // :memory: DB). Fall back to the durable truncation when the pre-apply
+    // history length is known.
+    if(error && *error) { g_free(*error); *error = NULL; }
+    if(history_end < 0) return FALSE;
+  }
+  return dt_assistant_revert_history(imgid, history_end, error);
 }
 
 static void _refresh_live_after_revert(const dt_imgid_t imgid,
