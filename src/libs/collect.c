@@ -424,6 +424,24 @@ int set_params(dt_lib_module_t *self,
   return 0;
 }
 
+void dt_lib_collect_add_tag_preset(const char *name, const char *tag)
+{
+  if(!name || !name[0] || !tag || !tag[0]) return;
+
+  dt_lib_collect_params_t params = { 0 };
+  params.rules = 1;
+  params.rule[0].item = DT_COLLECTION_PROP_TAG;
+  params.rule[0].mode = DT_LIB_COLLECT_MODE_AND;
+  g_strlcpy(params.rule[0].string, tag, PARAM_STRING_SIZE);
+
+  // "collect" is the plugin name derived from collect.so, and
+  // dt_module_mod_version() is the DT_MODULE(3) version, so the preset is
+  // found again by the collections module's own presets menu and stays in
+  // sync if the params layout ever changes.
+  dt_lib_presets_add(name, "collect", dt_module_mod_version(), &params,
+                     sizeof(params), FALSE, 0);
+}
+
 
 dt_view_type_flags_t views(dt_lib_module_t *self)
 {

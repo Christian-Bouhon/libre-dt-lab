@@ -22,6 +22,7 @@
 #include "common/assistant/assistant_stats.h"
 #include "common/colorspaces.h"
 #include "common/darktable.h"
+#include "common/history.h"
 #include "common/history_snapshot.h"
 #include "common/iop_order.h"
 #include "common/iop_profile.h"
@@ -2104,6 +2105,9 @@ gboolean dt_assistant_revert_image(const dt_imgid_t imgid,
   return _revert_snapshot(imgid, snap_id, history_end, error);
 }
 
+static void _refresh_live_after_revert(const dt_imgid_t imgid,
+                                       const int history_end);
+
 static gboolean _revert_snapshot(const dt_imgid_t imgid,
                                  const int snap_id,
                                  const int history_end,
@@ -2124,13 +2128,19 @@ static gboolean _revert_snapshot(const dt_imgid_t imgid,
     return FALSE;
   }
   dt_history_snapshot_clear(imgid, snap_id);
+  _refresh_live_after_revert(imgid, history_end);
+  return TRUE;
+}
 
-  // A detached refinement worker may need to restore the previous image after
-  // the user already switched away. The database is restored above; only touch
-  // the live develop view when it still shows that image.
+// A detached refinement worker may need to restore the previous image after
+// the user already switched away. The database is restored above; only touch
+// the live develop view when it still shows that image.
+static void _refresh_live_after_revert(const dt_imgid_t imgid,
+                                       const int history_end)
+{
   if(!darktable.develop || !darktable.gui
      || darktable.develop->image_storage.id != imgid)
-    return TRUE;
+    return;
 
   dt_dev_undo_start_record(darktable.develop);
   dt_dev_reload_history_items(darktable.develop);
@@ -2144,6 +2154,26 @@ static gboolean _revert_snapshot(const dt_imgid_t imgid,
   dt_dev_write_history(darktable.develop);
   dt_dev_undo_end_record(darktable.develop);
   dt_control_queue_redraw_center();
+}
+
+// Durable revert: truncate the history back to the pre-apply length in the
+// database. Used when the in-memory snapshot is gone (new process), which is
+// always the case after a restart since snapshots live in the :memory: DB.
+// The assistant's apply only appends history entries, so truncating at the
+// recorded history_end restores the exact pre-apply prefix.
+gboolean dt_assistant_revert_history(const dt_imgid_t imgid,
+                                     const int history_end,
+                                     char **error)
+{
+  if(error) *error = NULL;
+  if(!dt_is_valid_imgid(imgid) || history_end < 0)
+  {
+    if(error) *error = g_strdup(_("no revert information for this image"));
+    return FALSE;
+  }
+  dt_history_truncate_on_image(imgid, history_end);
+  _refresh_live_after_revert(imgid, history_end);
+  DT_CONTROL_SIGNAL_RAISE(DT_SIGNAL_DEVELOP_MIPMAP_UPDATED, imgid);
   return TRUE;
 }
 

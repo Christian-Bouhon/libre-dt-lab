@@ -172,6 +172,14 @@ gboolean dt_assistant_revert_image(const dt_imgid_t imgid,
                                    int history_end,
                                    char **error);
 
+// Durable revert: truncate the image history back to `history_end` in the
+// database. Use this when the in-memory snapshot is no longer available, e.g.
+// after a restart. `history_end` is the pre-apply history length recorded in
+// the job (-1 means "no revert information").
+gboolean dt_assistant_revert_history(const dt_imgid_t imgid,
+                                     int history_end,
+                                     char **error);
+
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
 // vim: shiftwidth=2 expandtab tabstop=2 cindent

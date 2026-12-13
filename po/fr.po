@@ -45343,6 +45343,26 @@ msgid "Batch image %d: %s"
 msgstr "Image %d du lot : %s"
 
 #: src/libs/ai_assistant.c
+msgid "Batch image %d: strong correction, plan built without a diagnosis"
+msgstr "Image %d du lot : correction forte, plan construit sans diagnostic"
+
+#: src/libs/ai_assistant.c
+msgid "Batch image %d: strong correction"
+msgstr "Image %d du lot : correction forte"
+
+#: src/libs/ai_assistant.c
+msgid "Batch image %d: plan built without a diagnosis"
+msgstr "Image %d du lot : plan construit sans diagnostic"
+
+#: src/libs/ai_assistant.c
+msgid "%u strong correction(s), %u low-confidence image(s) to review."
+msgstr "%u correction(s) forte(s), %u image(s) à confiance faible à vérifier."
+
+#: src/libs/ai_assistant.c
+msgid "%u more image(s) to review."
+msgstr "%u autre(s) image(s) à vérifier."
+
+#: src/libs/ai_assistant.c
 msgid "Batch finished: %u applied, %u failed, %u unchanged, %u processed."
 msgstr "Lot terminé : %u appliquée(s), %u échouée(s), %u sans changement, %u traitée(s)."
 

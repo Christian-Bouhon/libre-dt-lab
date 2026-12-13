@@ -32,9 +32,11 @@
 //   2: catalog_hash, per-image state and note
 //   3: strong and low_confidence flags
 //   4: per-image outcome and reason (the machine-readable report)
-// Older files are read with the missing fields left at their defaults; only
-// versions older than 2 (no catalog_hash) and newer than 4 are refused.
-#define JOB_SCHEMA_VERSION 4
+//   5: per-image revert information (pre-apply history_end and snap_id)
+// Older files are read with the missing fields left at their defaults (notably
+// history_end = -1, "no revert information"); only versions older than 2 (no
+// catalog_hash) and newer than 5 are refused.
+#define JOB_SCHEMA_VERSION 5
 #define JOB_SCHEMA_MIN_VERSION 2
 
 static void _item_free(gpointer data)
@@ -179,6 +181,7 @@ dt_assistant_job_t *dt_assistant_job_new(const GList *imgids)
     dt_assistant_job_item_t *item = g_new0(dt_assistant_job_item_t, 1);
     item->imgid = imgid;
     item->state = DT_ASSISTANT_JOB_PENDING;
+    item->history_end = -1;
     g_ptr_array_add(job->items, item);
   }
   return job;
@@ -224,6 +227,24 @@ gboolean dt_assistant_job_set_flags(dt_assistant_job_t *job,
     if(item->imgid != imgid) continue;
     item->strong = strong;
     item->low_confidence = low_confidence;
+    job->updated_us = g_get_real_time();
+    return TRUE;
+  }
+  return FALSE;
+}
+
+gboolean dt_assistant_job_set_revert(dt_assistant_job_t *job,
+                                     const dt_imgid_t imgid,
+                                     const int history_end,
+                                     const int snap_id)
+{
+  if(!job) return FALSE;
+  for(guint i = 0; i < job->items->len; i++)
+  {
+    dt_assistant_job_item_t *item = g_ptr_array_index(job->items, i);
+    if(item->imgid != imgid) continue;
+    item->history_end = history_end;
+    item->snap_id = snap_id;
     job->updated_us = g_get_real_time();
     return TRUE;
   }
@@ -316,6 +337,10 @@ static char *_serialize_job(const dt_assistant_job_t *job)
     json_builder_add_boolean_value(builder, item->strong);
     json_builder_set_member_name(builder, "low_confidence");
     json_builder_add_boolean_value(builder, item->low_confidence);
+    json_builder_set_member_name(builder, "history_end");
+    json_builder_add_int_value(builder, item->history_end);
+    json_builder_set_member_name(builder, "snap_id");
+    json_builder_add_int_value(builder, item->snap_id);
     json_builder_end_object(builder);
   }
   json_builder_end_array(builder);
@@ -502,6 +527,13 @@ dt_assistant_job_t *dt_assistant_job_load(const char *path, char **error)
     item->reason = (reason && reason[0]) ? g_strdup(reason) : NULL;
     item->strong = _json_bool_member(entry, "strong");
     item->low_confidence = _json_bool_member(entry, "low_confidence");
+    item->history_end = -1;  // older files have no revert information
+    gint64 history_end = -1;
+    if(_json_int_member(entry, "history_end", &history_end))
+      item->history_end = (int)history_end;
+    gint64 snap_id = 0;
+    if(_json_int_member(entry, "snap_id", &snap_id))
+      item->snap_id = (int)snap_id;
     g_ptr_array_add(job->items, item);
   }
 

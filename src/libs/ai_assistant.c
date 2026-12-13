@@ -41,6 +41,7 @@
 #include "develop/imageop.h"
 #include "gui/gtk.h"
 #include "gui/preferences.h"
+#include "libs/collect.h"
 #include "libs/lib.h"
 #include "libs/lib_api.h"
 #include "libs/workflow_helpers.h"
@@ -2655,6 +2656,28 @@ static gboolean _batch_progress_idle(gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+// The panel report lists what the user still has to look at: failures and the
+// applied images whose correction is strong or whose plan was built without a
+// diagnosis. Capped, so a 500-image batch cannot flood the panel.
+#define BATCH_REPORT_MAX 12
+
+// One report line for an image that wants a review, or NULL.
+static char *_batch_exception_text(const dt_assistant_batch_item_t *item,
+                                   const gboolean is_failed)
+{
+  if(is_failed)
+    return g_strdup_printf(_("Batch image %d: %s"), item->imgid, item->note);
+  if(item->strong && item->low_confidence)
+    return g_strdup_printf(_("Batch image %d: strong correction, plan built "
+                             "without a diagnosis"),
+                           item->imgid);
+  if(item->strong)
+    return g_strdup_printf(_("Batch image %d: strong correction"),
+                           item->imgid);
+  return g_strdup_printf(_("Batch image %d: plan built without a diagnosis"),
+                         item->imgid);
+}
+
 static gboolean _batch_done_idle(gpointer data)
 {
   struct dt_assistant_batch_t *batch = data;
@@ -2664,23 +2687,35 @@ static gboolean _batch_done_idle(gpointer data)
     guint applied = 0;
     guint failed = 0;
     guint unchanged = 0;
+    guint strong = 0;
+    guint low_confidence = 0;
+    guint exceptions = 0;
+    guint listed = 0;
     for(guint i = 0; i < batch->results->len; i++)
     {
       const dt_assistant_batch_item_t *item
         = g_ptr_array_index(batch->results, i);
-      if(item->applied)
-        applied++;
-      else if(item->note && g_strcmp0(item->note, _("no change proposed")) != 0
-              && g_strcmp0(item->note, _("image statistics unavailable")) != 0)
-      {
-        failed++;
-        char *line = g_strdup_printf(_("Batch image %d: %s"),
-                                     item->imgid, item->note);
-        _log_append(d, line);
-        g_free(line);
-      }
-      else
-        unchanged++;
+      const gboolean is_failed
+        = !item->applied && item->note
+          && g_strcmp0(item->note, _("no change proposed")) != 0
+          && g_strcmp0(item->note, _("image statistics unavailable")) != 0;
+
+      if(item->applied) applied++;
+      else if(is_failed) failed++;
+      else unchanged++;
+
+      if(item->applied && item->strong) strong++;
+      if(item->applied && item->low_confidence) low_confidence++;
+
+      if(!is_failed
+         && !(item->applied && (item->strong || item->low_confidence)))
+        continue;
+      exceptions++;
+      if(listed >= BATCH_REPORT_MAX) continue;
+      listed++;
+      char *line = _batch_exception_text(item, is_failed);
+      _log_append(d, line);
+      g_free(line);
     }
     if(d->batch_revert) g_ptr_array_free(d->batch_revert, TRUE);
     d->batch_revert = batch->results;
@@ -2693,11 +2728,30 @@ static gboolean _batch_done_idle(gpointer data)
                                 FALSE);
       dt_colorlabels_set_labels(batch->pretreated,
                                 1 << DT_COLORLABELS_YELLOW, FALSE, FALSE);
+      // A stable, untranslated preset name so repeated batches update the same
+      // "Prétraité" collection preset whatever the interface language.
+      dt_lib_collect_add_tag_preset("Assistant: pretreated",
+                                    "assistant|pretreated");
       char *line = g_strdup_printf(
         _("Tagged and labeled %u applied image(s) with assistant|pretreated."),
         g_list_length(batch->pretreated));
       _log_append(d, line);
       g_free(line);
+    }
+
+    // Counts first, then the bounded list above: the user sees at a glance how
+    // much needs a review, and the list names the first few.
+    char *review = g_strdup_printf(
+      _("%u strong correction(s), %u low-confidence image(s) to review."),
+      strong, low_confidence);
+    _log_append(d, review);
+    g_free(review);
+    if(exceptions > listed)
+    {
+      char *more = g_strdup_printf(_("%u more image(s) to review."),
+                                   exceptions - listed);
+      _log_append(d, more);
+      g_free(more);
     }
 
     char *msg;
@@ -3615,6 +3669,11 @@ static gpointer _series_thread(gpointer data)
                                    result->low_confidence);
       if(batch->job)
         dt_assistant_job_set_report(batch->job, imgid, outcome, reason);
+      if(batch->job)
+        dt_assistant_job_set_revert(batch->job, imgid,
+                                    result->applied ? result->history_end
+                                                    : -1,
+                                    result->applied ? result->snap_id : 0);
       if(batch->job) dt_assistant_job_save(batch->job, NULL, NULL);
     }
 

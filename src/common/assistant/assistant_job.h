@@ -39,6 +39,14 @@ typedef struct
   char *reason;             // machine-readable cause, NULL when none
   gboolean strong;          // a change close to its maximum allowed delta
   gboolean low_confidence;  // plan built without a vision diagnosis
+  // Revert information, recorded when the batch applied to this image.
+  // history_end is the durable key: the pre-apply history length, used to
+  // truncate the history (DB) when the in-memory snapshot is gone. -1 means
+  // "no revert information". snap_id is only usable within the same session
+  // (snapshots live in the :memory: DB); it is kept for jobs reloaded by the
+  // same process.
+  int history_end;          // pre-apply history length, -1 when unknown
+  int snap_id;              // in-memory snapshot id, 0 when none
 } dt_assistant_job_item_t;
 
 typedef struct
@@ -91,6 +99,14 @@ gboolean dt_assistant_job_set_report(dt_assistant_job_t *job,
 gboolean dt_assistant_job_set_flags(dt_assistant_job_t *job, dt_imgid_t imgid,
                                     gboolean strong,
                                     gboolean low_confidence);
+
+// Record the revert information of one image (pre-apply history length and,
+// when still valid, the in-session snapshot id). A no-op when the image is
+// not in the job. Pass history_end -1 to clear it.
+gboolean dt_assistant_job_set_revert(dt_assistant_job_t *job,
+                                     dt_imgid_t imgid,
+                                     int history_end,
+                                     int snap_id);
 
 // First image still pending, or NO_IMGID when the job is complete.
 dt_imgid_t dt_assistant_job_next_pending(const dt_assistant_job_t *job);

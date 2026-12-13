@@ -27,6 +27,13 @@ typedef enum dt_lib_collect_mode_t
   DT_LIB_COLLECT_MODE_AND_NOT
 } dt_lib_collect_mode_t;
 
+/** Create (or replace) a collection preset filtering on a single tag.
+ *  `tag` is the tag name as stored by the tagging module, hierarchy separator
+ *  '|' included (e.g. "assistant|pretreated"). The preset name is a stable,
+ *  untranslated identifier so repeated calls update the same row whatever the
+ *  interface language. */
+void dt_lib_collect_add_tag_preset(const char *name, const char *tag);
+
 static const char *dt_month_names[] __attribute__((unused)) =
 {
   N_("January"),
