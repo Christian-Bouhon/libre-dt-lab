@@ -17,6 +17,8 @@
 */
 
 #include "libs/lib.h"
+#include "libs/collect.h"
+#include "common/collection.h"
 #include "common/debug.h"
 #include "common/module.h"
 #include "common/presets.h"
@@ -361,6 +363,26 @@ void dt_lib_presets_remove(const gchar *preset,
   sqlite3_step(stmt);
   sqlite3_finalize(stmt);
 }
+
+void dt_lib_collect_add_tag_preset(const char *name, const char *tag)
+{
+  if(!name || !name[0] || !tag || !tag[0]) return;
+
+  dt_lib_collect_params_t params = { 0 };
+  params.rules = 1;
+  params.rule[0].item = DT_COLLECTION_PROP_TAG;
+  params.rule[0].mode = DT_LIB_COLLECT_MODE_AND;
+  g_strlcpy(params.rule[0].string, tag, DT_LIB_COLLECT_PARAM_STRING_SIZE);
+
+  // "collect" is the plugin name derived from collect.so, and
+  // DT_LIB_COLLECT_MODULE_VERSION is the DT_MODULE version of that plugin, so
+  // the preset is found again by the collections module's own presets menu.
+  // This lives in the core library so other modules can call it without a
+  // plugin-to-plugin symbol dependency.
+  dt_lib_presets_add(name, "collect", DT_LIB_COLLECT_MODULE_VERSION, &params,
+                     sizeof(params), FALSE, 0);
+}
+
 
 gboolean dt_lib_presets_apply(const gchar *preset,
                               const gchar *module_name,
