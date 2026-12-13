@@ -46275,3 +46275,35 @@ msgstr "Supprime feedback.jsonl et sa copie de rotation du dossier de cache."
 #: src/gui/preferences_assistant.c
 msgid "journal cleared (%u file(s))"
 msgstr "journal effacé (%u fichier(s))"
+
+#: src/libs/ai_assistant.c
+msgid "Resume"
+msgstr "Reprendre"
+
+#: src/libs/ai_assistant.c
+msgid "Resume (%u/%u)"
+msgstr "Reprendre (%u/%u)"
+
+#: src/libs/ai_assistant.c
+msgid "Resume the interrupted group batch: images already processed are skipped."
+msgstr "Reprendre le lot de groupe interrompu : les images déjà traitées sont ignorées."
+
+#: src/libs/ai_assistant.c
+msgid "resuming the interrupted group batch…"
+msgstr "reprise du lot de groupe interrompu…"
+
+#: src/libs/ai_assistant.c
+msgid "Nothing left to resume in the last batch."
+msgstr "Plus rien à reprendre dans le dernier lot."
+
+#: src/libs/ai_assistant.c
+msgid "The last group batch was interrupted; %u image(s) can be resumed."
+msgstr "Le dernier lot de groupe a été interrompu ; %u image(s) peuvent être reprises."
+
+#: src/common/assistant/assistant_job.c src/libs/ai_assistant.c
+msgid "image no longer in the library"
+msgstr "image absente de la bibliothèque"
+
+#: src/common/assistant/assistant_job.c
+msgid "the module catalogue changed since this job was written"
+msgstr "le catalogue des modules a changé depuis l’écriture de ce job"

@@ -167,9 +167,13 @@ the auto step.
 Applied images are tagged `assistant|pretreated` and receive the yellow color
 label. The run writes a versioned job file under
 `~/.cache/libre-dt-lab/assistant/jobs/` with one state per image (`pending`,
-`done`, `failed`, `skipped`), so an interrupted run can be resumed later. The
-existing Revert last batch control still removes the applied history steps;
-the tag and label remain and can be removed by hand.
+`done`, `failed`, `skipped`). When the panel starts, the newest job file is
+loaded: images already `done` are skipped, `failed` ones are queued again, and
+images that left the library are marked `skipped`. If anything is left, a
+`Resume (n/total)` button appears next to the batch buttons. A job written with
+another module catalogue is rejected instead of being replayed with wrong
+bounds. The existing Revert last batch control still removes the applied
+history steps; the tag and label remain and can be removed by hand.
 
 The group path plans once per group, not once per image. The per-image batch
 remains available for small, heterogeneous selections.

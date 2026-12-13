@@ -35,12 +35,15 @@ typedef struct
   dt_imgid_t imgid;
   dt_assistant_job_state_t state;
   char *note;
+  gboolean strong;          // a change close to its maximum allowed delta
+  gboolean low_confidence;  // plan built without a vision diagnosis
 } dt_assistant_job_item_t;
 
 typedef struct
 {
   char *id;
   char *path;          // NULL until the job is saved or loaded
+  char *catalog_hash;  // module catalogue + allowed list at creation
   guint schema_version;
   gint64 created_us;
   gint64 updated_us;
@@ -62,6 +65,13 @@ gboolean dt_assistant_job_mark(dt_assistant_job_t *job, dt_imgid_t imgid,
                                dt_assistant_job_state_t state,
                                const char *note);
 
+// Record the review flags of one image. A no-op when the image is not in the
+// job. Kept separate from dt_assistant_job_mark() so callers that only change
+// the state do not need to decide about the flags.
+gboolean dt_assistant_job_set_flags(dt_assistant_job_t *job, dt_imgid_t imgid,
+                                    gboolean strong,
+                                    gboolean low_confidence);
+
 // First image still pending, or NO_IMGID when the job is complete.
 dt_imgid_t dt_assistant_job_next_pending(const dt_assistant_job_t *job);
 void dt_assistant_job_progress(const dt_assistant_job_t *job, guint *done,
@@ -69,6 +79,22 @@ void dt_assistant_job_progress(const dt_assistant_job_t *job, guint *done,
 
 // Default path in the user cache directory, for a job id.
 char *dt_assistant_job_default_path(const char *id);
+
+// Newest job file in the default jobs directory, or NULL when there is none.
+// Free with g_free().
+char *dt_assistant_job_latest_path(void);
+
+// State of one image, or DT_ASSISTANT_JOB_PENDING when it is not in the job.
+dt_assistant_job_state_t dt_assistant_job_state(const dt_assistant_job_t *job,
+                                                dt_imgid_t imgid);
+
+// Image ids still pending, in job order. Free with g_list_free().
+GList *dt_assistant_job_pending_images(const dt_assistant_job_t *job);
+
+// Hash of the module catalogue and the allowed list. Two runs that would clamp
+// values differently produce different hashes, so a job written with another
+// catalogue is rejected at load time rather than resumed with wrong bounds.
+const char *dt_assistant_job_catalog_hash(void);
 
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py

@@ -18,6 +18,7 @@
 
 #include "common/assistant/assistant_job.h"
 
+#include "common/assistant/assistant_catalog.h"
 #include "common/darktable.h"
 #include "common/file_location.h"
 
@@ -27,7 +28,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define JOB_SCHEMA_VERSION 1
+#define JOB_SCHEMA_VERSION 3
 
 static void _item_free(gpointer data)
 {
@@ -85,6 +86,58 @@ static const char *_json_string_member(JsonObject *object, const char *key)
   return json_node_get_string(node);
 }
 
+static gboolean _json_bool_member(JsonObject *object, const char *key)
+{
+  if(!object || !key || !json_object_has_member(object, key)) return FALSE;
+  JsonNode *node = json_object_get_member(object, key);
+  if(!node || !JSON_NODE_HOLDS_VALUE(node)) return FALSE;
+  if(json_node_get_value_type(node) != G_TYPE_BOOLEAN) return FALSE;
+  return json_node_get_boolean(node);
+}
+
+static char *_catalog_hash_new(void)
+{
+  GString *buffer = g_string_new(NULL);
+  const GPtrArray *modules = dt_assistant_catalog_modules();
+  for(guint i = 0; modules && i < modules->len; i++)
+  {
+    const dt_assistant_catalog_module_t *module
+      = g_ptr_array_index(modules, i);
+    g_string_append_printf(buffer, "%s|%d|%u;", module->operation,
+                           module->addable ? 1 : 0,
+                           module->params ? module->params->len : 0);
+    for(guint p = 0; module->params && p < module->params->len; p++)
+    {
+      const dt_assistant_catalog_param_t *param
+        = g_ptr_array_index(module->params, p);
+      g_string_append_printf(buffer, "%s=%.6f;", param->name,
+                             param->max_delta);
+    }
+  }
+  char *allowed = dt_assistant_allowed_string();
+  g_string_append_printf(buffer, "allowed=%s", allowed ? allowed : "");
+  g_free(allowed);
+
+  char *full = g_compute_checksum_for_string(G_CHECKSUM_SHA256, buffer->str,
+                                             -1);
+  char *hash = g_strndup(full, 16);
+  g_free(full);
+  g_string_free(buffer, TRUE);
+  return hash;
+}
+
+const char *dt_assistant_job_catalog_hash(void)
+{
+  static char *hash = NULL;
+  static gsize once = 0;
+  if(g_once_init_enter(&once))
+  {
+    hash = _catalog_hash_new();
+    g_once_init_leave(&once, 1);
+  }
+  return hash;
+}
+
 char *dt_assistant_job_default_path(const char *id)
 {
   if(!id || !id[0]) return NULL;
@@ -104,6 +157,7 @@ dt_assistant_job_t *dt_assistant_job_new(const GList *imgids)
   job->id = g_strdup_printf("%" G_GINT64_FORMAT "-%u", g_get_real_time(),
                             g_random_int());
   job->schema_version = JOB_SCHEMA_VERSION;
+  job->catalog_hash = g_strdup(dt_assistant_job_catalog_hash());
   job->created_us = g_get_real_time();
   job->updated_us = job->created_us;
   job->items
@@ -126,6 +180,7 @@ void dt_assistant_job_free(dt_assistant_job_t *job)
   if(!job) return;
   g_free(job->id);
   g_free(job->path);
+  g_free(job->catalog_hash);
   g_ptr_array_free(job->items, TRUE);
   g_free(job);
 }
@@ -142,6 +197,24 @@ gboolean dt_assistant_job_mark(dt_assistant_job_t *job, const dt_imgid_t imgid,
     item->state = state;
     g_free(item->note);
     item->note = note ? g_strdup(note) : NULL;
+    job->updated_us = g_get_real_time();
+    return TRUE;
+  }
+  return FALSE;
+}
+
+gboolean dt_assistant_job_set_flags(dt_assistant_job_t *job,
+                                    const dt_imgid_t imgid,
+                                    const gboolean strong,
+                                    const gboolean low_confidence)
+{
+  if(!job) return FALSE;
+  for(guint i = 0; i < job->items->len; i++)
+  {
+    dt_assistant_job_item_t *item = g_ptr_array_index(job->items, i);
+    if(item->imgid != imgid) continue;
+    item->strong = strong;
+    item->low_confidence = low_confidence;
     job->updated_us = g_get_real_time();
     return TRUE;
   }
@@ -186,6 +259,9 @@ static char *_serialize_job(const dt_assistant_job_t *job)
   json_builder_add_int_value(builder, job->schema_version);
   json_builder_set_member_name(builder, "id");
   json_builder_add_string_value(builder, job->id ? job->id : "");
+  json_builder_set_member_name(builder, "catalog_hash");
+  json_builder_add_string_value(builder, job->catalog_hash ? job->catalog_hash
+                                                          : "");
   json_builder_set_member_name(builder, "created_us");
   json_builder_add_int_value(builder, job->created_us);
   json_builder_set_member_name(builder, "updated_us");
@@ -204,6 +280,10 @@ static char *_serialize_job(const dt_assistant_job_t *job)
     json_builder_add_string_value(builder, _state_name(item->state));
     json_builder_set_member_name(builder, "note");
     json_builder_add_string_value(builder, item->note ? item->note : "");
+    json_builder_set_member_name(builder, "strong");
+    json_builder_add_boolean_value(builder, item->strong);
+    json_builder_set_member_name(builder, "low_confidence");
+    json_builder_add_boolean_value(builder, item->low_confidence);
     json_builder_end_object(builder);
   }
   json_builder_end_array(builder);
@@ -336,8 +416,20 @@ dt_assistant_job_t *dt_assistant_job_load(const char *path, char **error)
   }
 
   dt_assistant_job_t *job = g_new0(dt_assistant_job_t, 1);
+  const char *file_hash = _json_string_member(object, "catalog_hash");
+  if(g_strcmp0(file_hash, dt_assistant_job_catalog_hash()))
+  {
+    if(error)
+      *error = g_strdup("the module catalogue changed since this job was "
+                        "written");
+    g_free(job);
+    g_object_unref(parser);
+    return NULL;
+  }
+
   job->schema_version = JOB_SCHEMA_VERSION;
   job->path = g_strdup(path);
+  job->catalog_hash = g_strdup(file_hash);
   const char *id = _json_string_member(object, "id");
   job->id = g_strdup(id && id[0] ? id : "unknown");
   _json_int_member(object, "created_us", &job->created_us);
@@ -372,11 +464,76 @@ dt_assistant_job_t *dt_assistant_job_load(const char *path, char **error)
     item->state = state;
     const char *note = _json_string_member(entry, "note");
     item->note = (note && note[0]) ? g_strdup(note) : NULL;
+    item->strong = _json_bool_member(entry, "strong");
+    item->low_confidence = _json_bool_member(entry, "low_confidence");
     g_ptr_array_add(job->items, item);
   }
 
   g_object_unref(parser);
   return job;
+}
+
+char *dt_assistant_job_latest_path(void)
+{
+  char cachedir[PATH_MAX] = { 0 };
+  dt_loc_get_user_cache_dir(cachedir, sizeof(cachedir));
+  char *dir = g_build_filename(cachedir, "assistant", "jobs", NULL);
+  GDir *gdir = g_dir_open(dir, 0, NULL);
+  if(!gdir)
+  {
+    g_free(dir);
+    return NULL;
+  }
+
+  char *best = NULL;
+  GStatBuf best_stat = { 0 };
+  const char *name = NULL;
+  while((name = g_dir_read_name(gdir)))
+  {
+    if(!g_str_has_suffix(name, ".json")) continue;
+    char *candidate = g_build_filename(dir, name, NULL);
+    GStatBuf candidate_stat;
+    if(g_stat(candidate, &candidate_stat) == 0
+       && (!best || candidate_stat.st_mtime > best_stat.st_mtime))
+    {
+      g_free(best);
+      best = candidate;
+      best_stat = candidate_stat;
+    }
+    else g_free(candidate);
+  }
+  g_dir_close(gdir);
+  g_free(dir);
+  return best;
+}
+
+dt_assistant_job_state_t dt_assistant_job_state(const dt_assistant_job_t *job,
+                                                const dt_imgid_t imgid)
+{
+  if(job)
+  {
+    for(guint i = 0; i < job->items->len; i++)
+    {
+      const dt_assistant_job_item_t *item
+        = g_ptr_array_index(job->items, i);
+      if(item->imgid == imgid) return item->state;
+    }
+  }
+  return DT_ASSISTANT_JOB_PENDING;
+}
+
+GList *dt_assistant_job_pending_images(const dt_assistant_job_t *job)
+{
+  GList *images = NULL;
+  if(!job) return NULL;
+  for(guint i = 0; i < job->items->len; i++)
+  {
+    const dt_assistant_job_item_t *item
+      = g_ptr_array_index(job->items, i);
+    if(item->state == DT_ASSISTANT_JOB_PENDING)
+      images = g_list_append(images, GINT_TO_POINTER(item->imgid));
+  }
+  return images;
 }
 
 // clang-format off

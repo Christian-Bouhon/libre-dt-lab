@@ -98,6 +98,8 @@ typedef struct
   GtkWidget *batch_box;
   GPtrArray *batch_revert;
   struct dt_assistant_batch_t *batch;
+  dt_assistant_job_t *resume_job;
+  GtkWidget *resume_button;
 
   GPtrArray *history;
   dt_assistant_apply_session_t *apply_session;
@@ -182,6 +184,8 @@ typedef struct
   int snap_id;
   int history_end;
   gboolean applied;
+  gboolean strong;
+  gboolean low_confidence;
   char *note;
 } dt_assistant_batch_item_t;
 
@@ -511,6 +515,10 @@ static void _update_buttons(dt_lib_ai_assistant_t *d)
     gtk_widget_set_sensitive(d->series_button,
                              lighttable && !d->batch && idle);
   }
+  if(d->resume_button)
+    gtk_widget_set_sensitive(d->resume_button,
+                             lighttable && !d->batch && idle
+                               && d->resume_job != NULL);
   if(d->plan_grid)
     gtk_widget_set_sensitive(d->plan_grid, !d->busy && !d->applied);
 }
@@ -2536,6 +2544,27 @@ static void _stop_clicked(GtkButton *button, gpointer user_data)
   }
 }
 
+// A change is "strong" when it moves a slider by at least half of the delta
+// the catalog allows for that parameter. Such corrections are worth a review.
+static gboolean _plan_has_strong_change(const dt_assistant_plan_t *plan)
+{
+  if(!plan || !plan->changes) return FALSE;
+  for(guint i = 0; i < plan->changes->len; i++)
+  {
+    const dt_assistant_change_t *change
+      = g_ptr_array_index(plan->changes, i);
+    const dt_assistant_catalog_module_t *module
+      = dt_assistant_catalog_get(change->operation);
+    const dt_assistant_catalog_param_t *param
+      = module ? dt_assistant_catalog_param(module, change->param) : NULL;
+    if(!param || param->max_delta <= 0.0f) continue;
+    if(fabsf(change->proposed - change->current)
+       >= 0.5f * param->max_delta)
+      return TRUE;
+  }
+  return FALSE;
+}
+
 static void _batch_item_free(gpointer data)
 {
   dt_assistant_batch_item_t *item = data;
@@ -3031,6 +3060,9 @@ static gpointer _batch_thread(gpointer data)
       item->history_end = history_end;
     }
 
+    if(plan) item->strong = _plan_has_strong_change(plan);
+    item->low_confidence = g_strcmp0(source, "model") != 0;
+
     if(item->applied)
       batch->pretreated = g_list_prepend(batch->pretreated,
                                          GINT_TO_POINTER(imgid));
@@ -3113,7 +3145,7 @@ static gpointer _series_thread(gpointer data)
   g_free(error);
 
   batch->groups = groups->len;
-  batch->job = dt_assistant_job_new(batch->images);
+  if(!batch->job) batch->job = dt_assistant_job_new(batch->images);
   if(batch->job) dt_assistant_job_save(batch->job, NULL, NULL);
 
   for(guint g = 0; g < groups->len && !g_atomic_int_get(&batch->cancel); g++)
@@ -3328,6 +3360,7 @@ static gpointer _series_thread(gpointer data)
           = g_new0(dt_assistant_batch_item_t, 1);
         result->imgid = item->imgid;
         result->note = g_strdup(_("no group plan"));
+        result->low_confidence = TRUE;
         g_ptr_array_add(batch->results, result);
 
         batch->current++;
@@ -3392,6 +3425,8 @@ static gpointer _series_thread(gpointer data)
                           : NULL;
       dt_assistant_plan_t *plan
         = plan_json ? dt_assistant_plan_parse(plan_json, &result->note) : NULL;
+      if(plan) result->strong = _plan_has_strong_change(plan);
+      result->low_confidence = g_strcmp0(source, "model") != 0;
 
       gboolean applied = FALSE;
       gboolean skipped = FALSE;
@@ -3463,6 +3498,9 @@ static gpointer _series_thread(gpointer data)
                                       : (skipped ? DT_ASSISTANT_JOB_SKIPPED
                                                  : DT_ASSISTANT_JOB_FAILED),
                               result->note);
+      if(batch->job)
+        dt_assistant_job_set_flags(batch->job, imgid, result->strong,
+                                   result->low_confidence);
       if(batch->job) dt_assistant_job_save(batch->job, NULL, NULL);
     }
 
@@ -3474,6 +3512,56 @@ static gpointer _series_thread(gpointer data)
   g_ptr_array_free(groups, TRUE);
   g_idle_add(_batch_done_idle, batch);
   return NULL;
+}
+
+static void _resume_clear(dt_lib_ai_assistant_t *d)
+{
+  if(d->resume_job) dt_assistant_job_free(d->resume_job);
+  d->resume_job = NULL;
+  if(d->resume_button) gtk_widget_set_visible(d->resume_button, FALSE);
+}
+
+static void _start_series_batch(dt_lib_module_t *self, GList *images,
+                                guint total, dt_assistant_job_t *job)
+{
+  dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
+
+  struct dt_assistant_batch_t *batch = g_new0(struct dt_assistant_batch_t, 1);
+  batch->panel = d;
+  batch->images = images;
+  batch->total = total;
+  batch->series = TRUE;
+  batch->job = job;  // NULL for a fresh run, the loaded job for a resume
+  batch->request = g_strdup(gtk_entry_get_text(GTK_ENTRY(d->entry)));
+  const gboolean explicit_request = batch->request && batch->request[0];
+  const char *request = explicit_request ? batch->request
+                                         : _batch_default_request();
+  batch->intent = explicit_request ? dt_assistant_request_intent(request) : 0;
+  batch->config = dt_assistant_config_load();
+  batch->send_image = batch->config.send_image;
+  batch->auto_refine
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_REFINE) && batch->send_image;
+  batch->exposure_bias
+    = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
+  batch->auto_cfg.auto_3dcf = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF);
+  batch->auto_cfg.auto_3dcf_mode = _auto_3dcf_mode();
+  batch->auto_cfg.auto_3dcf_look
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK);
+  batch->auto_cfg.auto_3dcf_look_value
+    = dt_conf_get_int(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK_VALUE);
+  batch->auto_cfg.auto_agx_levels
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_LEVELS);
+  batch->auto_cfg.auto_agx_pivot
+    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_PIVOT);
+  batch->results = g_ptr_array_new_with_free_func(_batch_item_free);
+  batch->refs = 2;
+  batch->started_us = g_get_monotonic_time();
+  d->batch = batch;
+  _set_status(d, job ? _("resuming the interrupted group batch…")
+                     : _("starting group pre-processing…"));
+  _update_buttons(d);
+  GThread *thread = g_thread_new("ai-assistant-series", _series_thread, batch);
+  g_thread_unref(thread);
 }
 
 static void _series_clicked(GtkButton *button, gpointer user_data)
@@ -3519,40 +3607,116 @@ static void _series_clicked(GtkButton *button, gpointer user_data)
     g_free(line);
   }
 
-  struct dt_assistant_batch_t *batch = g_new0(struct dt_assistant_batch_t, 1);
-  batch->panel = d;
-  batch->images = images;
-  batch->total = total;
-  batch->series = TRUE;
-  batch->request = g_strdup(gtk_entry_get_text(GTK_ENTRY(d->entry)));
-  const gboolean explicit_request = batch->request && batch->request[0];
-  const char *request = explicit_request ? batch->request
-                                         : _batch_default_request();
-  batch->intent = explicit_request ? dt_assistant_request_intent(request) : 0;
-  batch->config = dt_assistant_config_load();
-  batch->send_image = batch->config.send_image;
-  batch->auto_refine
-    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_REFINE) && batch->send_image;
-  batch->exposure_bias
-    = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
-  batch->auto_cfg.auto_3dcf = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF);
-  batch->auto_cfg.auto_3dcf_mode = _auto_3dcf_mode();
-  batch->auto_cfg.auto_3dcf_look
-    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK);
-  batch->auto_cfg.auto_3dcf_look_value
-    = dt_conf_get_int(DT_ASSISTANT_CONF_AUTO_3DCF_LOOK_VALUE);
-  batch->auto_cfg.auto_agx_levels
-    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_LEVELS);
-  batch->auto_cfg.auto_agx_pivot
-    = dt_conf_get_bool(DT_ASSISTANT_CONF_AUTO_AGX_PIVOT);
-  batch->results = g_ptr_array_new_with_free_func(_batch_item_free);
-  batch->refs = 2;
-  batch->started_us = g_get_monotonic_time();
-  d->batch = batch;
-  _set_status(d, _("starting group pre-processing…"));
-  _update_buttons(d);
-  GThread *thread = g_thread_new("ai-assistant-series", _series_thread, batch);
-  g_thread_unref(thread);
+  _resume_clear(d);
+  _start_series_batch(self, images, total, NULL);
+}
+
+static void _resume_set_button(dt_lib_ai_assistant_t *d)
+{
+  if(!d->resume_button) return;
+  if(!d->resume_job)
+  {
+    gtk_widget_set_visible(d->resume_button, FALSE);
+    return;
+  }
+  guint done = 0, total = 0;
+  dt_assistant_job_progress(d->resume_job, &done, &total);
+  char *label = g_strdup_printf(_("Resume (%u/%u)"), done, total);
+  gtk_button_set_label(GTK_BUTTON(d->resume_button), label);
+  g_free(label);
+  gtk_widget_set_visible(d->resume_button, TRUE);
+}
+
+static void _resume_clicked(GtkButton *button, gpointer user_data)
+{
+  (void)button;
+  dt_lib_module_t *self = (dt_lib_module_t *)user_data;
+  dt_lib_ai_assistant_t *d = (dt_lib_ai_assistant_t *)self->data;
+  if(!d->resume_job) return;
+  if(!dt_assistant_is_enabled())
+  {
+    _set_status(d, _("the assistant is disabled."));
+    return;
+  }
+  if(!dt_conf_get_bool(DT_ASSISTANT_CONF_BATCH_ENABLED)) return;
+  if(d->batch || d->busy || d->pending) return;
+  if(dt_view_get_current() != DT_VIEW_LIGHTTABLE) return;
+
+  GList *images = NULL;
+  guint total = 0;
+  for(guint i = 0; i < d->resume_job->items->len; i++)
+  {
+    const dt_assistant_job_item_t *item
+      = g_ptr_array_index(d->resume_job->items, i);
+    if(item->state == DT_ASSISTANT_JOB_PENDING && dt_image_exists(item->imgid))
+    {
+      images = g_list_append(images, GINT_TO_POINTER(item->imgid));
+      total++;
+    }
+  }
+  if(!images)
+  {
+    _resume_clear(d);
+    _set_status(d, _("Nothing left to resume in the last batch."));
+    return;
+  }
+
+  dt_assistant_job_t *job = d->resume_job;
+  d->resume_job = NULL;
+  if(d->resume_button) gtk_widget_set_visible(d->resume_button, FALSE);
+  _start_series_batch(self, images, total, job);
+}
+
+// Loads the newest job file at panel start. Images already done are skipped,
+// failed images are queued again, and removed images are marked skipped so the
+// progress counters stay truthful.
+static void _resume_probe(dt_lib_ai_assistant_t *d)
+{
+  if(d->resume_job) return;
+  char *path = dt_assistant_job_latest_path();
+  if(!path) return;
+
+  char *error = NULL;
+  dt_assistant_job_t *job = dt_assistant_job_load(path, &error);
+  if(!job)
+  {
+    dt_print(DT_DEBUG_AI, "[assistant] resume: %s: %s", path,
+             error ? error : "unreadable job");
+    g_free(error);
+    g_free(path);
+    return;
+  }
+  g_free(path);
+  error = NULL;
+
+  for(guint i = 0; i < job->items->len; i++)
+  {
+    const dt_assistant_job_item_t *item = g_ptr_array_index(job->items, i);
+    if(item->state == DT_ASSISTANT_JOB_FAILED)
+      dt_assistant_job_mark(job, item->imgid, DT_ASSISTANT_JOB_PENDING, NULL);
+    else if(item->state == DT_ASSISTANT_JOB_PENDING
+            && !dt_image_exists(item->imgid))
+      dt_assistant_job_mark(job, item->imgid, DT_ASSISTANT_JOB_SKIPPED,
+                            _("image no longer in the library"));
+  }
+
+  GList *pending = dt_assistant_job_pending_images(job);
+  const guint remaining = g_list_length(pending);
+  g_list_free(pending);
+  if(remaining == 0)
+  {
+    dt_assistant_job_free(job);
+    return;
+  }
+
+  dt_assistant_job_save(job, job->path, NULL);
+  d->resume_job = job;
+  _resume_set_button(d);
+  char *line = g_strdup_printf(
+    _("The last group batch was interrupted; %u image(s) can be resumed."),
+    remaining);
+  _log_append(d, line);
+  g_free(line);
 }
 
 static void _batch_clicked(GtkButton *button, gpointer user_data)
@@ -4123,7 +4287,14 @@ void gui_init(dt_lib_module_t *self)
                    G_CALLBACK(_batch_revert_clicked), self);
   g_signal_connect(d->batch_stop_button, "clicked",
                    G_CALLBACK(_stop_clicked), self);
-  dt_gui_box_add(batch_box, d->series_button, d->batch_button,
+  d->resume_button = gtk_button_new_with_label(_("Resume"));
+  gtk_widget_set_tooltip_text(
+    d->resume_button,
+    _("Resume the interrupted group batch: images already processed are "
+      "skipped."));
+  g_signal_connect(d->resume_button, "clicked",
+                   G_CALLBACK(_resume_clicked), self);
+  dt_gui_box_add(batch_box, d->resume_button, d->series_button, d->batch_button,
                  d->batch_revert_button, d->batch_stop_button);
   dt_gui_box_add(box, batch_box);
   gtk_widget_set_visible(d->series_button,
@@ -4151,6 +4322,7 @@ void gui_init(dt_lib_module_t *self)
   DT_CONTROL_SIGNAL_HANDLE(DT_SIGNAL_PREFERENCES_CHANGE, _send_image_prefs_changed);
   DT_CONTROL_SIGNAL_HANDLE(DT_SIGNAL_VIEWMANAGER_VIEW_CHANGED, _view_changed_callback);
 
+  _resume_probe(d);
   _update_3dcf_widgets(d);
   _update_agx_widgets(d);
   _update_buttons(d);
@@ -4175,6 +4347,11 @@ void gui_cleanup(dt_lib_module_t *self)
 
   _auto_3dcf_forget(d);
   _auto_agx_cancel(d);
+  if(d->resume_job)
+  {
+    dt_assistant_job_free(d->resume_job);
+    d->resume_job = NULL;
+  }
   _abandon_pending(d);
   _clear_plan(d);
   if(d->revert)

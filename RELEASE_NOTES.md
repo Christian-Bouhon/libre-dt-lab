@@ -42,7 +42,9 @@
   overflow is reported instead of being retried text-only with a generic plan.
 - Group pre-processing is available from Preferences > Assistant. It stays off
   until enabled; it plans once per capture group, applies bounded per-image
-  offsets, tags and labels the applied images, and keeps a resumable job file.
+  offsets, tags and labels the applied images, and keeps a job file that can be
+  resumed: after an interruption, the panel offers a Resume button that skips
+  the images already processed.
 - The assistant can keep an optional local journal of its decisions: one JSON
   line per proposal in the cache directory, with a short hash of the image, the
   proposed changes and the outcome, and no file name, folder, GPS coordinate or

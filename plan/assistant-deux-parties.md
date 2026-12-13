@@ -169,13 +169,13 @@ des groupes.
 | Lot | Contenu | État au 2026-12-13 |
 |---|---|---|
 | **P2.0** | Banc 500 images, extrapolation | fait : `bench_assistant`, 579,5 s pour 500 images |
-| **P2.1** | Job persistant : reprise, ETA, 500+, erreurs isolées, rapport | **partiel** : fichier écrit, reprise non branchée |
+| **P2.1** | Job persistant : reprise, ETA, 500+, erreurs isolées, rapport | fait pour la reprise : job relu au démarrage, bouton Resume ; ETA/rapport encore à faire |
 | **P2.2** | Groupes de prise de vue, image de référence médiane | fait (`assistant_series.c`) |
 | **P2.3** | Plan par groupe + offsets par image, bornes et garde-fous | fait, deux réserves à trancher |
 | **P2.4** | Analyste léger optionnel sur les références | fait |
 | **P2.5** | Tri après correction assistée : tags, label, collection, rapport | **partiel** : tag + label, sans collection ni rapport |
 | **P2.6** | Apprentissage du tri : biais, récence, ancres | non commencé (journal en place) |
-| **P2.7** | Versionnage, doc, release | partiel : `schema_version` présent, `catalog_hash` absent |
+| **P2.7** | Versionnage, doc, release | partiel : `schema_version` et `catalog_hash` présents, jobs invalides rejetés ; doc alignée |
 
 ## Détail
 
@@ -183,16 +183,15 @@ des groupes.
 
 Décidé le 2026-12-13 : on branche la reprise plutôt que de retirer la promesse.
 
-- `assistant_job.c` : fichier de job versionné — **écrit** (4 sites d'appel dans
-  `ai_assistant.c`), **relu nulle part**. `dt_assistant_job_load()` n'a aucun
-  appelant hors tests.
-- À faire : appeler `dt_assistant_job_load()` au démarrage du panneau, ignorer les
-  images déjà `done`, reprendre aux `pending` et `failed`.
-- Invalider un job dont `schema_version` ou `catalog_hash` ne correspond plus
-  (ferme une partie de P2.7).
-- Tant que ce n'est pas fait, `RELEASE_NOTES.md:45` et
-  `dev-doc/AI_ASSISTANT.md:170` promettent une reprise inexistante ; à corriger
-  dans le même commit que le branchement.
+- `assistant_job.c` : fichier de job versionné, écrit et **relu** au démarrage
+  du panneau (`_resume_probe` dans `ai_assistant.c`).
+- Reprise branchée : les images `done` sont ignorées, les `failed` remises en
+  `pending`, les images hors bibliothèque marquées `skipped` ; un bouton
+  `Resume (n/total)` apparaît si des images restent.
+- Job invalidé si `schema_version` ou `catalog_hash` ne correspond plus.
+- `RELEASE_NOTES.md` et `dev-doc/AI_ASSISTANT.md` ont été alignés sur le
+  comportement réel.
+- Reste : ETA et rapport complet.
 - Critère : 500 images, reprise au milieu, rapport complet.
 
 ### P2.2 — Groupes de prise de vue (1,5 sem.)

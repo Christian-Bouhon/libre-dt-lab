@@ -26,6 +26,26 @@
 #include <glib/gstdio.h>
 
 #include "common/assistant/assistant_job.h"
+#include "common/darktable.h"
+#include "control/conf.h"
+
+static dt_conf_t _conf;
+
+static int _setup(void **state)
+{
+  (void)state;
+  // The catalog hash includes the allowed-module list, which is a preference.
+  if(!_conf.table)
+  {
+    memset(&_conf, 0, sizeof(_conf));
+    _conf.x_confgen = g_hash_table_new(g_str_hash, g_str_equal);
+    darktable.conf = &_conf;
+    dt_conf_init(&_conf, "", FALSE, NULL);
+  }
+  g_hash_table_remove_all(_conf.table);
+  g_hash_table_remove_all(_conf.override_entries);
+  return 0;
+}
 
 static char *_temp_path(void)
 {
@@ -147,6 +167,65 @@ static void test_wrong_types(void **state)
   g_free(path);
 }
 
+static void test_catalog_hash(void **state)
+{
+  (void)state;
+  const char *hash = dt_assistant_job_catalog_hash();
+  assert_non_null(hash);
+  assert_int_equal(strlen(hash), 16);
+
+  GList *ids = _ids();
+  dt_assistant_job_t *job = dt_assistant_job_new(ids);
+  g_list_free(ids);
+  assert_string_equal(job->catalog_hash, hash);
+  dt_assistant_job_free(job);
+}
+
+static void test_catalog_mismatch(void **state)
+{
+  (void)state;
+  char *path = _temp_path();
+  const char *hash = dt_assistant_job_catalog_hash();
+  char *contents = g_strdup_printf(
+    "{\"schema_version\":2,\"id\":\"x\",\"catalog_hash\":\"%s\","
+    "\"items\":[]}",
+    g_strcmp0(hash, "0000000000000000") ? "0000000000000000"
+                                        : "1111111111111111");
+  assert_true(g_file_set_contents(path, contents, -1, NULL));
+  g_free(contents);
+
+  char *error = NULL;
+  dt_assistant_job_t *job = dt_assistant_job_load(path, &error);
+  assert_null(job);
+  assert_non_null(error);
+  g_free(error);
+
+  g_remove(path);
+  g_free(path);
+}
+
+static void test_pending_images(void **state)
+{
+  (void)state;
+  GList *ids = _ids();
+  dt_assistant_job_t *job = dt_assistant_job_new(ids);
+  g_list_free(ids);
+
+  assert_true(dt_assistant_job_mark(job, 2, DT_ASSISTANT_JOB_DONE, NULL));
+  assert_int_equal(dt_assistant_job_state(job, 2), DT_ASSISTANT_JOB_DONE);
+  assert_int_equal(dt_assistant_job_state(job, 3), DT_ASSISTANT_JOB_PENDING);
+  assert_int_equal(dt_assistant_job_state(job, 99), DT_ASSISTANT_JOB_PENDING);
+
+  GList *pending = dt_assistant_job_pending_images(job);
+  assert_non_null(pending);
+  assert_int_equal(g_list_length(pending), 2);
+  assert_int_equal(GPOINTER_TO_INT(pending->data), 1);
+  assert_int_equal(GPOINTER_TO_INT(g_list_nth_data(pending, 1)), 3);
+  g_list_free(pending);
+
+  dt_assistant_job_free(job);
+}
+
 static void test_missing_file(void **state)
 {
   (void)state;
@@ -168,9 +247,12 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_invalid_json),
     cmocka_unit_test(test_schema_version),
     cmocka_unit_test(test_wrong_types),
+    cmocka_unit_test(test_catalog_hash),
+    cmocka_unit_test(test_catalog_mismatch),
+    cmocka_unit_test(test_pending_images),
     cmocka_unit_test(test_missing_file),
   };
-  return cmocka_run_group_tests(tests, NULL, NULL);
+  return cmocka_run_group_tests(tests, _setup, NULL);
 }
 
 // clang-format off
