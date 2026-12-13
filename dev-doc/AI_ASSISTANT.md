@@ -672,6 +672,83 @@ same allowed sliders, never the history stack, masks, or module order.
 - **Endpoint rejected**: use a loopback or private LAN address ending in
   `/api/chat`.
 
+## Measuring a campaign
+
+`bench_assistant` replays the batch path headless and prints one CSV line per
+image, so a run can be attributed per stage instead of only totalled. It calls
+the same public entry points as the lighttable batch, in the same order:
+automatic 3DCF/AGX, image load, statistics, vision plan, deterministic fast
+path, sanitise/clamp/validate, apply.
+
+It is **not** a unit test and is not registered with ctest: it needs a real
+catalogue, the source images on disk and, for the vision stage, a model server.
+It **writes history** through the normal assistant functions, so it must run on
+a copy of the catalogue, never on the live one.
+
+Build it like the rest of the project:
+
+```bash
+cmake -S . -B build -G Ninja -DBUILD_TESTING=ON
+cmake --build build
+```
+
+The binary lands in `build/bin/bench_assistant`, next to the main executable on
+purpose: the plugin and data directories are resolved as `<exe>/../lib` and
+`<exe>/../share`, so from `bin/tests/unittests/...` the pixelpipe would start
+without modules.
+
+Prepare a catalogue copy and a list of image ids:
+
+```bash
+mkdir -p /tmp/bench/cache
+cp ~/.config/libre-dt-lab/library.db /tmp/bench/library.db
+printf '33874\n33872\n' > /tmp/bench/ids.txt
+```
+
+Take the ids from the catalogue itself, for example with
+`sqlite3 ~/.config/libre-dt-lab/library.db 'select id from images limit 500'`;
+image ids only make sense with the catalogue that produced them.
+
+Run it:
+
+```bash
+DT_BENCH_IDS=/tmp/bench/ids.txt DT_BENCH_CSV=/tmp/bench/run.csv \
+  ./build/bin/bench_assistant --configdir /tmp/bench --cachedir /tmp/bench/cache \
+  --library /tmp/bench/library.db -d ai
+```
+
+| Variable | Default | Effect |
+|---|---|---|
+| `DT_BENCH_IDS` | required | file with one image id per line |
+| `DT_BENCH_CSV` | stdout | output file |
+| `DT_BENCH_LIMIT` | all | stop after N images |
+| `DT_BENCH_VISION` | `send_image` | run the model stage |
+| `DT_BENCH_APPLY` | `1` | write the plan to the image; `0` plans only |
+| `DT_BENCH_AUTO` | `1` | run auto 3DCF/AGX first |
+| `DT_BENCH_REQUEST` | batch default | request sent to the model |
+
+The columns are
+`imgid,total_s,auto_s,load_s,stats_s,llm_s,parse_s,apply_s,src,applied,auto_applied,note`.
+Times are in seconds and always use a dot: they go through `g_ascii_formatd()`,
+because the decimal comma of the user locale would break the columns. `src` is
+`model`, `fast path`, `planned` (dry run) or `invalid`; `note` carries the first
+error or the reason a stage was skipped.
+
+The vision stage needs a configured, enabled assistant in the bench config
+directory, which is a copy of your preferences: `plugins/assistant/enabled`
+must be true and `plugins/assistant/consent_version` must be at least the
+current `DT_ASSISTANT_CONSENT_VERSION` (`src/common/assistant/assistant_provider.h`),
+otherwise `_chat()` refuses with *the assistant is disabled*.
+
+The application logs the same numbers under `-d ai`, one line per request and
+one per image in a batch. Those lines follow the user locale, so a French
+configuration prints decimal commas:
+
+```
+[assistant] timings: total=13,461s build=0,001s http=13,459s parse=0,000s attempts=1 prompt=1502B response_last=584B
+[assistant] batch 33874 timings: total=1,805s auto=0,000s load=0,231s stats=1,566s llm=0,000s parse=0,000s apply=0,008s src=fast path applied=1
+```
+
 ## Implementation
 
 - `src/libs/ai_assistant.c` - darkroom panel, chat, apply/revert UI.
@@ -685,6 +762,8 @@ same allowed sliders, never the history stack, masks, or module order.
 - `src/common/assistant/assistant_image.c` - optional in-memory JPEG preview.
 - `src/gui/preferences_assistant.c` - Assistant preferences tab and module list.
 - `data/ai_assistant_modules.json` - editable module catalog.
+- `src/tests/unittests/assistant/bench_assistant.c` - headless batch bench
+  harness, built but not registered with ctest.
 
 The assistant transport talks only to Ollama or a local OpenAI-compatible
 server. It validates the endpoint (loopback, RFC1918 or IPv6 ULA, exact

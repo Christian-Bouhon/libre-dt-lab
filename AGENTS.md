@@ -203,6 +203,19 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+Nothing in the project defines `BUILD_TESTING` itself: there is no top-level
+`option()` and no `include(CTest)`, only `if(BUILD_TESTING)` guards. Without
+`-DBUILD_TESTING=ON` at configure time no test target exists and `ctest` answers
+"No tests were found", which reads like a green run.
+`src/external/CMakeLists.txt` forces the flag off for third-party subprojects and
+restores it afterwards (`:29-32`, `:77`).
+
+The assistant also ships a headless bench harness, `bench_assistant`, which is
+deliberately **not** registered with ctest: it needs a catalogue copy, the
+source images and, for the vision stage, a model server. See
+`dev-doc/AI_ASSISTANT.md`, section *Measuring a campaign*, for the procedure and
+the `DT_BENCH_*` variables.
+
 There is no reference-image integration suite in this fork: there is no
 `src/tests/integration/` and no dE comparison harness. **When you touch the
 pixelpipe or any `src/iop/` module, render the same image before and after and
