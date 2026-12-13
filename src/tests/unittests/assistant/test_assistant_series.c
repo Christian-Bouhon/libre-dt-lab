@@ -180,8 +180,10 @@ static void test_offsets(void **state)
   assert_null(error);
 
   double value = 0.0;
+  // The image already clips 2 % of its pixels, so the positive exposure offset
+  // is refused: the group value stays untouched.
   assert_true(_find_value(json, "exposure", "exposure", &value));
-  assert_true(fabs(value - 0.7) < 1e-5);
+  assert_true(fabs(value - 0.4) < 1e-5);
   assert_true(_find_value(json, "toneequal", "highlights", &value));
   assert_true(fabs(value - (-0.35)) < 1e-5);
   assert_true(_find_value(json, "toneequal", "shadows", &value));
@@ -204,6 +206,50 @@ static void test_offsets_cap(void **state)
   double value = 0.0;
   assert_true(_find_value(json, "exposure", "exposure", &value));
   assert_true(fabs(value - 0.7) < 1e-5); // capped at +0.3
+  g_free(json);
+}
+
+static void test_offsets_no_positive_when_clipping(void **state)
+{
+  (void)state;
+  const char *base
+    = "{\"changes\":[{\"operation\":\"exposure\",\"param\":\"exposure\","
+      "\"value\":0.4}]}";
+  const char *reference = "{\"suggested_exposure_ev\":0.0}";
+
+  // Above either clipping threshold, a positive offset is refused.
+  const char *by_pct
+    = "{\"suggested_exposure_ev\":1.0,\"clip_high_pct\":0.6}";
+  const char *by_p99
+    = "{\"suggested_exposure_ev\":1.0,\"clip_high_pct\":0.0,"
+      "\"luma_p99\":0.996}";
+  // Exactly at the thresholds, and just below them, the image is still safe.
+  const char *at_threshold
+    = "{\"suggested_exposure_ev\":1.0,\"clip_high_pct\":0.5,"
+      "\"luma_p99\":0.995}";
+  // A negative offset darkens, which never adds clipping.
+  const char *darker
+    = "{\"suggested_exposure_ev\":-1.0,\"clip_high_pct\":3.0}";
+
+  double value = 0.0;
+  char *json = dt_assistant_series_offset_json(base, by_pct, reference, NULL);
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.4) < 1e-5);
+  g_free(json);
+
+  json = dt_assistant_series_offset_json(base, by_p99, reference, NULL);
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.4) < 1e-5);
+  g_free(json);
+
+  json = dt_assistant_series_offset_json(base, at_threshold, reference, NULL);
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.7) < 1e-5); // capped at +0.3, not refused
+  g_free(json);
+
+  json = dt_assistant_series_offset_json(base, darker, reference, NULL);
+  assert_true(_find_value(json, "exposure", "exposure", &value));
+  assert_true(fabs(value - 0.1) < 1e-5); // capped at -0.3
   g_free(json);
 }
 
@@ -264,6 +310,7 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_empty),
     cmocka_unit_test(test_offsets),
     cmocka_unit_test(test_offsets_cap),
+    cmocka_unit_test(test_offsets_no_positive_when_clipping),
     cmocka_unit_test(test_offsets_without_stats),
     cmocka_unit_test(test_offsets_invalid),
     cmocka_unit_test(test_offsets_non_finite_stats),

@@ -34,7 +34,9 @@ typedef struct
 {
   dt_imgid_t imgid;
   dt_assistant_job_state_t state;
-  char *note;
+  char *note;               // human-readable, translated: shown in the panel
+  char *outcome;            // machine-readable, see below; NULL until evaluated
+  char *reason;             // machine-readable cause, NULL when none
   gboolean strong;          // a change close to its maximum allowed delta
   gboolean low_confidence;  // plan built without a vision diagnosis
 } dt_assistant_job_item_t;
@@ -64,6 +66,24 @@ dt_assistant_job_t *dt_assistant_job_load(const char *path, char **error);
 gboolean dt_assistant_job_mark(dt_assistant_job_t *job, dt_imgid_t imgid,
                                dt_assistant_job_state_t state,
                                const char *note);
+
+// Outcome and reason are stable English codes, never translated and never
+// shown as is, so a job written in one language can still be analysed after a
+// language change:
+//   outcome: "applied" (a plan changed the image), "no_change" (the plan was
+//            empty), "rejected" (the plan was refused), "failed" (apply or
+//            statistics failed), "skipped" (the image could not be processed)
+//   reason:  "no_group_plan", "image_missing", "stats_unavailable",
+//            "no_plan", "plan_unreadable", "plan_invalid",
+//            "no_change_proposed", "apply_failed"
+// Passing NULL for either clears it. This is the per-image report: state says
+// where the queue stands, outcome and reason say what happened.
+
+// Record the per-image report of one image. A no-op when the image is not in
+// the job.
+gboolean dt_assistant_job_set_report(dt_assistant_job_t *job,
+                                     dt_imgid_t imgid, const char *outcome,
+                                     const char *reason);
 
 // Record the review flags of one image. A no-op when the image is not in the
 // job. Kept separate from dt_assistant_job_mark() so callers that only change

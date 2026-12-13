@@ -28,13 +28,22 @@
 #include <limits.h>
 #include <string.h>
 
-#define JOB_SCHEMA_VERSION 3
+// Schema history:
+//   2: catalog_hash, per-image state and note
+//   3: strong and low_confidence flags
+//   4: per-image outcome and reason (the machine-readable report)
+// Older files are read with the missing fields left at their defaults; only
+// versions older than 2 (no catalog_hash) and newer than 4 are refused.
+#define JOB_SCHEMA_VERSION 4
+#define JOB_SCHEMA_MIN_VERSION 2
 
 static void _item_free(gpointer data)
 {
   dt_assistant_job_item_t *item = data;
   if(!item) return;
   g_free(item->note);
+  g_free(item->outcome);
+  g_free(item->reason);
   g_free(item);
 }
 
@@ -221,6 +230,25 @@ gboolean dt_assistant_job_set_flags(dt_assistant_job_t *job,
   return FALSE;
 }
 
+gboolean dt_assistant_job_set_report(dt_assistant_job_t *job,
+                                     const dt_imgid_t imgid,
+                                     const char *outcome, const char *reason)
+{
+  if(!job) return FALSE;
+  for(guint i = 0; i < job->items->len; i++)
+  {
+    dt_assistant_job_item_t *item = g_ptr_array_index(job->items, i);
+    if(item->imgid != imgid) continue;
+    g_free(item->outcome);
+    item->outcome = (outcome && outcome[0]) ? g_strdup(outcome) : NULL;
+    g_free(item->reason);
+    item->reason = (reason && reason[0]) ? g_strdup(reason) : NULL;
+    job->updated_us = g_get_real_time();
+    return TRUE;
+  }
+  return FALSE;
+}
+
 dt_imgid_t dt_assistant_job_next_pending(const dt_assistant_job_t *job)
 {
   if(!job) return NO_IMGID;
@@ -280,6 +308,10 @@ static char *_serialize_job(const dt_assistant_job_t *job)
     json_builder_add_string_value(builder, _state_name(item->state));
     json_builder_set_member_name(builder, "note");
     json_builder_add_string_value(builder, item->note ? item->note : "");
+    json_builder_set_member_name(builder, "outcome");
+    json_builder_add_string_value(builder, item->outcome ? item->outcome : "");
+    json_builder_set_member_name(builder, "reason");
+    json_builder_add_string_value(builder, item->reason ? item->reason : "");
     json_builder_set_member_name(builder, "strong");
     json_builder_add_boolean_value(builder, item->strong);
     json_builder_set_member_name(builder, "low_confidence");
@@ -406,7 +438,7 @@ dt_assistant_job_t *dt_assistant_job_load(const char *path, char **error)
   JsonObject *object = json_node_get_object(root);
   gint64 version = 0;
   _json_int_member(object, "schema_version", &version);
-  if(version != JOB_SCHEMA_VERSION)
+  if(version < JOB_SCHEMA_MIN_VERSION || version > JOB_SCHEMA_VERSION)
   {
     if(error)
       *error = g_strdup_printf("unsupported job schema version: %" G_GINT64_FORMAT,
@@ -464,6 +496,10 @@ dt_assistant_job_t *dt_assistant_job_load(const char *path, char **error)
     item->state = state;
     const char *note = _json_string_member(entry, "note");
     item->note = (note && note[0]) ? g_strdup(note) : NULL;
+    const char *outcome = _json_string_member(entry, "outcome");
+    item->outcome = (outcome && outcome[0]) ? g_strdup(outcome) : NULL;
+    const char *reason = _json_string_member(entry, "reason");
+    item->reason = (reason && reason[0]) ? g_strdup(reason) : NULL;
     item->strong = _json_bool_member(entry, "strong");
     item->low_confidence = _json_bool_member(entry, "low_confidence");
     g_ptr_array_add(job->items, item);

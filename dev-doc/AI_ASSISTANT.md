@@ -158,6 +158,8 @@ auto-refine is enabled, a second diagnosis runs on the provisional reference
 and its correction is merged before the final plan is applied to the group.
 Every image then receives the group plan plus
 bounded offsets: 0.3 EV of exposure, 0.15 of highlight or shadow correction.
+A positive exposure offset is refused when the image already clips its
+highlights, so a group correction never adds clipping.
 The result is validated against the target image before it is applied.
 
 Auto 3DCF/AGX runs per image before the statistics and the plan, and the same
@@ -167,7 +169,13 @@ the auto step.
 Applied images are tagged `assistant|pretreated` and receive the yellow color
 label. The run writes a versioned job file under
 `~/.cache/libre-dt-lab/assistant/jobs/` with one state per image (`pending`,
-`done`, `failed`, `skipped`). When the panel starts, the newest job file is
+`done`, `failed`, `skipped`) and a per-image report: the outcome (`applied`,
+`no_change`, `rejected`, `failed`, `skipped`), the reason code when something
+went wrong (`plan_invalid`, `apply_failed`, `stats_unavailable`,
+`image_missing`, …), the human-readable note and the strong / low-confidence
+flags. Outcome and reason are stable English codes, never translated, so a job
+written in one language stays analysable after a language change. When the
+panel starts, the newest job file is
 loaded: images already `done` are skipped, `failed` ones are queued again, and
 images that left the library are marked `skipped`. If anything is left, a
 `Resume (n/total)` button appears next to the batch buttons. A job written with

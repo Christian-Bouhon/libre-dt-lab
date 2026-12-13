@@ -226,6 +226,95 @@ static void test_pending_images(void **state)
   dt_assistant_job_free(job);
 }
 
+static void test_report(void **state)
+{
+  (void)state;
+  char *path = _temp_path();
+  GList *ids = _ids();
+  dt_assistant_job_t *job = dt_assistant_job_new(ids);
+  g_list_free(ids);
+
+  assert_true(dt_assistant_job_set_report(job, 1, "applied", NULL));
+  assert_true(dt_assistant_job_set_report(job, 2, "failed", "apply_failed"));
+  assert_false(dt_assistant_job_set_report(job, 99, "applied", NULL));
+  // A NULL outcome clears the report, as the resume path does for requeued
+  // images that failed on a previous run.
+  assert_true(dt_assistant_job_set_report(job, 2, NULL, NULL));
+
+  const dt_assistant_job_item_t *second = g_ptr_array_index(job->items, 1);
+  assert_null(second->outcome);
+  assert_null(second->reason);
+
+  assert_true(dt_assistant_job_set_report(job, 2, "failed", "apply_failed"));
+  char *error = NULL;
+  assert_true(dt_assistant_job_save(job, path, &error));
+  assert_null(error);
+  dt_assistant_job_free(job);
+
+  job = dt_assistant_job_load(path, &error);
+  assert_non_null(job);
+  assert_null(error);
+  const dt_assistant_job_item_t *first = g_ptr_array_index(job->items, 0);
+  second = g_ptr_array_index(job->items, 1);
+  assert_string_equal(first->outcome, "applied");
+  assert_null(first->reason);
+  assert_string_equal(second->outcome, "failed");
+  assert_string_equal(second->reason, "apply_failed");
+
+  dt_assistant_job_free(job);
+  g_remove(path);
+  g_free(path);
+}
+
+static void test_older_schema(void **state)
+{
+  (void)state;
+  // A job written by 1.1.9 (schema 3) must still be resumable: the report
+  // fields it cannot contain stay empty instead of failing the load.
+  char *path = _temp_path();
+  char *contents = g_strdup_printf(
+    "{\"schema_version\":3,\"id\":\"old\",\"catalog_hash\":\"%s\","
+    "\"items\":[{\"imgid\":1,\"state\":\"done\",\"note\":\"ok\","
+    "\"strong\":true,\"low_confidence\":true}]}",
+    dt_assistant_job_catalog_hash());
+  assert_true(g_file_set_contents(path, contents, -1, NULL));
+  g_free(contents);
+
+  char *error = NULL;
+  dt_assistant_job_t *job = dt_assistant_job_load(path, &error);
+  assert_non_null(job);
+  assert_null(error);
+  const dt_assistant_job_item_t *item = g_ptr_array_index(job->items, 0);
+  assert_int_equal(item->state, DT_ASSISTANT_JOB_DONE);
+  assert_string_equal(item->note, "ok");
+  assert_true(item->strong);
+  assert_true(item->low_confidence);
+  assert_null(item->outcome);
+  assert_null(item->reason);
+  dt_assistant_job_free(job);
+
+  g_remove(path);
+  g_free(path);
+}
+
+static void test_schema_too_old(void **state)
+{
+  (void)state;
+  // Schema 1 has no catalog_hash, so the job cannot be resumed safely.
+  char *path = _temp_path();
+  assert_true(g_file_set_contents(
+    path, "{\"schema_version\":1,\"id\":\"x\",\"items\":[]}", -1, NULL));
+
+  char *error = NULL;
+  dt_assistant_job_t *job = dt_assistant_job_load(path, &error);
+  assert_null(job);
+  assert_non_null(error);
+  g_free(error);
+
+  g_remove(path);
+  g_free(path);
+}
+
 static void test_missing_file(void **state)
 {
   (void)state;
@@ -250,6 +339,9 @@ int main(int argc, char *argv[])
     cmocka_unit_test(test_catalog_hash),
     cmocka_unit_test(test_catalog_mismatch),
     cmocka_unit_test(test_pending_images),
+    cmocka_unit_test(test_report),
+    cmocka_unit_test(test_older_schema),
+    cmocka_unit_test(test_schema_too_old),
     cmocka_unit_test(test_missing_file),
   };
   return cmocka_run_group_tests(tests, _setup, NULL);

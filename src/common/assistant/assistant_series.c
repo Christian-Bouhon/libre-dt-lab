@@ -267,10 +267,26 @@ typedef struct
   double exposure_ev;
   double clip_high_pct;
   double luma_p5;
+  double luma_p99;
   gboolean has_exposure;
   gboolean has_clip;
   gboolean has_p5;
+  gboolean has_p99;
 } _series_stats_t;
+
+// Same thresholds as the image statistics: above either one the image already
+// clips its highlights and must not be brightened further.
+#define SERIES_CLIP_HIGH_PCT 0.5
+#define SERIES_CLIP_LUMA_P99 0.995
+
+static gboolean _stats_clipping(const _series_stats_t *stats)
+{
+  if(!stats) return FALSE;
+  if(stats->has_clip && stats->clip_high_pct > SERIES_CLIP_HIGH_PCT)
+    return TRUE;
+  if(stats->has_p99 && stats->luma_p99 > SERIES_CLIP_LUMA_P99) return TRUE;
+  return FALSE;
+}
 
 static gboolean _stats_double(JsonObject *object, const char *key, double *out)
 {
@@ -306,6 +322,7 @@ static void _read_stats(const char *json, _series_stats_t *out)
     out->has_clip
       = _stats_double(object, "clip_high_pct", &out->clip_high_pct);
     out->has_p5 = _stats_double(object, "luma_p5", &out->luma_p5);
+    out->has_p99 = _stats_double(object, "luma_p99", &out->luma_p99);
   }
   g_object_unref(parser);
 }
@@ -369,8 +386,14 @@ char *dt_assistant_series_offset_json(const char *base_json,
     double delta = 0.0;
     if(!g_strcmp0(operation, "exposure") && !g_strcmp0(param, "exposure")
        && image.has_exposure && reference.has_exposure)
+    {
       delta = CLAMP(image.exposure_ev - reference.exposure_ev,
                     -SERIES_EXPOSURE_OFFSET, SERIES_EXPOSURE_OFFSET);
+      // Never brighten an image that already clips: the group look may still
+      // open the shadows or pull the highlights down, but a positive exposure
+      // offset would only add clipping.
+      if(delta > 0.0 && _stats_clipping(&image)) delta = 0.0;
+    }
     else if(!g_strcmp0(operation, "toneequal"))
     {
       const gboolean highlight

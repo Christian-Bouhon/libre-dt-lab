@@ -3367,9 +3367,12 @@ static gpointer _series_thread(gpointer data)
         batch->current_imgid = item->imgid;
         g_idle_add(_batch_progress_idle, batch);
         if(batch->job)
+        {
           dt_assistant_job_mark(batch->job, item->imgid,
-                                DT_ASSISTANT_JOB_SKIPPED,
-                                _("no group plan"));
+                                DT_ASSISTANT_JOB_SKIPPED, _("no group plan"));
+          dt_assistant_job_set_report(batch->job, item->imgid, "skipped",
+                                      "no_group_plan");
+        }
       }
       g_free(refstats);
       continue;
@@ -3430,6 +3433,8 @@ static gpointer _series_thread(gpointer data)
 
       gboolean applied = FALSE;
       gboolean skipped = FALSE;
+      const char *outcome = NULL;
+      const char *reason = NULL;
       if(plan)
       {
         dt_assistant_plan_sanitize(plan, NULL);
@@ -3447,11 +3452,15 @@ static gpointer _series_thread(gpointer data)
         {
           result->note = validate_error ? validate_error
                                         : g_strdup(_("invalid group plan"));
+          outcome = "rejected";
+          reason = "plan_invalid";
         }
         else if(plan->changes->len == 0)
         {
           result->note = g_strdup(_("no change proposed"));
           skipped = TRUE;
+          outcome = "no_change";
+          reason = "no_change_proposed";
         }
         else
         {
@@ -3463,16 +3472,27 @@ static gpointer _series_thread(gpointer data)
             result->snap_id = snap_id;
             result->history_end = history_end;
             applied = TRUE;
+            outcome = "applied";
           }
           else
+          {
             result->note = apply_error ? apply_error
                                        : g_strdup(_("could not apply the plan"));
+            outcome = "failed";
+            reason = "apply_failed";
+          }
         }
         dt_assistant_plan_free(plan);
       }
-      else if(!result->note)
-        result->note = g_strdup(stats ? _("could not build the plan")
-                                      : _("image statistics unavailable"));
+      else
+      {
+        if(!result->note)
+          result->note = g_strdup(stats ? _("could not build the plan")
+                                        : _("image statistics unavailable"));
+        outcome = "failed";
+        reason = plan_json ? "plan_unreadable"
+                           : (stats ? "no_plan" : "stats_unavailable");
+      }
 
       // An auto 3DCF/AGX step is still a treatment and must be revertable.
       if(!applied && auto_applied)
@@ -3481,6 +3501,12 @@ static gpointer _series_thread(gpointer data)
         result->snap_id = snap_id;
         result->history_end = history_end;
         applied = TRUE;
+      }
+
+      if(result->applied)
+      {
+        outcome = "applied";
+        reason = NULL;
       }
 
       if(result->applied)
@@ -3501,6 +3527,8 @@ static gpointer _series_thread(gpointer data)
       if(batch->job)
         dt_assistant_job_set_flags(batch->job, imgid, result->strong,
                                    result->low_confidence);
+      if(batch->job)
+        dt_assistant_job_set_report(batch->job, imgid, outcome, reason);
       if(batch->job) dt_assistant_job_save(batch->job, NULL, NULL);
     }
 
@@ -3693,11 +3721,17 @@ static void _resume_probe(dt_lib_ai_assistant_t *d)
   {
     const dt_assistant_job_item_t *item = g_ptr_array_index(job->items, i);
     if(item->state == DT_ASSISTANT_JOB_FAILED)
+    {
       dt_assistant_job_mark(job, item->imgid, DT_ASSISTANT_JOB_PENDING, NULL);
+      dt_assistant_job_set_report(job, item->imgid, NULL, NULL);
+    }
     else if(item->state == DT_ASSISTANT_JOB_PENDING
             && !dt_image_exists(item->imgid))
+    {
       dt_assistant_job_mark(job, item->imgid, DT_ASSISTANT_JOB_SKIPPED,
                             _("image no longer in the library"));
+      dt_assistant_job_set_report(job, item->imgid, "skipped", "image_missing");
+    }
   }
 
   GList *pending = dt_assistant_job_pending_images(job);

@@ -169,9 +169,9 @@ des groupes.
 | Lot | Contenu | État au 2026-12-13 |
 |---|---|---|
 | **P2.0** | Banc 500 images, extrapolation | fait : `bench_assistant`, 579,5 s pour 500 images |
-| **P2.1** | Job persistant : reprise, ETA, 500+, erreurs isolées, rapport | fait pour la reprise : job relu au démarrage, bouton Resume ; ETA/rapport encore à faire |
+| **P2.1** | Job persistant : reprise, ETA, 500+, erreurs isolées, rapport | fait : reprise, ETA et rapport par image (schéma 4, relit les jobs 2 et 3) ; reste la validation 500 images |
 | **P2.2** | Groupes de prise de vue, image de référence médiane | fait (`assistant_series.c`) |
-| **P2.3** | Plan par groupe + offsets par image, bornes et garde-fous | fait, deux réserves à trancher |
+| **P2.3** | Plan par groupe + offsets par image, bornes et garde-fous | fait : garde-fou « pas d'exposition positive si clipping » en place et testé ; reste la sémantique des offsets |
 | **P2.4** | Analyste léger optionnel sur les références | fait |
 | **P2.5** | Tri après correction assistée : tags, label, collection, rapport | **partiel** : tag + label, sans collection ni rapport |
 | **P2.6** | Apprentissage du tri : biais, récence, ancres | non commencé (journal en place) |
@@ -191,7 +191,13 @@ Décidé le 2026-12-13 : on branche la reprise plutôt que de retirer la promess
 - Job invalidé si `schema_version` ou `catalog_hash` ne correspond plus.
 - `RELEASE_NOTES.md` et `dev-doc/AI_ASSISTANT.md` ont été alignés sur le
   comportement réel.
-- Reste : ETA et rapport complet.
+- Rapport par image persisté : `outcome` (`applied`, `no_change`, `rejected`,
+  `failed`, `skipped`) et `reason` (`plan_invalid`, `apply_failed`,
+  `stats_unavailable`, `image_missing`, …), en codes anglais stables, à côté de
+  la note traduite et des drapeaux `strong` / `low_confidence`.
+- Schéma 4, rétro-compatible : les jobs 2 et 3 sont relus avec les champs
+  absents laissés vides ; seuls les schémas < 2 et > 4 sont refusés.
+- Reste : validation 500 images avec reprise au milieu.
 - Critère : 500 images, reprise au milieu, rapport complet.
 
 ### P2.2 — Groupes de prise de vue (1,5 sem.)
@@ -207,6 +213,12 @@ Décidé le 2026-12-13 : on branche la reprise plutôt que de retirer la promess
   dominante.
 - Garde-fous : pas d'exposition positive si clipping, plafonds de delta, image
   signalée si les stats sont invalides.
+- Fait : `assistant_series.c` refuse tout offset d'exposition positif quand
+  l'image clippe déjà (`clip_high_pct > 0,5` ou `luma_p99 > 0,995`, mêmes seuils
+  que `assistant_stats.c`), tout en laissant passer les offsets négatifs.
+  Couvert par `test_offsets_no_positive_when_clipping`.
+- Reste : trancher la sémantique des offsets (absolue ou delta depuis la valeur
+  courante) — décision 1 ci-dessous.
 - Critère : 30 images d'un groupe se ressemblent, aucun clipping ajouté.
 
 ### P2.4 — Analyste léger (1 sem.)
@@ -301,7 +313,8 @@ qu'une fois le projet complet.
 
 1. P2.3, offsets : sémantique absolue ou delta depuis la valeur courante ?
 2. P2.3, garde-fou : bloquer l'exposition positive au-delà d'un `clip_high_pct`
-   donné ?
+   donné ? — **tranché le 2026-12-13 : oui**, `clip_high_pct > 0,5` ou
+   `luma_p99 > 0,995` bloque tout offset d'exposition positif.
 3. P2.1, invalidation : quel critère quand le catalogue a changé
    (`catalog_hash`, `schema_version`) ?
 4. Partie 2, corrections techniques : profil d'objectif et débruitage ISO inclus,
