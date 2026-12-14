@@ -66,6 +66,7 @@
 #include <assert.h>
 #include <gtk/gtk.h>
 #include <inttypes.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -77,7 +78,7 @@
 #define EXPOSURE_BOOST_EV    0.25f
 #define ROLLOFF_THRESHOLD 0.80f
 
-DT_MODULE_INTROSPECTION(12, dt_iop_basecurve_params_t)
+DT_MODULE_INTROSPECTION(13, dt_iop_basecurve_params_t)
 
 typedef struct dt_iop_basecurve_node_t
 {
@@ -329,11 +330,18 @@ int legacy_params(dt_iop_module_t *self,
     } dt_iop_basecurve_params_v7_t;
     const dt_iop_basecurve_params_v7_t *o = (dt_iop_basecurve_params_v7_t *)old_params;
     dt_iop_basecurve_params_t *n = calloc(1, sizeof(dt_iop_basecurve_params_t));
-    memcpy(n, o, sizeof(dt_iop_basecurve_params_v7_t));
+    // v7 has no saturation_boost: copy the common prefix and map the tail
+    // field by field, or everything from gamut_strength on shifts one slot.
+    memcpy(n, o, offsetof(dt_iop_basecurve_params_v7_t, gamut_strength));
     // Consolidated migration from v7 to v9
     // (v8 exists as a separate path below for the v8->10 transition)
-    n->use_rolloff = 0.0f;      // highlight roll-off default dosage (0%)
     n->saturation_boost = 0.0f; // saturation boost default (neutral)
+    n->gamut_strength = o->gamut_strength;
+    n->highlight_corr = o->highlight_corr;
+    n->color_space = o->color_space;
+    n->color_look = o->color_look;
+    n->look_opacity = o->look_opacity;
+    n->use_rolloff = 0.0f;      // highlight roll-off default dosage (0%)
     *new_params = n;
     *new_params_size = sizeof(dt_iop_basecurve_params_t);
     *new_version = 9;
@@ -461,6 +469,33 @@ int legacy_params(dt_iop_module_t *self,
     *new_params = n;
     *new_params_size = sizeof(dt_iop_basecurve_params_t);
     *new_version = 12;
+    return 0;
+  }
+  if(old_version == 12)
+  {
+    const dt_iop_basecurve_params_t *o = (const dt_iop_basecurve_params_t *)old_params;
+    dt_iop_basecurve_params_t *n = calloc(1, sizeof(dt_iop_basecurve_params_t));
+    memcpy(n, o, sizeof(dt_iop_basecurve_params_t));
+    const int nlooks = (int)(sizeof(color_looks) / sizeof(color_looks[0]));
+    if(o->color_look < 0 || o->color_look >= nlooks)
+    {
+      // blobs migrated from v7 by older builds were shifted one slot from
+      // gamut_strength on: recover the tail from the shifted values.
+      int color_space = 2;
+      float look_opacity = 1.0f;
+      memcpy(&color_space, &o->highlight_corr, sizeof(int));
+      memcpy(&look_opacity, &o->color_look, sizeof(float));
+      n->color_look = (o->color_space >= 0 && o->color_space < nlooks) ? o->color_space : 0;
+      n->color_space = (color_space >= 0 && color_space <= 2) ? color_space : 2;
+      n->look_opacity = (look_opacity >= 0.0f && look_opacity <= 1.0f) ? look_opacity : 1.0f;
+      n->highlight_corr = (o->gamut_strength >= -1.0f && o->gamut_strength <= 1.0f)
+                            ? o->gamut_strength : 0.0f;
+      n->gamut_strength = 0.0f;
+      n->saturation_boost = 0.0f;
+    }
+    *new_params = n;
+    *new_params_size = sizeof(dt_iop_basecurve_params_t);
+    *new_version = 13;
     return 0;
   }
   return 1;
@@ -2476,7 +2511,9 @@ void commit_params(dt_iop_module_t *self,
     d->highlight_corr         = 0.0f;
   }
   d->color_space = p->color_space;
-  d->color_look = p->color_look;
+  d->color_look = (p->color_look >= 0
+                   && p->color_look < (int)(sizeof(color_looks) / sizeof(color_looks[0])))
+                    ? p->color_look : 0;
   d->look_opacity = p->look_opacity;
 
   const int ch = 0;
