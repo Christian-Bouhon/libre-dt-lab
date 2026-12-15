@@ -1362,7 +1362,7 @@ static void _init_f(dt_mipmap_buffer_t *mipmap_buf,
     return;
   }
 
-  dt_mipmap_buffer_t buf;
+  dt_mipmap_buffer_t buf = { 0 };
   dt_mipmap_cache_get(&buf, imgid, DT_MIPMAP_FULL, DT_MIPMAP_BLOCKING, 'r');
 
   // lock image after we have the buffer, we might need to lock the image struct for
@@ -1384,7 +1384,7 @@ static void _init_f(dt_mipmap_buffer_t *mipmap_buf,
   roi_out.width = roi_out.scale * roi_in.width;
   roi_out.height = roi_out.scale * roi_in.height;
 
-  if(!buf.buf)
+  if(!buf.buf || buf.width == 0 || buf.height == 0)
   {
     dt_print(DT_DEBUG_ALWAYS, "[mimpmap _init_f] for ID=%d load_status=%d",image->id, (int)image->load_status);
     if(image->load_status == DT_IMAGEIO_FILE_NOT_FOUND)
@@ -1396,6 +1396,8 @@ static void _init_f(dt_mipmap_buffer_t *mipmap_buf,
     else
       dt_control_log(_("image '%s' not supported"), image->filename);
 
+    if(buf.cache_entry)
+      dt_mipmap_cache_release(&buf);
     dt_image_cache_read_release(image);
     *width = *height = 0;
     *iscale = 0.0f;
