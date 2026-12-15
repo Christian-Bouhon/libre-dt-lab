@@ -113,6 +113,7 @@ typedef struct
   gboolean pending_analyze;
 
   dt_assistant_plan_t *plan;
+  dt_imgid_t plan_imgid;
   GPtrArray *revert;
   GPtrArray *refine_revert;
   dt_assistant_plan_t *refine_base_plan;
@@ -587,6 +588,64 @@ static void _clear_plan(dt_lib_ai_assistant_t *d)
   }
   if(d->plan_checks) g_ptr_array_set_size(d->plan_checks, 0);
   d->applied = FALSE;
+  d->plan_imgid = NO_IMGID;
+}
+
+static char *_journal_conditions(const dt_imgid_t imgid)
+{
+  if(!dt_assistant_journal_enabled()) return g_strdup("");
+  return dt_is_valid_imgid(imgid)
+           ? dt_assistant_series_condition_key_for_image(imgid)
+           : g_strdup("");
+}
+
+static dt_assistant_journal_context_t _journal_ctx(
+  const char *context, const char *job_id, const char *group_id,
+  const gboolean reference, const char *conditions, const char *provenance,
+  const char *reason)
+{
+  dt_assistant_journal_context_t ctx = { 0 };
+  ctx.context = context;
+  ctx.catalog_hash = dt_assistant_job_catalog_hash();
+  ctx.job_id = job_id;
+  ctx.group_id = group_id;
+  ctx.reference = reference;
+  ctx.conditions = conditions;
+  ctx.provenance = provenance;
+  ctx.reason = reason;
+  return ctx;
+}
+
+static char *_journal_group_id(const char *job_id, const dt_imgid_t refid)
+{
+  char *seed = g_strdup_printf("%s|%d", job_id ? job_id : "local", refid);
+  char *digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, seed, -1);
+  char *group = g_strndup(digest, 12);
+  g_free(digest);
+  g_free(seed);
+  return group;
+}
+
+// a pending plan that the user leaves, replaces or drops without applying it
+// is an explicit enough decision to keep as "ignored".
+static void _journal_pending_plan_ignored(dt_lib_ai_assistant_t *d,
+                                          const char *reason)
+{
+  if(!dt_assistant_journal_enabled() || !d || !d->plan || d->applied
+     || !d->plan->changes || d->plan->changes->len == 0)
+    return;
+  dt_imgid_t imgid = d->plan_imgid;
+  if(!dt_is_valid_imgid(imgid) && darktable.develop)
+    imgid = darktable.develop->image_storage.id;
+  if(!dt_is_valid_imgid(imgid)) return;
+
+  char *conditions = _journal_conditions(imgid);
+  dt_assistant_journal_context_t ctx = _journal_ctx(
+    "darkroom", NULL, NULL, FALSE, conditions, "user", reason);
+  dt_assistant_journal_record_ex(imgid, "darkroom",
+                                 DT_ASSISTANT_OUTCOME_IGNORED, d->plan, &ctx,
+                                 NULL, 0.0, NULL);
+  g_free(conditions);
 }
 
 static gboolean _restore_refine_preview(dt_lib_ai_assistant_t *d, char **error)
@@ -878,6 +937,28 @@ static void _present_plan(dt_lib_ai_assistant_t *d,
                           const gboolean applied,
                           const char *applied_status)
 {
+  const dt_imgid_t journal_imgid
+    = (darktable.develop
+       && dt_is_valid_imgid(darktable.develop->image_storage.id))
+        ? darktable.develop->image_storage.id
+        : NO_IMGID;
+
+  if(applied && plan && plan->changes && plan->changes->len > 0
+     && dt_is_valid_imgid(journal_imgid))
+  {
+    char *conditions = _journal_conditions(journal_imgid);
+    dt_assistant_journal_context_t ctx = _journal_ctx(
+      "darkroom", NULL, NULL, FALSE, conditions, "assistant", NULL);
+    const double duration
+      = result && result->started_us > 0
+          ? (double)(g_get_monotonic_time() - result->started_us) / 1e6
+          : 0.0;
+    dt_assistant_journal_record_ex(
+      journal_imgid, "darkroom", DT_ASSISTANT_OUTCOME_APPLIED, plan, &ctx, NULL,
+      duration, NULL);
+    g_free(conditions);
+  }
+
   if(applied)
   {
     for(guint i = 0; i < plan->changes->len; i++)
@@ -887,8 +968,10 @@ static void _present_plan(dt_lib_ai_assistant_t *d,
     }
   }
 
+  _journal_pending_plan_ignored(d, "replaced");
   _clear_plan(d);
   d->plan = plan;
+  d->plan_imgid = journal_imgid;
   d->applied = applied;
   _populate_plan(d);
 
@@ -2322,6 +2405,7 @@ static void _start_prompt(dt_lib_ai_assistant_t *d,
   worker->exposure_bias
     = CLAMP(dt_conf_get_float(DT_ASSISTANT_CONF_EXPOSURE_BIAS), -2.0f, 2.0f);
 
+  _journal_pending_plan_ignored(d, "superseded");
   _clear_plan(d);
   d->busy = TRUE;
   d->pending = result;
@@ -2432,11 +2516,21 @@ static void _apply_clicked(GtkButton *button, gpointer user_data)
   d->applied = TRUE;
 
   // Observation only: the journal records what was kept, never the file name.
-  dt_assistant_journal_record(
-    (darktable.develop && dt_is_valid_imgid(darktable.develop->image_storage.id))
-      ? darktable.develop->image_storage.id
-      : NO_IMGID,
-    "darkroom", DT_ASSISTANT_OUTCOME_APPLIED, d->plan, NULL, 0.0, NULL);
+  const dt_imgid_t applied_imgid
+    = (darktable.develop
+       && dt_is_valid_imgid(darktable.develop->image_storage.id))
+        ? darktable.develop->image_storage.id
+        : d->plan_imgid;
+  if(dt_is_valid_imgid(applied_imgid))
+  {
+    char *conditions = _journal_conditions(applied_imgid);
+    dt_assistant_journal_context_t ctx = _journal_ctx(
+      "darkroom", NULL, NULL, FALSE, conditions, "assistant", NULL);
+    dt_assistant_journal_record_ex(applied_imgid, "darkroom",
+                                   DT_ASSISTANT_OUTCOME_APPLIED, d->plan, &ctx,
+                                   NULL, 0.0, NULL);
+    g_free(conditions);
+  }
 
   // Show without ambiguity that the proposal has been consumed: clear every
   // tick and grey the rows out. Revert stays the only action on this plan.
@@ -2515,9 +2609,16 @@ static void _revert_clicked(GtkButton *button, gpointer user_data)
   else
     return;
   _clear_plan(d);
-  dt_assistant_journal_record(reverted_imgid, "darkroom",
-                              DT_ASSISTANT_OUTCOME_REVERTED, NULL, NULL, 0.0,
-                              NULL);
+  if(dt_is_valid_imgid(reverted_imgid))
+  {
+    char *conditions = _journal_conditions(reverted_imgid);
+    dt_assistant_journal_context_t ctx = _journal_ctx(
+      "darkroom", NULL, NULL, FALSE, conditions, "user", NULL);
+    dt_assistant_journal_record_ex(reverted_imgid, "darkroom",
+                                   DT_ASSISTANT_OUTCOME_REVERTED, NULL, &ctx,
+                                   NULL, 0.0, NULL);
+    g_free(conditions);
+  }
   _log_append(d, _("Changes reverted."));
   _set_status(d, _("Changes reverted."));
   _update_buttons(d);
@@ -3063,12 +3164,17 @@ static gpointer _batch_thread(gpointer data)
         }
         else
         {
+          const gboolean rejected
+            = dt_assistant_error_is_vision_rejected(refine_error);
           dt_print(DT_DEBUG_AI, "[assistant] batch %d: refine failed: %s",
                    imgid, refine_error ? refine_error : "unknown error");
           g_free(refine_error);
-          batch->send_image = FALSE;
-          vision_ok = FALSE;
-          _batch_disable_send_image(batch);
+          if(rejected)
+          {
+            batch->send_image = FALSE;
+            vision_ok = FALSE;
+            _batch_disable_send_image(batch);
+          }
         }
         g_free(provstats);
         g_free(refine_json);
@@ -3203,11 +3309,22 @@ static gpointer _batch_thread(gpointer data)
       : (plan_apply_failed || !stats) ? DT_ASSISTANT_OUTCOME_FAILED
       : (plan_rejected || plan_parse_error) ? DT_ASSISTANT_OUTCOME_REJECTED
       : DT_ASSISTANT_OUTCOME_NO_CHANGE;
-    dt_assistant_journal_record(imgid, auto_applied && !plan ? "auto" : source,
-                                item->outcome, plan, item->note,
-                                (double)(g_get_monotonic_time() - item_started_us)
-                                  / 1e6,
-                                NULL);
+    const char *journal_reason
+      = item->outcome == DT_ASSISTANT_OUTCOME_APPLIED ? NULL
+      : (plan_apply_failed ? "apply_failed"
+         : !stats ? "stats_unavailable"
+         : (plan_rejected || plan_parse_error) ? "plan_rejected"
+         : "no_change_proposed");
+    const gboolean auto_only = auto_applied && !plan_applied;
+    char *conditions = _journal_conditions(imgid);
+    dt_assistant_journal_context_t ctx = _journal_ctx(
+      "batch", batch->job ? batch->job->id : NULL, NULL, FALSE, conditions,
+      "assistant", journal_reason);
+    dt_assistant_journal_record_ex(
+      imgid, auto_only ? "auto" : source, item->outcome,
+      auto_only ? NULL : plan, &ctx, item->note,
+      (double)(g_get_monotonic_time() - item_started_us) / 1e6, NULL);
+    g_free(conditions);
 
     dt_assistant_plan_free(plan);
     g_free(plan_parse_error);
@@ -3276,6 +3393,8 @@ static gpointer _series_thread(gpointer data)
     const dt_assistant_series_group_t *group
       = g_ptr_array_index(groups, g);
     const dt_imgid_t refid = group->reference;
+    const char *job_id = batch->job ? batch->job->id : NULL;
+    char *group_id = _journal_group_id(job_id, refid);
 
     char *base_json = NULL;
     char *refstats = NULL;
@@ -3326,14 +3445,19 @@ static gpointer _series_thread(gpointer data)
         }
         else
         {
+          const gboolean rejected
+            = dt_assistant_error_is_vision_rejected(vision_plan_error);
           dt_print(DT_DEBUG_AI,
                    "[assistant] series group %u reference %d: vision failed: %s",
                    g + 1, refid,
                    vision_plan_error ? vision_plan_error : "unknown error");
           g_free(vision_plan_error);
-          batch->send_image = FALSE;
-          vision_ok = FALSE;
-          _batch_disable_send_image(batch);
+          if(rejected)
+          {
+            batch->send_image = FALSE;
+            vision_ok = FALSE;
+            _batch_disable_send_image(batch);
+          }
         }
       }
 
@@ -3420,13 +3544,18 @@ static gpointer _series_thread(gpointer data)
             }
             else
             {
+              const gboolean rejected
+                = dt_assistant_error_is_vision_rejected(refine_error);
               dt_print(DT_DEBUG_AI,
                        "[assistant] series group %u: refine failed: %s",
                        g + 1, refine_error ? refine_error : "unknown error");
               g_free(refine_error);
-              batch->send_image = FALSE;
-              vision_ok = FALSE;
-              _batch_disable_send_image(batch);
+              if(rejected)
+              {
+                batch->send_image = FALSE;
+                vision_ok = FALSE;
+                _batch_disable_send_image(batch);
+              }
             }
             g_free(provstats);
 
@@ -3470,7 +3599,12 @@ static gpointer _series_thread(gpointer data)
 
     if(!base_json)
     {
-      if(g_atomic_int_get(&batch->cancel)) break;
+      if(g_atomic_int_get(&batch->cancel))
+      {
+        g_free(refstats);
+        g_free(group_id);
+        break;
+      }
       if(ref_auto)
       {
         char *revert_error = NULL;
@@ -3490,6 +3624,16 @@ static gpointer _series_thread(gpointer data)
         result->imgid = item->imgid;
         result->note = g_strdup(_("no group plan"));
         result->low_confidence = TRUE;
+        result->outcome = DT_ASSISTANT_OUTCOME_FAILED;
+        char *conditions = dt_assistant_series_condition_key_values(
+          item->camera, item->lens, item->iso, item->luma_p50);
+        dt_assistant_journal_context_t ctx = _journal_ctx(
+          "group", job_id, group_id, item->imgid == refid, conditions,
+          "assistant", "no_group_plan");
+        dt_assistant_journal_record_ex(item->imgid, source,
+                                       DT_ASSISTANT_OUTCOME_FAILED, NULL, &ctx,
+                                       result->note, 0.0, NULL);
+        g_free(conditions);
         g_ptr_array_add(batch->results, result);
 
         batch->current++;
@@ -3504,6 +3648,7 @@ static gpointer _series_thread(gpointer data)
         }
       }
       g_free(refstats);
+      g_free(group_id);
       continue;
     }
 
@@ -3513,6 +3658,7 @@ static gpointer _series_thread(gpointer data)
       const dt_assistant_series_item_t *item
         = g_ptr_array_index(group->items, i);
       const dt_imgid_t imgid = item->imgid;
+      const gint64 item_started_us = g_get_monotonic_time();
 
       batch->current++;
       batch->current_imgid = imgid;
@@ -3573,6 +3719,7 @@ static gpointer _series_thread(gpointer data)
       result->low_confidence = g_strcmp0(source, "model") != 0;
 
       gboolean applied = FALSE;
+      gboolean plan_applied = FALSE;
       gboolean skipped = FALSE;
       const char *outcome = NULL;
       const char *reason = NULL;
@@ -3613,6 +3760,7 @@ static gpointer _series_thread(gpointer data)
             result->snap_id = snap_id;
             result->history_end = history_end;
             applied = TRUE;
+            plan_applied = TRUE;
             outcome = "applied";
           }
           else
@@ -3623,7 +3771,6 @@ static gpointer _series_thread(gpointer data)
             reason = "apply_failed";
           }
         }
-        dt_assistant_plan_free(plan);
       }
       else
       {
@@ -3663,6 +3810,19 @@ static gpointer _series_thread(gpointer data)
         batch->pretreated = g_list_prepend(batch->pretreated,
                                            GINT_TO_POINTER(imgid));
 
+      const gboolean auto_only = auto_applied && !plan_applied;
+      char *conditions = dt_assistant_series_condition_key_values(
+        item->camera, item->lens, item->iso, item->luma_p50);
+      dt_assistant_journal_context_t ctx = _journal_ctx(
+        "group", job_id, group_id, imgid == refid, conditions, "assistant",
+        reason);
+      dt_assistant_journal_record_ex(
+        imgid, auto_only ? "auto" : source, result->outcome,
+        auto_only ? NULL : plan, &ctx, result->note,
+        (double)(g_get_monotonic_time() - item_started_us) / 1e6, NULL);
+      g_free(conditions);
+      if(plan) dt_assistant_plan_free(plan);
+
       g_free(rebased_json);
       g_free(stats);
       dt_dev_cleanup(&dev);
@@ -3690,6 +3850,7 @@ static gpointer _series_thread(gpointer data)
     g_free(ref_current_json);
     g_free(base_json);
     g_free(refstats);
+    g_free(group_id);
   }
 
   if(batch->job) dt_assistant_job_save(batch->job, NULL, NULL);
@@ -4044,9 +4205,13 @@ static void _batch_revert_clicked(GtkButton *button, gpointer user_data)
     if(dt_assistant_revert_image(item->imgid, item->snap_id,
                                  item->history_end, &error))
     {
-      dt_assistant_journal_record(item->imgid, "batch revert",
-                                  DT_ASSISTANT_OUTCOME_REVERTED, NULL, NULL,
-                                  0.0, NULL);
+      char *conditions = _journal_conditions(item->imgid);
+      dt_assistant_journal_context_t ctx = _journal_ctx(
+        "batch", NULL, NULL, FALSE, conditions, "user", NULL);
+      dt_assistant_journal_record_ex(item->imgid, "batch revert",
+                                     DT_ASSISTANT_OUTCOME_REVERTED, NULL, &ctx,
+                                     NULL, 0.0, NULL);
+      g_free(conditions);
       g_ptr_array_remove_index(d->batch_revert, i);
       reverted++;
     }
@@ -4100,6 +4265,7 @@ static void _image_changed_callback(gpointer instance, gpointer user_data)
   d->auto_agx_imgid = NO_IMGID;
   d->auto_agx_done_mask = 0;
   _abandon_pending(d);
+  _journal_pending_plan_ignored(d, "image_changed");
   _clear_plan(d);
   if(d->revert)
   {

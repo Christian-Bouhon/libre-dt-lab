@@ -71,20 +71,30 @@ means the model cannot accept images (as opposed to a payload-size limit), the
 An optional **local journal** records what the assistant proposed and what was
 kept, so the decisions can be reviewed later. It is off by default and switched
 in *Preferences > Assistant*. The journal is written to
-`<cachedir>/assistant/feedback.jsonl`, one JSON object per line:
+`<cachedir>/assistant/feedback.jsonl`, one JSON object per line (schema 2):
 
 - the timestamp and a short hash of the image, with no file name, folder, GPS
   coordinate or metadata;
 - the module, the parameter, the previous and the proposed value, and whether
-  the change was kept;
-- the source (`fast path` or `model`) and the outcome: `applied`, `ignored`,
-  `no change`, `rejected`, `failed` or `reverted`.
+  the change was applied;
+- the source (`darkroom`, `fast path`, `model`, `model+refine`, `auto`), the
+  provenance (`assistant` or `user`), the outcome (`applied`, `ignored`,
+  `no change`, `rejected`, `failed` or `reverted`) and a stable reason code
+  when there is one;
+- the catalog hash, the context (`darkroom`, `batch` or `group`), the job id,
+  the group id and reference flag for the series batch, and a one-way condition
+  key hashing camera, lens, ISO octave and light bucket (the raw metadata is
+  never stored);
+- one plan entry per change with `operation`, `param`, `current`, `proposed`
+  and `applied`.
 
-Errors are scrubbed before they are written: any token containing a slash, and
-therefore any path or URL, is replaced by `<path>`. Nothing reads the journal
-back in this version: it is observation only, not learning. The file is rotated
-to `feedback.jsonl.1` once it reaches 8 MiB, and **clear the journal** in the
-preferences removes both files.
+Both darkroom and lighttable batches journal their decisions, including each
+image of a group batch; a pending plan left unapplied or replaced is recorded
+as `ignored`. Errors are scrubbed before they are written: any token containing
+a slash, and therefore any path or URL, is replaced by `<path>`. Nothing reads
+the journal back in this version: it is observation only, not learning. The
+file is rotated to `feedback.jsonl.1` once it reaches 8 MiB, and **clear the
+journal** in the preferences removes both files.
 
 ## Setup
 

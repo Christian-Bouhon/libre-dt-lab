@@ -58,9 +58,12 @@
   can be reviewed; job files written by older versions are still read.
 - The assistant can keep an optional local journal of its decisions: one JSON
   line per proposal in the cache directory, with a short hash of the image, the
-  proposed changes and the outcome, and no file name, folder, GPS coordinate or
-  metadata. It is off by default and observation only; Preferences > Assistant
-  has the switch and a button that clears both the journal and its rotated copy.
+  proposed changes, the outcome, the context and, for group batches, the group
+  and reference ids. A hashed condition key (camera, lens, ISO range, light
+  level) is stored instead of raw metadata; there is still no file name, folder
+  or GPS coordinate. It is off by default and observation only; Preferences >
+  Assistant has the switch and a button that clears both the journal and its
+  rotated copy.
 - Added the optical bloom & glow module, a scene-referred RGB creative
   effect with soft highlight extraction, multi-scale diffusion, anisotropic
   glow, halo tint and halation, diffraction stars and one to three lens

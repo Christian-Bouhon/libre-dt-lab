@@ -51,6 +51,14 @@ void dt_assistant_series_item_free(gpointer data);
 GPtrArray *dt_assistant_series_items_from_images(const GList *imgids,
                                                  char **error);
 
+// stable one-way condition key for learning: a truncated SHA-256 of the
+// normalized camera, lens, ISO octave and light bucket; never exposes the raw
+// metadata. luma_p50 < 0 or iso <= 0 leave that axis unknown.
+char *dt_assistant_series_condition_key_values(const char *camera,
+                                               const char *lens, int iso,
+                                               float luma_p50);
+char *dt_assistant_series_condition_key_for_image(const dt_imgid_t imgid);
+
 // Group items by capture time, camera, lens, ISO octave and, when known,
 // median luminance. The items are copied; the input array stays owned by the
 // caller. Returns an array of groups, each with its own item copies.

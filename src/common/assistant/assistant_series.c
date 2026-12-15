@@ -20,6 +20,7 @@
 
 #include "common/darktable.h"
 #include "common/image_cache.h"
+#include "common/mipmap_cache.h"
 
 #include <float.h>
 #include <json-glib/json-glib.h>
@@ -64,6 +65,76 @@ static dt_assistant_series_item_t *_item_copy(
   return item;
 }
 
+// cheap light estimate from an already cached 8-bit thumbnail; only the cache
+// is consulted (best effort, never blocks) and unknown leaves luma_p50 negative.
+static void _fill_item_luma(dt_assistant_series_item_t *item)
+{
+  if(!item || !dt_is_valid_imgid(item->imgid) || !darktable.mipmap_cache)
+    return;
+
+  dt_mipmap_buffer_t buf = { 0 };
+  dt_mipmap_cache_get(&buf, item->imgid, DT_MIPMAP_1, DT_MIPMAP_BEST_EFFORT,
+                      'r');
+  if(buf.buf && buf.width >= 32 && buf.height >= 32)
+  {
+    uint32_t hist[256] = { 0 };
+    uint32_t count = 0;
+    const uint8_t *in = buf.buf;
+    for(int i = 0; i < buf.height; i++)
+    {
+      for(int j = 0; j < buf.width; j++, in += 4)
+      {
+        // mipmap thumbs are BGRA 8-bit, display encoded.
+        const float r = in[2] / 255.0f;
+        const float g = in[1] / 255.0f;
+        const float b = in[0] / 255.0f;
+        const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+        const int bin = (int)(y * 255.0f + 0.5f);
+        hist[CLAMP(bin, 0, 255)]++;
+        count++;
+      }
+    }
+    if(count > 0)
+    {
+      const uint32_t target = count / 2;
+      uint32_t acc = 0;
+      for(int k = 0; k < 256; k++)
+      {
+        acc += hist[k];
+        if(acc > target)
+        {
+          item->luma_p50 = k / 255.0f;
+          break;
+        }
+      }
+    }
+  }
+  if(buf.buf) dt_mipmap_cache_release(&buf);
+}
+
+static void _fill_item_from_image(dt_assistant_series_item_t *item,
+                                  const dt_imgid_t imgid)
+{
+  const dt_image_t *img = dt_image_cache_get(imgid, 'r');
+  if(img)
+  {
+    item->timestamp = img->exif_datetime_taken;
+    item->has_timestamp = item->timestamp != 0;
+    item->iso = (int)img->exif_iso;
+
+    g_free(item->lens);
+    item->lens = g_strdup(img->exif_lens);
+    g_free(item->camera);
+    if(img->camera_makermodel[0])
+      item->camera = g_strdup(img->camera_makermodel);
+    else
+      item->camera = g_strdup_printf("%s %s", img->camera_maker,
+                                     img->camera_model);
+    dt_image_cache_read_release(img);
+  }
+  _fill_item_luma(item);
+}
+
 GPtrArray *dt_assistant_series_items_from_images(const GList *imgids,
                                                  char **error)
 {
@@ -75,28 +146,47 @@ GPtrArray *dt_assistant_series_items_from_images(const GList *imgids,
   {
     const dt_imgid_t imgid = GPOINTER_TO_INT(l->data);
     dt_assistant_series_item_t *item = dt_assistant_series_item_new(imgid);
-
-    const dt_image_t *img = dt_image_cache_get(imgid, 'r');
-    if(img)
-    {
-      item->timestamp = img->exif_datetime_taken;
-      item->has_timestamp = item->timestamp != 0;
-      item->iso = (int)img->exif_iso;
-
-      g_free(item->lens);
-      item->lens = g_strdup(img->exif_lens);
-      g_free(item->camera);
-      if(img->camera_makermodel[0])
-        item->camera = g_strdup(img->camera_makermodel);
-      else
-        item->camera = g_strdup_printf("%s %s", img->camera_maker,
-                                       img->camera_model);
-      dt_image_cache_read_release(img);
-    }
-
+    _fill_item_from_image(item, imgid);
     g_ptr_array_add(items, item);
   }
   return items;
+}
+
+char *dt_assistant_series_condition_key_values(const char *camera,
+                                               const char *lens, const int iso,
+                                               const float luma_p50)
+{
+  char *cam = camera ? g_utf8_strdown(camera, -1) : g_strdup("");
+  char *lns = lens ? g_utf8_strdown(lens, -1) : g_strdup("");
+  g_strstrip(cam);
+  g_strstrip(lns);
+
+  int iso_bucket = -1;
+  if(iso > 0) iso_bucket = (int)floor(log2((double)iso));
+  int luma_bucket = -1;
+  if(luma_p50 >= 0.0f)
+    luma_bucket = CLAMP((int)floorf(luma_p50 * 10.0f), 0, 9);
+
+  char *raw = g_strdup_printf("%s|%s|%d|%d", cam, lns, iso_bucket,
+                              luma_bucket);
+  char *digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, raw, -1);
+  char *key = g_strndup(digest, 16);
+  g_free(digest);
+  g_free(raw);
+  g_free(cam);
+  g_free(lns);
+  return key;
+}
+
+char *dt_assistant_series_condition_key_for_image(const dt_imgid_t imgid)
+{
+  if(!dt_is_valid_imgid(imgid)) return NULL;
+  dt_assistant_series_item_t *item = dt_assistant_series_item_new(imgid);
+  _fill_item_from_image(item, imgid);
+  char *key = dt_assistant_series_condition_key_values(
+    item->camera, item->lens, item->iso, item->luma_p50);
+  dt_assistant_series_item_free(item);
+  return key;
 }
 
 static gint _compare_timestamp(gconstpointer a, gconstpointer b)

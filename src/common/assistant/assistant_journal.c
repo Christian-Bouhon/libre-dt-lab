@@ -88,10 +88,16 @@ gboolean dt_assistant_journal_enabled(void)
   return dt_conf_get_bool(DT_ASSISTANT_CONF_JOURNAL);
 }
 
-char *dt_assistant_journal_line(const dt_imgid_t imgid, const char *source,
-                                dt_assistant_outcome_t outcome,
-                                const dt_assistant_plan_t *plan,
-                                const char *note, const double duration_s)
+static const char *_ctx_string(const char *value)
+{
+  return value ? value : "";
+}
+
+char *dt_assistant_journal_line_ex(
+  const dt_imgid_t imgid, const char *source, dt_assistant_outcome_t outcome,
+  const dt_assistant_plan_t *plan,
+  const dt_assistant_journal_context_t *context, const char *note,
+  const double duration_s)
 {
   if(!dt_is_valid_imgid(imgid)) return NULL;
 
@@ -117,10 +123,34 @@ char *dt_assistant_journal_line(const dt_imgid_t imgid, const char *source,
   json_builder_add_string_value(builder, timestamp);
   json_builder_set_member_name(builder, "image");
   json_builder_add_string_value(builder, image);
+  json_builder_set_member_name(builder, "catalog_hash");
+  json_builder_add_string_value(
+    builder, _ctx_string(context ? context->catalog_hash : NULL));
+  json_builder_set_member_name(builder, "context");
+  json_builder_add_string_value(
+    builder, _ctx_string(context ? context->context : NULL));
+  json_builder_set_member_name(builder, "job");
+  json_builder_add_string_value(
+    builder, _ctx_string(context ? context->job_id : NULL));
+  json_builder_set_member_name(builder, "group");
+  json_builder_add_string_value(
+    builder, _ctx_string(context ? context->group_id : NULL));
+  json_builder_set_member_name(builder, "reference");
+  json_builder_add_boolean_value(builder,
+                                 context ? context->reference : FALSE);
+  json_builder_set_member_name(builder, "conditions");
+  json_builder_add_string_value(
+    builder, _ctx_string(context ? context->conditions : NULL));
   json_builder_set_member_name(builder, "source");
   json_builder_add_string_value(builder, source ? source : "");
+  json_builder_set_member_name(builder, "provenance");
+  json_builder_add_string_value(
+    builder, _ctx_string(context ? context->provenance : NULL));
   json_builder_set_member_name(builder, "outcome");
   json_builder_add_string_value(builder, _outcome_name(outcome));
+  json_builder_set_member_name(builder, "reason");
+  json_builder_add_string_value(
+    builder, _ctx_string(context ? context->reason : NULL));
   json_builder_set_member_name(builder, "duration_s");
   json_builder_add_double_value(builder, duration_s);
 
@@ -144,7 +174,7 @@ char *dt_assistant_journal_line(const dt_imgid_t imgid, const char *source,
       json_builder_add_double_value(builder, change->current);
       json_builder_set_member_name(builder, "proposed");
       json_builder_add_double_value(builder, change->proposed);
-      json_builder_set_member_name(builder, "apply");
+      json_builder_set_member_name(builder, "applied");
       json_builder_add_boolean_value(builder, change->apply);
       json_builder_end_object(builder);
     }
@@ -170,6 +200,15 @@ char *dt_assistant_journal_line(const dt_imgid_t imgid, const char *source,
   g_free(timestamp);
   g_free(image);
   return line;
+}
+
+char *dt_assistant_journal_line(const dt_imgid_t imgid, const char *source,
+                                dt_assistant_outcome_t outcome,
+                                const dt_assistant_plan_t *plan,
+                                const char *note, const double duration_s)
+{
+  return dt_assistant_journal_line_ex(imgid, source, outcome, plan, NULL, note,
+                                      duration_s);
 }
 
 static gboolean _rotate_if_full(const char *path, const gsize incoming,
@@ -239,17 +278,17 @@ gboolean dt_assistant_journal_append(const char *path, const char *line,
   return ok;
 }
 
-gboolean dt_assistant_journal_record(const dt_imgid_t imgid, const char *source,
-                                     dt_assistant_outcome_t outcome,
-                                     const dt_assistant_plan_t *plan,
-                                     const char *note, const double duration_s,
-                                     char **error)
+gboolean dt_assistant_journal_record_ex(
+  const dt_imgid_t imgid, const char *source, dt_assistant_outcome_t outcome,
+  const dt_assistant_plan_t *plan,
+  const dt_assistant_journal_context_t *context, const char *note,
+  const double duration_s, char **error)
 {
   if(error) *error = NULL;
   if(!dt_assistant_journal_enabled()) return TRUE;
 
-  char *line = dt_assistant_journal_line(imgid, source, outcome, plan, note,
-                                         duration_s);
+  char *line = dt_assistant_journal_line_ex(imgid, source, outcome, plan,
+                                            context, note, duration_s);
   if(!line) return TRUE;  // invalid imgid: nothing worth recording
 
   char *path = dt_assistant_journal_default_path();
@@ -257,6 +296,16 @@ gboolean dt_assistant_journal_record(const dt_imgid_t imgid, const char *source,
   g_free(path);
   g_free(line);
   return ok;
+}
+
+gboolean dt_assistant_journal_record(const dt_imgid_t imgid, const char *source,
+                                     dt_assistant_outcome_t outcome,
+                                     const dt_assistant_plan_t *plan,
+                                     const char *note, const double duration_s,
+                                     char **error)
+{
+  return dt_assistant_journal_record_ex(imgid, source, outcome, plan, NULL,
+                                        note, duration_s, error);
 }
 
 guint dt_assistant_journal_clear_at(const char *path)

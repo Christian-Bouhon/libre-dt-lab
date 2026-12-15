@@ -117,6 +117,64 @@ static void test_invalid_imgid(void **state)
   assert_null(line);
 }
 
+static void test_line_context_fields(void **state)
+{
+  (void)state;
+  dt_assistant_plan_t *plan = _plan();
+  dt_assistant_journal_context_t context = {
+    .context = "group",
+    .catalog_hash = "0123456789abcdef",
+    .job_id = "job-1",
+    .group_id = "abcdef012345",
+    .reference = TRUE,
+    .conditions = "fedcba9876543210",
+    .provenance = "assistant",
+    .reason = "no_group_plan",
+  };
+  char *line = dt_assistant_journal_line_ex(
+    42, "model", DT_ASSISTANT_OUTCOME_APPLIED, plan, &context, NULL, 1.0);
+  assert_non_null(line);
+
+  JsonObject *object = _parse(line);
+  assert_string_equal(
+    json_object_get_string_member(object, "catalog_hash"),
+    "0123456789abcdef");
+  assert_string_equal(json_object_get_string_member(object, "context"),
+                      "group");
+  assert_string_equal(json_object_get_string_member(object, "job"), "job-1");
+  assert_string_equal(json_object_get_string_member(object, "group"),
+                      "abcdef012345");
+  assert_true(json_object_get_boolean_member(object, "reference"));
+  assert_string_equal(json_object_get_string_member(object, "conditions"),
+                      "fedcba9876543210");
+  assert_string_equal(json_object_get_string_member(object, "provenance"),
+                      "assistant");
+  assert_string_equal(json_object_get_string_member(object, "reason"),
+                      "no_group_plan");
+
+  JsonArray *changes = json_object_get_array_member(object, "plan");
+  assert_int_equal(json_array_get_length(changes), 1);
+  JsonObject *change = json_array_get_object_element(changes, 0);
+  assert_true(json_object_get_boolean_member(change, "applied"));
+
+  json_object_unref(object);
+  g_free(line);
+  dt_assistant_plan_free(plan);
+}
+
+static void test_ignored_outcome(void **state)
+{
+  (void)state;
+  char *line = dt_assistant_journal_line(
+    42, "darkroom", DT_ASSISTANT_OUTCOME_IGNORED, NULL, NULL, 0.0);
+  assert_non_null(line);
+  JsonObject *object = _parse(line);
+  assert_string_equal(json_object_get_string_member(object, "outcome"),
+                      "ignored");
+  json_object_unref(object);
+  g_free(line);
+}
+
 static void test_append_and_clear(void **state)
 {
   (void)state;
@@ -158,6 +216,8 @@ int main(void)
     cmocka_unit_test(test_line_is_one_object),
     cmocka_unit_test(test_line_has_no_path),
     cmocka_unit_test(test_invalid_imgid),
+    cmocka_unit_test(test_line_context_fields),
+    cmocka_unit_test(test_ignored_outcome),
     cmocka_unit_test(test_append_and_clear),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);

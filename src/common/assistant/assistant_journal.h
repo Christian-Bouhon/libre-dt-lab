@@ -29,11 +29,30 @@
 //
 // Privacy: a line never contains a file name, a folder, GPS coordinates or any
 // metadata. The image is identified by a truncated hash of its imgid, which
-// cannot be reversed to a path without the catalogue.
+// cannot be reversed to a path without the catalogue. Capture conditions are
+// also a one-way hash of camera, lens, ISO octave and light bucket.
+//
+// Schema 2 adds the learning-ready context: catalog hash, context, job, group,
+// reference flag, condition key, provenance, reason and the applied flag of
+// each proposed change.
 
 #define DT_ASSISTANT_CONF_JOURNAL "plugins/assistant/journal"
-#define DT_ASSISTANT_JOURNAL_SCHEMA 1
+#define DT_ASSISTANT_JOURNAL_SCHEMA 2
 #define DT_ASSISTANT_JOURNAL_MAX_BYTES (8 * 1024 * 1024)
+
+// optional context of one journal line; all strings are copied into the line,
+// NULL means empty (reference FALSE).
+typedef struct
+{
+  const char *context;       // "darkroom", "batch", "group"
+  const char *catalog_hash;  // module catalogue + allowed list at the time
+  const char *job_id;        // persistent job id, empty outside a job
+  const char *group_id;      // stable group id, empty outside the series batch
+  gboolean reference;        // TRUE for a group reference image
+  const char *conditions;    // hashed camera/lens/ISO/light condition key
+  const char *provenance;    // "assistant" (proposal) or "user" (decision)
+  const char *reason;        // stable machine-readable cause, empty when none
+} dt_assistant_journal_context_t;
 
 typedef enum
 {
@@ -59,6 +78,16 @@ char *dt_assistant_journal_line(const dt_imgid_t imgid,
                                 const char *note,
                                 const double duration_s);
 
+// same, with the schema 2 context (NULL context leaves the fields empty).
+char *dt_assistant_journal_line_ex(
+  const dt_imgid_t imgid,
+  const char *source,
+  dt_assistant_outcome_t outcome,
+  const dt_assistant_plan_t *plan,
+  const dt_assistant_journal_context_t *context,
+  const char *note,
+  const double duration_s);
+
 // Append `line` plus a newline, creating the parent directory with 0700. The
 // file is rotated to "<path>.1" once it would exceed
 // DT_ASSISTANT_JOURNAL_MAX_BYTES, so the journal cannot grow without bound.
@@ -74,6 +103,16 @@ gboolean dt_assistant_journal_record(const dt_imgid_t imgid,
                                      const char *note,
                                      const double duration_s,
                                      char **error);
+
+gboolean dt_assistant_journal_record_ex(
+  const dt_imgid_t imgid,
+  const char *source,
+  dt_assistant_outcome_t outcome,
+  const dt_assistant_plan_t *plan,
+  const dt_assistant_journal_context_t *context,
+  const char *note,
+  const double duration_s,
+  char **error);
 
 // Remove the journal and its rotated copy. Returns how many files were removed.
 guint dt_assistant_journal_clear_at(const char *path);

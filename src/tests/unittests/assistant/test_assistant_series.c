@@ -397,11 +397,58 @@ static void test_offsets_non_finite_stats(void **state)
   g_free(json);
 }
 
+static void test_condition_key_stable(void **state)
+{
+  (void)state;
+  char *a = dt_assistant_series_condition_key_values(
+    "Pentax K-1", "D FA 28-105", 200, 0.42f);
+  char *b = dt_assistant_series_condition_key_values(
+    "  pentax k-1 ", "d fa 28-105", 200, 0.42f);
+  assert_non_null(a);
+  assert_non_null(b);
+  assert_int_equal(strlen(a), 16);
+  assert_string_equal(a, b);
+  assert_null(strstr(a, "Pentax"));
+  assert_null(strstr(a, "K-1"));
+  g_free(a);
+  g_free(b);
+}
+
+static void test_condition_key_sensitive(void **state)
+{
+  (void)state;
+  char *base = dt_assistant_series_condition_key_values(
+    "Pentax K-1", "D FA 28-105", 200, 0.42f);
+  char *other_iso = dt_assistant_series_condition_key_values(
+    "Pentax K-1", "D FA 28-105", 800, 0.42f);
+  char *other_luma = dt_assistant_series_condition_key_values(
+    "Pentax K-1", "D FA 28-105", 200, 0.82f);
+  char *other_cam = dt_assistant_series_condition_key_values(
+    "Pentax K-3", "D FA 28-105", 200, 0.42f);
+  char *other_lens = dt_assistant_series_condition_key_values(
+    "Pentax K-1", "D FA 50", 200, 0.42f);
+
+  const char *all[] = { base, other_iso, other_luma, other_cam, other_lens };
+  for(int i = 0; i < 5; i++)
+  {
+    assert_non_null(all[i]);
+    for(int j = i + 1; j < 5; j++)
+      assert_string_not_equal(all[i], all[j]);
+  }
+  g_free(base);
+  g_free(other_iso);
+  g_free(other_luma);
+  g_free(other_cam);
+  g_free(other_lens);
+}
+
 int main(int argc, char *argv[])
 {
   (void)argc;
   (void)argv;
   const struct CMUnitTest tests[] = {
+    cmocka_unit_test(test_condition_key_stable),
+    cmocka_unit_test(test_condition_key_sensitive),
     cmocka_unit_test(test_single_group),
     cmocka_unit_test(test_time_gap),
     cmocka_unit_test(test_camera_lens_iso),
