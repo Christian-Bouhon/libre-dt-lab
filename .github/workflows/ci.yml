@@ -5,29 +5,6 @@ concurrency:
   cancel-in-progress: true
 
 on:
-  push:
-    branches:
-      - master
-      - darktable-**
-      - main
-      - '1.0.*'
-      - '1.1.*'
-    tags:
-      - assistant-ci
-    paths-ignore:
-        - "po/**"
-        - "packaging/**"
-        - "data/latex/**"
-        - "data/lua/**"
-        - "data/pixmaps/**"
-        - "data/pswp/**"
-        - "data/style/**"
-        - "data/themes/**"
-        - "data/watermarks/**"
-        - "tools/*"
-        - "**.md"
-        - ".github/ISSUE_TEMPLATE/*"
-        - ".github/workflows/nightly.yml"
   pull_request:
     branches:
       - master
