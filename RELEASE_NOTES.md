@@ -66,8 +66,9 @@
   rotated copy.
 - Added the optical bloom & glow module, a scene-referred RGB creative
   effect with soft highlight extraction, multi-scale diffusion, anisotropic
-  glow, halo tint and halation, diffraction stars and one to three lens
-  ghosts.
+  glow, halo tint and halation, diffraction stars, one to five lens ghosts,
+  a directional light trail (symmetric streak or one-way motion) and a
+  red/blue chromatic split of the glow, on CPU and OpenCL.
 - Added an eraser to the drawn-mask panel. It paints a brush combined with
   "difference", removing the painted area from the mask built by the shapes
   above it; reorder it with the existing up/down controls. The button is
