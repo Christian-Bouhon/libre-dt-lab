@@ -75,6 +75,31 @@ static inline float4 _ob_bilinear(const __global float *buf,
   return mix(mix(p00, p01, fx), mix(p10, p11, fx), fy);
 }
 
+/* bilinear sample with zero outside the buffer, used by the trail rotation */
+static inline float4 _ob_bilinear_zero(const __global float *buf,
+                                       const int w,
+                                       const int h,
+                                       const float x,
+                                       const float y)
+{
+  float4 out = (float4)(0.0f);
+  const int x0 = (int)floor(x);
+  const int y0 = (int)floor(y);
+  const float fx = x - (float)x0;
+  const float fy = y - (float)y0;
+
+  for(int dy = 0; dy < 2; dy++)
+    for(int dx = 0; dx < 2; dx++)
+    {
+      const int xx = x0 + dx;
+      const int yy = y0 + dy;
+      if(xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      const float wgt = (dx ? fx : 1.0f - fx) * (dy ? fy : 1.0f - fy);
+      out += wgt * _ob_load(buf, w, xx, yy);
+    }
+  return out;
+}
+
 static inline float _ob_soft_knee(const float y, const float t0, const float t1)
 {
   if(y <= t0) return 0.0f;
@@ -332,6 +357,166 @@ __kernel void opticalbloom_saturate(__global float *buf,
   buf[k + 2] = o.z;
 }
 
+/* ── light trail ───────────────────────────────────────────────────────── */
+
+__kernel void opticalbloom_trail_extract(__read_only image2d_t in,
+                                         __global float *out,
+                                         const int iw,
+                                         const int ih,
+                                         const int ow,
+                                         const int oh,
+                                         const int factor,
+                                         const float lr,
+                                         const float lg,
+                                         const float lb,
+                                         const float t0,
+                                         const float t1)
+{
+  const int i = get_global_id(0);
+  const int j = get_global_id(1);
+  if(i >= ow || j >= oh) return;
+
+  const int x0 = i * factor;
+  const int y0 = j * factor;
+  const int x1 = min(x0 + factor, iw);
+  const int y1 = min(y0 + factor, ih);
+
+  float3 acc = (float3)(0.0f);
+  int count = 0;
+  for(int y = y0; y < y1; y++)
+    for(int x = x0; x < x1; x++)
+    {
+      const float4 p = read_imagef(in, sampleri, (int2)(x, y));
+      const float Y = lr * p.x + lg * p.y + lb * p.z;
+      acc += _ob_soft_knee(Y, t0, t1) * fmax(p.xyz, (float3)(0.0f));
+      count++;
+    }
+
+  const float inv = count ? 1.0f / (float)count : 0.0f;
+  const size_t k = ((size_t)j * (size_t)ow + (size_t)i) * 4;
+  out[k] = acc.x * inv;
+  out[k + 1] = acc.y * inv;
+  out[k + 2] = acc.z * inv;
+  out[k + 3] = 0.0f;
+}
+
+__kernel void opticalbloom_trail_rotate(__global const float *src,
+                                        __global float *dst,
+                                        const int ww,
+                                        const int wh,
+                                        const int rw,
+                                        const int rh,
+                                        const float c,
+                                        const float s)
+{
+  const int u = get_global_id(0);
+  const int v = get_global_id(1);
+  if(u >= rw || v >= rh) return;
+
+  const float cx = 0.5f * (float)(ww - 1);
+  const float cy = 0.5f * (float)(wh - 1);
+  const float rcx = 0.5f * (float)(rw - 1);
+  const float rcy = 0.5f * (float)(rh - 1);
+  const float du = (float)u - rcx;
+  const float dv = (float)v - rcy;
+  const float4 val = _ob_bilinear_zero(src, ww, wh,
+                                       cx + du * c + dv * s,
+                                       cy - du * s + dv * c);
+
+  const size_t k = ((size_t)v * (size_t)rw + (size_t)u) * 4;
+  dst[k] = val.x;
+  dst[k + 1] = val.y;
+  dst[k + 2] = val.z;
+  dst[k + 3] = val.w;
+}
+
+__kernel void opticalbloom_trail_unrotate(__global const float *src,
+                                          __global float *dst,
+                                          const int ww,
+                                          const int wh,
+                                          const int rw,
+                                          const int rh,
+                                          const float c,
+                                          const float s)
+{
+  const int x = get_global_id(0);
+  const int y = get_global_id(1);
+  if(x >= ww || y >= wh) return;
+
+  const float cx = 0.5f * (float)(ww - 1);
+  const float cy = 0.5f * (float)(wh - 1);
+  const float rcx = 0.5f * (float)(rw - 1);
+  const float rcy = 0.5f * (float)(rh - 1);
+  const float dx = (float)x - cx;
+  const float dy = (float)y - cy;
+  const float4 val = _ob_bilinear_zero(src, rw, rh,
+                                       rcx + dx * c - dy * s,
+                                       rcy + dx * s + dy * c);
+
+  const size_t k = ((size_t)y * (size_t)ww + (size_t)x) * 4;
+  dst[k] = val.x;
+  dst[k + 1] = val.y;
+  dst[k + 2] = val.z;
+  dst[k + 3] = val.w;
+}
+
+__kernel void opticalbloom_trail_run(__global float *buf,
+                                     __global float *back,
+                                     const int rw,
+                                     const int rh,
+                                     const float a,
+                                     const int both_ways)
+{
+  const int v = get_global_id(0);
+  if(v >= rh) return;
+
+  const float b = 1.0f - a;
+  const size_t row = (size_t)v * (size_t)rw;
+
+  if(!both_ways)
+  {
+    float3 acc = (float3)(0.0f);
+    for(int u = 0; u < rw; u++)
+    {
+      const size_t k = (row + (size_t)u) * 4;
+      const float3 x = (float3)(buf[k], buf[k + 1], buf[k + 2]);
+      acc = b * x + a * acc;
+      buf[k] = acc.x;
+      buf[k + 1] = acc.y;
+      buf[k + 2] = acc.z;
+    }
+    return;
+  }
+
+  float3 acc = (float3)(0.0f);
+  for(int u = 0; u < rw; u++)
+  {
+    const size_t k = (row + (size_t)u) * 4;
+    const float3 x = (float3)(buf[k], buf[k + 1], buf[k + 2]);
+    back[k] = x.x;
+    back[k + 1] = x.y;
+    back[k + 2] = x.z;
+    acc = b * x + a * acc;
+    buf[k] = acc.x;
+    buf[k + 1] = acc.y;
+    buf[k + 2] = acc.z;
+  }
+
+  const float norm = 1.0f / (1.0f + a);
+  float3 bw = (float3)(0.0f);
+  for(int u = rw - 1; u >= 0; u--)
+  {
+    const size_t k = (row + (size_t)u) * 4;
+    const float3 x = (float3)(back[k], back[k + 1], back[k + 2]);
+    bw = b * x + a * bw;
+    const float3 f = (float3)(buf[k], buf[k + 1], buf[k + 2]);
+    const float3 o = (f + bw - b * x) * norm;
+    buf[k] = o.x;
+    buf[k + 1] = o.y;
+    buf[k + 2] = o.z;
+  }
+}
+
 /* ── composition ───────────────────────────────────────────────────────── */
 
 __kernel void opticalbloom_combine(__read_only image2d_t in,
@@ -340,6 +525,7 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
                                    __global const float *wide_buf,
                                    __global const float *star_buf,
                                    __global const float *flare_buf,
+                                   __global const float *trail_buf,
                                    const int iw,
                                    const int ih,
                                    const int ow,
@@ -352,6 +538,8 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
                                    const int wh,
                                    const int fw,
                                    const int fh,
+                                   const int tww,
+                                   const int tth,
                                    const float lr,
                                    const float lg,
                                    const float lb,
@@ -376,7 +564,16 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
                                    const int do_flare,
                                    const int colorize,
                                    const float flare_off,
-                                   const float flare_inv)
+                                   const float flare_inv,
+                                   const float trail_strength,
+                                   const float trail_inv,
+                                   const int do_trail,
+                                   const int split_mode,
+                                   const float split_dx,
+                                   const float split_dy,
+                                   const float split_px,
+                                   const float split_cx,
+                                   const float split_cy)
 {
   const int i = get_global_id(0);
   const int j = get_global_id(1);
@@ -400,12 +597,54 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
   const float u1 = ((float)xi - 1.5f) * 0.25f;
   const float v1 = ((float)yj - 1.5f) * 0.25f;
 
+  float sdx = 0.0f;
+  float sdy = 0.0f;
+  if(split_mode)
+  {
+    if(split_mode == 1)
+    {
+      sdx = split_dx;
+      sdy = split_dy;
+    }
+    else
+    {
+      const float rx = (float)xi - split_cx;
+      const float ry = (float)yj - split_cy;
+      const float len = sqrt(rx * rx + ry * ry);
+      if(len > 1e-3f)
+      {
+        sdx = split_px * rx / len;
+        sdy = split_px * ry / len;
+      }
+    }
+  }
+
   float3 halo;
   if(do_halo)
   {
-    const float3 n = _ob_bilinear(near_buf, nw, nh, u0, v0).xyz;
-    const float3 w = _ob_bilinear(wide_buf, ww, wh, u1, v1).xyz;
-    halo = near_weight * n + wide_weight * w;
+    if(split_mode)
+    {
+      // sampling at -offset moves the drawn channel to +offset
+      const float4 nc = _ob_bilinear(near_buf, nw, nh, u0, v0);
+      const float4 nr = _ob_bilinear(near_buf, nw, nh,
+                                     u0 - sdx * 0.5f, v0 - sdy * 0.5f);
+      const float4 nb = _ob_bilinear(near_buf, nw, nh,
+                                     u0 + sdx * 0.5f, v0 + sdy * 0.5f);
+      const float4 wc = _ob_bilinear(wide_buf, ww, wh, u1, v1);
+      const float4 wr = _ob_bilinear(wide_buf, ww, wh,
+                                     u1 - sdx * 0.25f, v1 - sdy * 0.25f);
+      const float4 wb = _ob_bilinear(wide_buf, ww, wh,
+                                     u1 + sdx * 0.25f, v1 + sdy * 0.25f);
+      halo = (float3)(near_weight * nr.x + wide_weight * wr.x,
+                      near_weight * nc.y + wide_weight * wc.y,
+                      near_weight * nb.z + wide_weight * wb.z);
+    }
+    else
+    {
+      const float3 n = _ob_bilinear(near_buf, nw, nh, u0, v0).xyz;
+      const float3 w = _ob_bilinear(wide_buf, ww, wh, u1, v1).xyz;
+      halo = near_weight * n + wide_weight * w;
+    }
   }
   else
   {
@@ -443,9 +682,41 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
     }
   }
 
+  float3 trail = (float3)(0.0f);
+  if(do_trail)
+  {
+    const float tu = ((float)xi + 0.5f) * trail_inv - 0.5f;
+    const float tv = ((float)yj + 0.5f) * trail_inv - 0.5f;
+    if(split_mode)
+    {
+      const float tx = sdx * trail_inv;
+      const float ty = sdy * trail_inv;
+      const float4 tc = _ob_bilinear(trail_buf, tww, tth, tu, tv);
+      const float4 tr = _ob_bilinear(trail_buf, tww, tth, tu - tx, tv - ty);
+      const float4 tb = _ob_bilinear(trail_buf, tww, tth, tu + tx, tv + ty);
+      trail = (float3)(tr.x, tc.y, tb.z);
+    }
+    else
+    {
+      trail = _ob_bilinear(trail_buf, tww, tth, tu, tv).xyz;
+    }
+    if(colorize)
+    {
+      const float yt = dot(trail, lum);
+      trail = fmax((yt + saturation * (trail - yt)) * tint_rgb, (float3)(0.0f));
+    }
+    if(halation > 0.0f)
+    {
+      const float yt = dot(trail, lum);
+      const float hw = halation * yt * fmin(yt, 2.0f);
+      trail += hw * hal_rgb;
+    }
+  }
+
   float3 v = p.xyz - scatter * e + strength * halo
              + (do_stars ? star_strength * star : (float3)(0.0f))
-             + (do_flare ? flare_strength * ghost : (float3)(0.0f));
+             + (do_flare ? flare_strength * ghost : (float3)(0.0f))
+             + (do_trail ? trail_strength * trail : (float3)(0.0f));
   v = fmax(v, (float3)(0.0f));
 
   write_imagef(out, (int2)(i, j), (float4)(v, p.w));

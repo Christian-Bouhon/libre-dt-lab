@@ -33701,3 +33701,98 @@ msgstr ""
 #: ../src/iop/opticalbloom.c:97
 msgid "ghost chroma"
 msgstr ""
+
+#: ../src/iop/opticalbloom.c:72
+msgid "both ways"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:73
+msgid "one way"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:50
+msgid "light trail"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:105
+msgid "trail"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:106
+msgid "trail strength"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:107
+msgid "trail length"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:108
+msgid "trail width"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:109
+msgid "trail angle"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:2802
+msgid ""
+"shape of the trail\n"
+"both ways draws a symmetric streak, one way a motion trail"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:2814
+msgid "intensity of the trail added to the image"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:2820
+msgid "length of the trail, in % of the image diagonal"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:2826
+msgid "width of the trail, in % of the image diagonal"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:2832
+msgid "direction of the trail"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:1820
+msgid "not enough memory to generate the trail"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:78
+msgid "no split"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:80
+msgid "radial"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:117
+msgid "color split"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:118
+msgid "split amount"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:119
+msgid "split angle"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:2820
+msgid ""
+"spatial separation of the red and blue glow\n"
+"radial moves red outward and blue inward from the center,\n"
+"direction separates them along an angle"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:2828
+msgid ""
+"separation between the red and blue glow,\n"
+"in % of the image diagonal"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:2835
+msgid "direction of the red and blue separation"
+msgstr ""
