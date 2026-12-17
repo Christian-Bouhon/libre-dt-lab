@@ -1043,6 +1043,7 @@ G_STATIC_ASSERT(OPTICALBLOOM_CACHED_SOURCES == OPTICALBLOOM_FLARE_MAX_SOURCES);
 #define OPTICALBLOOM_FLARE_WIN_MIN 4.0f
 #define OPTICALBLOOM_FLARE_WIN_MAX 24.0f
 #define OPTICALBLOOM_FLARE_SOURCE_WIN 6.0f
+#define OPTICALBLOOM_FLARE_LOCAL_RADIUS 2
 #define OPTICALBLOOM_FLARE_MIN_RADIUS 24.0f
 #define OPTICALBLOOM_FLARE_MAX_PIXELS 6000000u
 
@@ -1156,16 +1157,20 @@ static int _flare_find_sources(const float *const smap,
 
     const int bx = (int)(best % width);
     const int by = (int)(best / width);
+    // refine on a small disk around the peak: the source, and its ghost,
+    // stay anchored to the brightest point instead of sliding toward
+    // secondary lights inside the suppression window
+    const int LR = OPTICALBLOOM_FLARE_LOCAL_RADIUS;
     float sw = 0.0f, sx = 0.0f, sy = 0.0f;
     float ec[3] = { 0.0f, 0.0f, 0.0f };
     int npx = 0;
 
-    for(int j = MAX(by - R, 0); j <= MIN(by + R, height - 1); j++)
-      for(int i = MAX(bx - R, 0); i <= MIN(bx + R, width - 1); i++)
+    for(int j = MAX(by - LR, 0); j <= MIN(by + LR, height - 1); j++)
+      for(int i = MAX(bx - LR, 0); i <= MIN(bx + LR, width - 1); i++)
       {
-        if((i - bx) * (i - bx) + (j - by) * (j - by) > R * R) continue;
+        if((i - bx) * (i - bx) + (j - by) * (j - by) > LR * LR) continue;
         const size_t k = (size_t)j * width + i;
-        const float e = y[k] - threshold;   // only the energy above the threshold
+        const float e = y[k] - threshold;
         if(e > 0.0f)
         {
           sw += e;
@@ -1174,14 +1179,29 @@ static int _flare_find_sources(const float *const smap,
           npx++;
           for(int c = 0; c < 3; c++) ec[c] += smap[4 * k + c];
         }
-        y[k] = 0.0f;                    // suppress this neighbourhood
       }
 
-    if(sw <= 0.0f || npx == 0) continue;
+    // suppress the wider neighbourhood so closer lights are ignored
+    for(int j = MAX(by - R, 0); j <= MIN(by + R, height - 1); j++)
+      for(int i = MAX(bx - R, 0); i <= MIN(bx + R, width - 1); i++)
+      {
+        if((i - bx) * (i - bx) + (j - by) * (j - by) > R * R) continue;
+        y[(size_t)j * width + i] = 0.0f;
+      }
 
-    src[count].x = sx / sw;
-    src[count].y = sy / sw;
-    for(int c = 0; c < 3; c++) src[count].color[c] = ec[c] / (float)npx;
+    if(sw > 0.0f && npx > 0)
+    {
+      src[count].x = sx / sw;
+      src[count].y = sy / sw;
+      for(int c = 0; c < 3; c++) src[count].color[c] = ec[c] / (float)npx;
+    }
+    else
+    {
+      // peak exactly at the threshold or no luma excess in the local disk
+      src[count].x = (float)bx;
+      src[count].y = (float)by;
+      for(int c = 0; c < 3; c++) src[count].color[c] = smap[4 * best + c];
+    }
     count++;
   }
 
@@ -1220,6 +1240,69 @@ static inline void _flare_ghost(const _flare_draw_t *const src,
   ghost->gy = cy + k * (ox * sin_axis + oy * cos_axis);
   ghost->r = fmaxf(radius * (1.0f + 0.35f * (float)g), 2.0f);
   ghost->peak = 0.2f / (1.0f + 0.5f * (float)g);
+}
+
+typedef struct _flare_circle_t
+{
+  float x, y;
+  float r;
+} _flare_circle_t;
+
+/* drop the weaker sources whose ghost disks would overlap a stronger one.
+   draw[] arrives ordered from brightest to faintest, so keeping the first
+   source of each overlapping group keeps the strongest. the source cache
+   stays unfiltered so a source masked by a large ghost reappears when the
+   ghost is made smaller. */
+static int _flare_filter_sources(const dt_iop_opticalbloom_params_t *const p,
+                                 _flare_draw_t *const draw,
+                                 const int ns,
+                                 const float cx,
+                                 const float cy,
+                                 const float radius)
+{
+  const int n = CLAMP(p->flare_ghosts, 1, OPTICALBLOOM_FLARE_MAX_GHOSTS);
+  const float ca = 0.08f * CLAMPF(p->flare_tint, -1.0f, 1.0f);
+  const float soft = 0.04f + 0.4f * CLAMPF(p->flare_softness, 0.0f, 1.0f);
+  const float axis = p->flare_angle * M_PI_F / 180.0f;
+  const float cos_axis = cosf(axis);
+  const float sin_axis = sinf(axis);
+  _flare_circle_t kept[OPTICALBLOOM_CACHED_SOURCES * OPTICALBLOOM_FLARE_MAX_GHOSTS];
+  int nkept = 0;
+  int out = 0;
+
+  for(int s = 0; s < ns; s++)
+  {
+    _flare_circle_t cand[OPTICALBLOOM_FLARE_MAX_GHOSTS];
+    for(int g = 0; g < n; g++)
+    {
+      _flare_ghost_t ghost;
+      _flare_ghost(&draw[s], g, cx, cy, radius,
+                   p->flare_distance, p->flare_spread,
+                   cos_axis, sin_axis, &ghost);
+      cand[g].x = ghost.gx;
+      cand[g].y = ghost.gy;
+      cand[g].r = ghost.r * (1.0f + fabsf(ca)) * (1.0f + soft) + 1.0f;
+    }
+
+    gboolean overlap = FALSE;
+    for(int g = 0; g < n && !overlap; g++)
+      for(int k = 0; k < nkept; k++)
+      {
+        const float dx = cand[g].x - kept[k].x;
+        const float dy = cand[g].y - kept[k].y;
+        const float rr = cand[g].r + kept[k].r;
+        if(dx * dx + dy * dy < rr * rr)
+        {
+          overlap = TRUE;
+          break;
+        }
+      }
+    if(overlap) continue;
+
+    for(int g = 0; g < n; g++) kept[nkept++] = cand[g];
+    draw[out++] = draw[s];
+  }
+  return out;
 }
 
 /* draw sources whose positions are already in flare-buffer pixels */
@@ -1622,6 +1705,7 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
   // the preview pipe publishes the global map; only screen canvas pipes
   // (full / preview2) are allowed to read it back
   const gboolean gui = self->dev->gui_attached && g;
+  const int safe_ns = CLAMP(ns, 0, OPTICALBLOOM_CACHED_SOURCES);
   float img_w, img_h;
   _image_size(piece, roi, &img_w, &img_h);
 
@@ -1632,11 +1716,12 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
     const dt_hash_t source_hash =
       _flare_source_hash(self, piece->pipe, p, lum, grey);
     dt_print(DT_DEBUG_PIPE,
-             "[opticalbloom] cached %d flare sources from the preview pipe\n", ns);
+             "[opticalbloom] cached %d flare sources from the preview pipe\n",
+             safe_ns);
     dt_iop_gui_enter_critical_section(self);
     const gboolean cache_changed = (g->flare_hash != source_hash);
-    g->flare_ns = ns;
-    for(int s = 0; s < ns; s++)
+    g->flare_ns = safe_ns;
+    for(int s = 0; s < safe_ns; s++)
     {
       g->flare_src[s].x =
         CLAMPF((roi->x + (src[s].x + 0.5f) * (float)cell) / img_w,
@@ -1661,7 +1746,7 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
     dt_iop_gui_enter_critical_section(self);
     if(g->flare_hash == h && g->flare_ns >= 0)
     {
-      cached_ns = g->flare_ns;
+      cached_ns = CLAMP(g->flare_ns, 0, OPTICALBLOOM_CACHED_SOURCES);
       for(int s = 0; s < cached_ns; s++) cached[s] = g->flare_src[s];
     }
     dt_iop_gui_leave_critical_section(self);
@@ -1682,15 +1767,15 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
   }
 
   dt_print(DT_DEBUG_PIPE,
-           "[opticalbloom] using %d local flare sources\n", ns);
+           "[opticalbloom] using %d local flare sources\n", safe_ns);
   const float cell_f = (float)cell / (float)ds;
-  for(int s = 0; s < ns; s++)
+  for(int s = 0; s < safe_ns; s++)
   {
     draw[s].x = (src[s].x + 0.5f) * cell_f - 0.5f;
     draw[s].y = (src[s].y + 0.5f) * cell_f - 0.5f;
     for(int c = 0; c < 3; c++) draw[s].color[c] = src[s].color[c];
   }
-  return ns;
+  return safe_ns;
 }
 
 void process(dt_iop_module_t *self,
@@ -1854,13 +1939,15 @@ void process(dt_iop_module_t *self,
     }
 
     _flare_draw_t draw[OPTICALBLOOM_CACHED_SOURCES];
-    const int draw_ns = _flare_prepare_draw(self, piece, p, roi_in,
-                                            flare_src, flare_ns,
-                                            flare_cell, flare_ds,
-                                            lum, grey, draw);
+    const int draw_ns_raw = _flare_prepare_draw(self, piece, p, roi_in,
+                                                flare_src, flare_ns,
+                                                flare_cell, flare_ds,
+                                                lum, grey, draw);
+    const float flare_radius = flare_radius_px / (float)flare_ds;
+    const int draw_ns = _flare_filter_sources(p, draw, draw_ns_raw,
+                                              flare_cx, flare_cy, flare_radius);
     _flare_draw_sources(draw, draw_ns, flare, flare_w, flare_h,
-                        flare_cx, flare_cy,
-                        flare_radius_px / (float)flare_ds,
+                        flare_cx, flare_cy, flare_radius,
                         p->flare_distance, p->flare_spread,
                         p->flare_angle * M_PI_F / 180.0f,
                         p->flare_ring, p->flare_softness, p->flare_ghosts,
@@ -2476,8 +2563,11 @@ int process_cl(dt_iop_module_t *self,
     if(ns < 0) { err = DT_OPENCL_SYSMEM_ALLOCATION; goto cleanup; }
 
     _flare_draw_t draw[OPTICALBLOOM_CACHED_SOURCES];
-    const int draw_ns = _flare_prepare_draw(self, piece, p, roi_in, src, ns,
-                                            flare_cell, flare_ds, lum, grey, draw);
+    const int draw_ns_raw = _flare_prepare_draw(self, piece, p, roi_in, src, ns,
+                                                flare_cell, flare_ds, lum, grey, draw);
+    const int draw_ns = _flare_filter_sources(p, draw, draw_ns_raw,
+                                              flare_cx, flare_cy,
+                                              flare_radius_px / (float)flare_ds);
 
     const int n = CLAMP(p->flare_ghosts, 1, OPTICALBLOOM_FLARE_MAX_GHOSTS);
     const float ca = 0.08f * CLAMPF(p->flare_tint, -1.0f, 1.0f);
@@ -2490,9 +2580,11 @@ int process_cl(dt_iop_module_t *self,
     const float sin_axis = sinf(axis);
     const float fradius = flare_radius_px / (float)flare_ds;
 
+    const size_t flare_pixels = (size_t)flare_w * (size_t)flare_h;
+    const cl_ulong flare_pixels_arg = (cl_ulong)flare_pixels;
     err = dt_opencl_enqueue_kernel_1d_args(devid, gd->kernel_clear,
-            (size_t)flare_w * flare_h,
-            CLARG(dev_flare), CLARGINT(flare_w * flare_h));
+            flare_pixels,
+            CLARG(dev_flare), CLARG(flare_pixels_arg));
     if(err != CL_SUCCESS) goto cleanup;
 
     for(int s = 0; s < draw_ns; s++)
@@ -2543,9 +2635,11 @@ int process_cl(dt_iop_module_t *self,
     const float angle_step = M_PI_F / (float)axes;
     const float weight = 1.0f / (float)axes;
 
+    const size_t star_pixels = (size_t)pw1 * (size_t)ph1;
+    const cl_ulong star_pixels_arg = (cl_ulong)star_pixels;
     err = dt_opencl_enqueue_kernel_1d_args(devid, gd->kernel_clear,
-            (size_t)pw1 * ph1,
-            CLARG(dev_stars), CLARGINT(pw1 * ph1));
+            star_pixels,
+            CLARG(dev_stars), CLARG(star_pixels_arg));
     if(err != CL_SUCCESS) goto cleanup;
 
     for(int ax = 0; ax < axes; ax++)

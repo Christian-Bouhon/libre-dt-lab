@@ -764,11 +764,11 @@ __kernel void opticalbloom_pointwise(__read_only image2d_t in,
   write_imagef(out, (int2)(i, j), o);
 }
 
-__kernel void opticalbloom_clear(__global float *buf, const int n)
+__kernel void opticalbloom_clear(__global float *buf, const ulong n)
 {
-  const int k = get_global_id(0);
+  const size_t k = get_global_id(0);
   if(k >= n) return;
-  const size_t o = (size_t)k * 4;
+  const size_t o = k * 4;
   buf[o] = 0.0f;
   buf[o + 1] = 0.0f;
   buf[o + 2] = 0.0f;
