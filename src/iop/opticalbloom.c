@@ -152,6 +152,32 @@ typedef struct dt_iop_opticalbloom_params_v1_t
   float flare_saturation;
 } dt_iop_opticalbloom_params_v1_t;
 
+/* fill the params from the introspection defaults so that $DEFAULT stays the
+   only place where a default value is written */
+static void _load_defaults(dt_introspection_field_t *field,
+                           dt_iop_opticalbloom_params_t *p)
+{
+  memset(p, 0, sizeof(*p));
+  for(; field->header.type != DT_INTROSPECTION_TYPE_NONE; field++)
+  {
+    uint8_t *const dst = (uint8_t *)p + field->header.offset;
+    switch(field->header.type)
+    {
+      case DT_INTROSPECTION_TYPE_FLOAT:
+        *(float *)dst = field->Float.Default;
+        break;
+      case DT_INTROSPECTION_TYPE_INT:
+        *(int *)dst = field->Int.Default;
+        break;
+      case DT_INTROSPECTION_TYPE_ENUM:
+        *(int *)dst = field->Enum.Default;
+        break;
+      default:
+        break;
+    }
+  }
+}
+
 int legacy_params(dt_iop_module_t *self,
                   const void *const old_params,
                   const int old_version,
@@ -161,9 +187,11 @@ int legacy_params(dt_iop_module_t *self,
 {
   if(old_version == 1)
   {
+    if(!self || !self->so || !self->so->get_introspection_linear) return 1;
     const dt_iop_opticalbloom_params_v1_t *const old = old_params;
     dt_iop_opticalbloom_params_t *const n = calloc(1, sizeof(*n));
     if(!n) return 1;
+    _load_defaults(self->so->get_introspection_linear(), n);
 
     n->threshold = old->threshold;
     n->knee = old->knee;
@@ -192,14 +220,6 @@ int legacy_params(dt_iop_module_t *self,
     n->flare_aperture = old->flare_aperture;
     n->flare_tint = old->flare_tint;
     n->flare_saturation = old->flare_saturation;
-    n->trail_mode = DT_OPTICALBLOOM_TRAIL_BOTH;
-    n->trail_strength = 0.5f;
-    n->trail_length = 8.0f;
-    n->trail_width = 1.0f;
-    n->trail_angle = 0.0f;
-    n->split_mode = DT_OPTICALBLOOM_SPLIT_OFF;
-    n->split = 0.5f;
-    n->split_angle = 0.0f;
 
     *new_params = n;
     *new_params_size = sizeof(*n);
@@ -335,58 +355,24 @@ void cleanup(dt_iop_module_t *self)
   dt_iop_default_cleanup(self);
 }
 
-static void _preset_defaults(dt_iop_opticalbloom_params_t *p)
+static void _preset_defaults(dt_iop_module_so_t *self,
+                             dt_iop_opticalbloom_params_t *p)
 {
-  memset(p, 0, sizeof(*p));
-  p->threshold = 2.0f;
-  p->knee = 1.0f;
-  p->radius = 2.0f;
-  p->balance = 0.5f;
-  p->anisotropy = 0.0f;
-  p->angle = 0.0f;
-  p->strength = 0.5f;
-  p->scatter = 0.0f;
-  p->tint = 0.0f;
-  p->saturation = 1.0f;
-  p->halation = 0.0f;
-  p->effect = DT_OPTICALBLOOM_EFFECT_NONE;
-  p->stars = DT_OPTICALBLOOM_STARS_4;
-  p->star_strength = 0.25f;
-  p->star_length = 3.0f;
-  p->star_angle = 0.0f;
-  p->flare_strength = 0.05f;
-  p->flare_ghosts = 2;
-  p->flare_ring = 0.5f;
-  p->flare_distance = 0.5f;
-  p->flare_size = 2.0f;
-  p->flare_softness = 0.8f;
-  p->flare_spread = 1.3f;
-  p->flare_angle = 0.0f;
-  p->flare_aperture = DT_OPTICALBLOOM_APERTURE_7;
-  p->flare_tint = 0.4f;
-  p->flare_saturation = 1.0f;
-  p->trail_mode = DT_OPTICALBLOOM_TRAIL_BOTH;
-  p->trail_strength = 0.5f;
-  p->trail_length = 8.0f;
-  p->trail_width = 1.0f;
-  p->trail_angle = 0.0f;
-  p->split_mode = DT_OPTICALBLOOM_SPLIT_OFF;
-  p->split = 0.5f;
-  p->split_angle = 0.0f;
+  _load_defaults(self->get_introspection_linear(), p);
 }
 
 void init_presets(dt_iop_module_so_t *self)
 {
   dt_iop_opticalbloom_params_t p;
 
-  _preset_defaults(&p);
+  _preset_defaults(self, &p);
   p.knee = 1.5f;
   p.radius = 1.5f;
   p.strength = 0.35f;
   dt_gui_presets_add_generic(_("subtle glow"), self->op, self->version(),
                              &p, sizeof(p), TRUE, DEVELOP_BLEND_CS_RGB_SCENE);
 
-  _preset_defaults(&p);
+  _preset_defaults(self, &p);
   p.threshold = 1.0f;
   p.radius = 1.0f;
   p.balance = 0.7f;
@@ -398,7 +384,7 @@ void init_presets(dt_iop_module_so_t *self)
   dt_gui_presets_add_generic(_("warm halation"), self->op, self->version(),
                              &p, sizeof(p), TRUE, DEVELOP_BLEND_CS_RGB_SCENE);
 
-  _preset_defaults(&p);
+  _preset_defaults(self, &p);
   p.radius = 1.5f;
   p.balance = 0.8f;
   p.anisotropy = 0.8f;
@@ -408,7 +394,7 @@ void init_presets(dt_iop_module_so_t *self)
   dt_gui_presets_add_generic(_("anamorphic streak"), self->op, self->version(),
                              &p, sizeof(p), TRUE, DEVELOP_BLEND_CS_RGB_SCENE);
 
-  _preset_defaults(&p);
+  _preset_defaults(self, &p);
   p.threshold = 1.0f;
   p.radius = 1.0f;
   p.strength = 0.3f;
@@ -562,23 +548,14 @@ static void _downsample_2x2(const float *const in,
   }
 }
 
-static gboolean _blur_4c(float *const buf,
-                         const int width,
-                         const int height,
-                         const float sigma)
+static void _blur_4c(float *const buf,
+                     const int width,
+                     const int height,
+                     const float sigma)
 {
-  if(sigma < 0.1f) return TRUE;
-
-  const dt_aligned_pixel_t max = { 1.0e9f, 1.0e9f, 1.0e9f, 1.0e9f };
-  const dt_aligned_pixel_t min = { 0.0f, 0.0f, 0.0f, 0.0f };
-
-  dt_gaussian_t *g = dt_gaussian_init(width, height, 4, max, min, sigma,
-                                      DT_IOP_GAUSSIAN_ZERO);
-  if(!g) return FALSE;
-
-  dt_gaussian_blur_4c(g, buf, buf);
-  dt_gaussian_free(g);
-  return TRUE;
+  if(sigma < 0.1f) return;
+  // same helper as the OpenCL path, so both clamp identically
+  dt_gaussian_mean_blur(buf, width, height, 4, sigma);
 }
 
 static inline void _sample_bilinear_4c(const float *const buf,
@@ -703,62 +680,6 @@ static gboolean _convolve_1d_4c(const float *const in,
 
 /* symmetric diffraction spikes: one convolution per unique axis, each axis
    normalized so that the total star energy matches the extracted highlights */
-static gboolean _stars_generate(const float *const src,
-                                float *const stars,
-                                const int width,
-                                const int height,
-                                const int branches,
-                                const float angle_deg,
-                                const float length_px)
-{
-  const int axes = branches / 2;
-  if(axes <= 0 || length_px < 1.0f) return TRUE;
-
-  const int radius = (int)ceilf(length_px);
-  const int taps = 2 * radius + 1;
-  const float tau = fmaxf(1.0f, length_px / 3.0f);
-
-  float *const kernel = dt_alloc_align_float((size_t)taps);
-  if(!kernel) return FALSE;
-
-  float sum = 0.0f;
-  for(int t = -radius; t <= radius; t++)
-  {
-    const float v = expf(-fabsf((float)t) / tau);
-    kernel[t + radius] = v;
-    sum += v;
-  }
-  for(int t = 0; t < taps; t++) kernel[t] /= sum;
-
-  float *const tmp = dt_alloc_align_float((size_t)width * height * 4);
-  if(!tmp)
-  {
-    dt_free_align(kernel);
-    return FALSE;
-  }
-
-  memset(stars, 0, (size_t)width * height * 4 * sizeof(float));
-
-  const float theta0 = angle_deg * M_PI_F / 180.0f;
-  const float angle_step = M_PI_F / (float)axes;
-  const float weight = 1.0f / (float)axes;
-
-  for(int a = 0; a < axes; a++)
-  {
-    const float theta = theta0 + (float)a * angle_step;
-    _convolve_1d_4c_kernel(src, tmp, width, height, kernel, taps, 1.0f,
-                           cosf(theta), sinf(theta));
-
-    DT_OMP_FOR()
-    for(size_t k = 0; k < (size_t)width * height * 4; k++)
-      stars[k] += weight * tmp[k];
-  }
-
-  dt_free_align(tmp);
-  dt_free_align(kernel);
-  return TRUE;
-}
-
 static gboolean _blur_anisotropic_4c(float *const buf,
                                      const int width,
                                      const int height,
@@ -964,6 +885,85 @@ static gboolean _trail_run(float *const buf,
   return TRUE;
 }
 
+/* symmetric diffraction spikes: an exponential about each source along every
+   unique axis. this is the same recursive two-sided scan as the light trail,
+   with no perpendicular width, on the quarter-resolution wide buffer. the
+   rotated buffer is resampled back for each axis and accumulated with 1/axes
+   so the total star energy matches the extracted highlights */
+static gboolean _stars_generate(const float *const src,
+                                float *const stars,
+                                const int width,
+                                const int height,
+                                const int branches,
+                                const float angle_deg,
+                                const float length_px)
+{
+  const int axes = branches / 2;
+  if(axes <= 0 || length_px < 1.0f) return TRUE;
+
+  const float tau = fmaxf(1.0f, length_px / 3.0f);
+  const float a = expf(-1.0f / tau);
+  const float theta0 = angle_deg * M_PI_F / 180.0f;
+  const float angle_step = M_PI_F / (float)axes;
+  const float weight = 1.0f / (float)axes;
+
+  int max_rw = 0;
+  int max_rh = 0;
+  for(int ax = 0; ax < axes; ax++)
+  {
+    const float theta = theta0 + (float)ax * angle_step;
+    const float c = fabsf(cosf(theta));
+    const float s = fabsf(sinf(theta));
+    max_rw = MAX(max_rw, (int)ceilf((float)width * c + (float)height * s) + 2);
+    max_rh = MAX(max_rh, (int)ceilf((float)width * s + (float)height * c) + 2);
+  }
+
+  float *const rot = dt_alloc_align_float((size_t)max_rw * max_rh * 4);
+  float *const back = dt_alloc_align_float((size_t)max_rw * max_rh * 4);
+  float *const tmp = dt_alloc_align_float((size_t)width * height * 4);
+  if(!rot || !back || !tmp)
+  {
+    dt_free_align(rot);
+    dt_free_align(back);
+    dt_free_align(tmp);
+    return FALSE;
+  }
+
+  memset(stars, 0, (size_t)width * height * 4 * sizeof(float));
+
+  for(int ax = 0; ax < axes; ax++)
+  {
+    const float theta = theta0 + (float)ax * angle_step;
+    const float c = cosf(theta);
+    const float s = sinf(theta);
+    const int rw = (int)ceilf((float)width * fabsf(c)
+                              + (float)height * fabsf(s)) + 2;
+    const int rh = (int)ceilf((float)width * fabsf(s)
+                              + (float)height * fabsf(c)) + 2;
+
+    // the trail rotation maps its rows to image direction (c, -s); negate s
+    // so the spike follows the same direction as the old convolution (c, s)
+    _trail_rotate(src, rot, width, height, rw, rh, c, -s);
+    if(!_trail_run(rot, back, rw, rh, a, TRUE))
+    {
+      dt_free_align(rot);
+      dt_free_align(back);
+      dt_free_align(tmp);
+      return FALSE;
+    }
+    _trail_unrotate(rot, tmp, width, height, rw, rh, c, -s);
+
+    DT_OMP_FOR()
+    for(size_t k = 0; k < (size_t)width * height * 4; k++)
+      stars[k] += weight * tmp[k];
+  }
+
+  dt_free_align(rot);
+  dt_free_align(back);
+  dt_free_align(tmp);
+  return TRUE;
+}
+
 /* lens ghosts.
    a ghost is the defocused image of a *point source* reflected between lens
    elements: a sharp-edged copy of the aperture shape (disk or polygon), placed
@@ -981,6 +981,7 @@ static gboolean _trail_run(float *const buf,
      a fraction of their radius */
 
 #define OPTICALBLOOM_FLARE_MAX_SOURCES 12
+G_STATIC_ASSERT(OPTICALBLOOM_CACHED_SOURCES == OPTICALBLOOM_FLARE_MAX_SOURCES);
 // must match the $MAX of flare_ghosts in the params
 #define OPTICALBLOOM_FLARE_MAX_GHOSTS 5
 #define OPTICALBLOOM_FLARE_WIN_MIN 4.0f
@@ -1286,6 +1287,21 @@ static void _saturate_4c(float *const buf, const size_t n,
   }
 }
 
+/* chroma and tint of a glow contribution: shared by the halo, the ghost
+   and the trail */
+static inline void _colorize_glow(float rgb[3],
+                                  const float lum[3],
+                                  const float saturation,
+                                  const float tint_rgb[3])
+{
+  const float y = lum[0] * rgb[0] + lum[1] * rgb[1] + lum[2] * rgb[2];
+  for(int c = 0; c < 3; c++)
+  {
+    const float h = (y + saturation * (rgb[c] - y)) * tint_rgb[c];
+    rgb[c] = h < 0.0f ? 0.0f : h;
+  }
+}
+
 static void _process_pointwise(dt_dev_pixelpipe_iop_t *piece,
                                const void *const ivoid,
                                void *const ovoid,
@@ -1334,10 +1350,26 @@ static void _process_pointwise(dt_dev_pixelpipe_iop_t *piece,
   }
 }
 
-static inline float _diag_px(const dt_dev_pixelpipe_iop_t *piece)
+/* full image size of this module's input, in pixels at the roi scale.
+   piece->buf_in already contains upstream geometry (crop, rotation) and is
+   expressed at scale 1; roi->scale converts it to processing pixels.
+   piece->iwidth/iheight are the pipe input buffer and piece->iscale belongs
+   to that input, so neither is used here */
+static inline void _image_size(const dt_dev_pixelpipe_iop_t *piece,
+                               const dt_iop_roi_t *roi,
+                               float *w,
+                               float *h)
 {
-  return sqrtf((float)piece->iwidth * piece->iwidth
-               + (float)piece->iheight * piece->iheight);
+  *w = (float)piece->buf_in.width * roi->scale;
+  *h = (float)piece->buf_in.height * roi->scale;
+}
+
+static inline float _diag_px(const dt_dev_pixelpipe_iop_t *piece,
+                             const dt_iop_roi_t *roi)
+{
+  float w, h;
+  _image_size(piece, roi, &w, &h);
+  return sqrtf(w * w + h * h);
 }
 
 static inline float _aniso_ratio(const float anisotropy)
@@ -1345,18 +1377,29 @@ static inline float _aniso_ratio(const float anisotropy)
   return powf(16.0f, anisotropy);
 }
 
+static inline int _star_branches(const dt_iop_opticalbloom_stars_t stars)
+{
+  switch(stars)
+  {
+    case DT_OPTICALBLOOM_STARS_4: return 4;
+    case DT_OPTICALBLOOM_STARS_6: return 6;
+    case DT_OPTICALBLOOM_STARS_8: return 8;
+    default: return 0;
+  }
+}
+
 static float _radius_px(const dt_iop_opticalbloom_params_t *p,
                         const dt_dev_pixelpipe_iop_t *piece,
                         const dt_iop_roi_t *roi)
 {
-  return (p->radius / 100.0f) * _diag_px(piece) * roi->scale / piece->iscale;
+  return (p->radius / 100.0f) * _diag_px(piece, roi);
 }
 
 static float _star_length_px(const dt_iop_opticalbloom_params_t *p,
                              const dt_dev_pixelpipe_iop_t *piece,
                              const dt_iop_roi_t *roi)
 {
-  return (p->star_length / 100.0f) * _diag_px(piece) * roi->scale / piece->iscale;
+  return (p->star_length / 100.0f) * _diag_px(piece, roi);
 }
 
 /* shared by process() and tiling_callback() so that the declared overlap
@@ -1365,7 +1408,7 @@ static inline float _flare_radius_px(const dt_iop_opticalbloom_params_t *p,
                                      const dt_dev_pixelpipe_iop_t *piece,
                                      const dt_iop_roi_t *roi)
 {
-  return (p->flare_size / 100.0f) * _diag_px(piece) * roi->scale / piece->iscale;
+  return (p->flare_size / 100.0f) * _diag_px(piece, roi);
 }
 
 /* cell of the source map, in input pixels (even, at least 4): about 1/320 of
@@ -1374,7 +1417,8 @@ static inline float _flare_radius_px(const dt_iop_opticalbloom_params_t *p,
 static int _flare_source_cell(const dt_dev_pixelpipe_iop_t *piece,
                               const dt_iop_roi_t *roi)
 {
-  const float width = piece->iwidth * roi->scale / piece->iscale;
+  float width, height;
+  _image_size(piece, roi, &width, &height);
   return MAX(2 * (int)roundf(width / 640.0f), 4);
 }
 
@@ -1398,11 +1442,12 @@ static void _flare_geometry(const dt_dev_pixelpipe_iop_t *piece,
                             float *cx,
                             float *cy)
 {
-  const float scale = roi->scale / piece->iscale;
   const float off = 0.5f * (float)(ds - 1);
+  float width, height;
+  _image_size(piece, roi, &width, &height);
 
-  *cx = (0.5f * piece->iwidth * scale - roi->x - off) / (float)ds;
-  *cy = (0.5f * piece->iheight * scale - roi->y - off) / (float)ds;
+  *cx = (0.5f * width - roi->x - off) / (float)ds;
+  *cy = (0.5f * height - roi->y - off) / (float)ds;
 }
 
 /* the trail is computed on a small work buffer whose long edge is about
@@ -1413,13 +1458,37 @@ static void _flare_geometry(const dt_dev_pixelpipe_iop_t *piece,
 static int _trail_factor(const dt_dev_pixelpipe_iop_t *piece,
                          const dt_iop_roi_t *roi)
 {
-  const float w = (float)piece->iwidth * roi->scale / piece->iscale;
-  const float h = (float)piece->iheight * roi->scale / piece->iscale;
+  float w, h;
+  _image_size(piece, roi, &w, &h);
   return MAX(1, (int)ceilf(fmaxf(w, h) / OPTICALBLOOM_TRAIL_WORK_SIZE));
 }
 
-/* lights outside the visible crop still throw their trail into it: request a
-   margin of three decay lengths and three widths around the output */
+/* extent in pixels at the roi scale needed around the output for the glow
+   blur and the diffraction stars; shared by tiling_callback() and
+   modify_roi_in() so the two margins cannot drift */
+static float _spread_support_px(const dt_iop_opticalbloom_params_t *p,
+                                const dt_dev_pixelpipe_iop_t *piece,
+                                const dt_iop_roi_t *roi)
+{
+  float halo_support = 0.0f;
+  if(p->strength > 0.0f)
+  {
+    const float radius_px = _radius_px(p, piece, roi);
+    const float ratio = _aniso_ratio(p->anisotropy);
+    halo_support = fmaxf(5.0f, 3.0f * sqrtf(ratio)) * radius_px;
+  }
+  float star_support = 0.0f;
+  const float star_px = _star_length_px(p, piece, roi);
+  if(p->effect == DT_OPTICALBLOOM_EFFECT_STARS
+     && _star_branches(p->stars) > 0
+     && p->star_strength > 0.0f
+     && star_px >= 4.0f)
+    star_support = 4.0f * ceilf(star_px * 0.25f);
+  return fmaxf(halo_support, star_support);
+}
+
+/* lights outside the visible crop still diffuse into it: request the spread
+   support, the trail length and the split offset around the output */
 void modify_roi_in(dt_iop_module_t *self,
                    dt_dev_pixelpipe_iop_t *piece,
                    const dt_iop_roi_t *const roi_out,
@@ -1428,28 +1497,30 @@ void modify_roi_in(dt_iop_module_t *self,
   *roi_in = *roi_out;
   const dt_iop_opticalbloom_data_t *const d = piece->data;
   if(!d) return;
+  const dt_iop_opticalbloom_params_t *const p = &d->params;
 
-  const float scale = roi_out->scale / piece->iscale;
-  const float diag = _diag_px(piece) * scale;
-  const gboolean trail_on = d->params.effect == DT_OPTICALBLOOM_EFFECT_TRAIL
-                         && d->params.trail_strength > 0.0f;
-  float pad_f = 0.0f;
+  const float diag = _diag_px(piece, roi_out);
+  float pad_f = _spread_support_px(p, piece, roi_out);
+  const gboolean trail_on = p->effect == DT_OPTICALBLOOM_EFFECT_TRAIL
+                         && p->trail_strength > 0.0f;
   if(trail_on)
   {
-    const float tau = (d->params.trail_length / 100.0f) * diag;
-    const float sigma = (d->params.trail_width / 100.0f) * diag;
-    pad_f += 3.0f * tau + 3.0f * sigma + 2.0f;
+    const float tau = (p->trail_length / 100.0f) * diag;
+    const float sigma = (p->trail_width / 100.0f) * diag;
+    pad_f = fmaxf(pad_f, 3.0f * tau + 3.0f * sigma);
   }
-  const gboolean split_on = d->params.split_mode != DT_OPTICALBLOOM_SPLIT_OFF
-                         && d->params.split > 1e-6f
-                         && (d->params.strength > 0.0f || trail_on);
+  const gboolean split_on = p->split_mode != DT_OPTICALBLOOM_SPLIT_OFF
+                         && p->split > 1e-6f
+                         && (p->strength > 0.0f || trail_on);
   if(split_on)
-    pad_f += (d->params.split / 100.0f) * diag + 2.0f;
-  const int pad = (int)ceilf(pad_f);
-  if(pad <= 0) return;
+    pad_f += (p->split / 100.0f) * diag;
+  if(pad_f <= 0.0f) return;
 
-  const int img_w = (int)roundf((float)piece->iwidth * scale);
-  const int img_h = (int)roundf((float)piece->iheight * scale);
+  const int pad = (int)ceilf(pad_f) + 8;
+  float img_wf, img_hf;
+  _image_size(piece, roi_out, &img_wf, &img_hf);
+  const int img_w = (int)roundf(img_wf);
+  const int img_h = (int)roundf(img_hf);
   const int x0 = MAX(roi_out->x - pad, 0);
   const int y0 = MAX(roi_out->y - pad, 0);
   const int x1 = MAX(MIN(roi_out->x + roi_out->width + pad, img_w),
@@ -1496,6 +1567,8 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
   // the preview pipe publishes the global map; only screen canvas pipes
   // (full / preview2) are allowed to read it back
   const gboolean gui = self->dev->gui_attached && g;
+  float img_w, img_h;
+  _image_size(piece, roi, &img_w, &img_h);
 
   if(gui && dt_pipe_is_preview(piece->pipe)
      && roi->x == 0 && roi->y == 0)
@@ -1511,10 +1584,10 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
     for(int s = 0; s < ns; s++)
     {
       g->flare_src[s].x =
-        CLAMPF((roi->x + (src[s].x + 0.5f) * (float)cell) / (float)roi->width,
+        CLAMPF((roi->x + (src[s].x + 0.5f) * (float)cell) / img_w,
                0.0f, 1.0f);
       g->flare_src[s].y =
-        CLAMPF((roi->y + (src[s].y + 0.5f) * (float)cell) / (float)roi->height,
+        CLAMPF((roi->y + (src[s].y + 0.5f) * (float)cell) / img_h,
                0.0f, 1.0f);
       for(int c = 0; c < 3; c++)
         g->flare_src[s].color[c] = src[s].color[c];
@@ -1542,8 +1615,6 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
     {
       dt_print(DT_DEBUG_PIPE,
                "[opticalbloom] using %d cached flare sources\n", cached_ns);
-      const float img_w = piece->iwidth * roi->scale / piece->iscale;
-      const float img_h = piece->iheight * roi->scale / piece->iscale;
       const float off = 0.5f * (float)(ds - 1);
       for(int s = 0; s < cached_ns; s++)
       {
@@ -1565,17 +1636,6 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
     for(int c = 0; c < 3; c++) draw[s].color[c] = src[s].color[c];
   }
   return ns;
-}
-
-static inline int _star_branches(const dt_iop_opticalbloom_stars_t stars)
-{
-  switch(stars)
-  {
-    case DT_OPTICALBLOOM_STARS_4: return 4;
-    case DT_OPTICALBLOOM_STARS_6: return 6;
-    case DT_OPTICALBLOOM_STARS_8: return 8;
-    default: return 0;
-  }
 }
 
 void process(dt_iop_module_t *self,
@@ -1603,7 +1663,8 @@ void process(dt_iop_module_t *self,
   const float star_length_px = _star_length_px(p, piece, roi_in);
   // the stars are convolved on the quarter-resolution wide buffer
   const float star_length_q = star_length_px * 0.25f;
-  const gboolean do_stars = stars_effect && p->star_strength > 0.0f
+  const gboolean do_stars = stars_effect && branches > 0
+                         && p->star_strength > 0.0f
                          && star_length_q >= 1.0f;
   const gboolean do_flare = flare_effect && p->flare_strength > 0.0f;
   const gboolean do_trail = p->effect == DT_OPTICALBLOOM_EFFECT_TRAIL
@@ -1771,8 +1832,9 @@ void process(dt_iop_module_t *self,
     }
     else
     {
-      near_ok = _blur_4c(near, pw0, ph0, radius_px * 0.125f);
-      wide_ok = _blur_4c(wide, pw1, ph1, radius_px * 0.25f);
+      near_ok = wide_ok = TRUE;
+      _blur_4c(near, pw0, ph0, radius_px * 0.125f);
+      _blur_4c(wide, pw1, ph1, radius_px * 0.25f);
     }
 
     if(!near_ok || !wide_ok)
@@ -1801,7 +1863,7 @@ void process(dt_iop_module_t *self,
     trail_factor = _trail_factor(piece, roi_in);
     trail_w = (roi_in->width + trail_factor - 1) / trail_factor;
     trail_h = (roi_in->height + trail_factor - 1) / trail_factor;
-    const float diag_px = _diag_px(piece) * roi_in->scale / piece->iscale;
+    const float diag_px = _diag_px(piece, roi_in);
     const float tau = (p->trail_length / 100.0f) * diag_px / (float)trail_factor;
     const float sigma = (p->trail_width / 100.0f) * diag_px / (float)trail_factor;
     const float theta = p->trail_angle * M_PI_F / 180.0f;
@@ -1880,18 +1942,17 @@ void process(dt_iop_module_t *self,
 
   const gboolean do_split = p->split_mode != DT_OPTICALBLOOM_SPLIT_OFF
                          && p->split > 1e-6f && (do_halo || do_trail);
-  const float split_scale = roi_in->scale / piece->iscale;
-  const float split_diag = _diag_px(piece) * split_scale;
+  const float split_diag = _diag_px(piece, roi_in);
   const float split_px = (p->split / 100.0f) * split_diag;
   const float split_theta = p->split_angle * M_PI_F / 180.0f;
   const float split_dx = p->split_mode == DT_OPTICALBLOOM_SPLIT_DIRECTION
                        ? split_px * cosf(split_theta) : 0.0f;
   const float split_dy = p->split_mode == DT_OPTICALBLOOM_SPLIT_DIRECTION
                        ? split_px * sinf(split_theta) : 0.0f;
-  const float split_cx = 0.5f * (float)piece->iwidth * split_scale
-                       - (float)roi_in->x;
-  const float split_cy = 0.5f * (float)piece->iheight * split_scale
-                       - (float)roi_in->y;
+  float split_img_w, split_img_h;
+  _image_size(piece, roi_in, &split_img_w, &split_img_h);
+  const float split_cx = 0.5f * split_img_w - (float)roi_in->x;
+  const float split_cy = 0.5f * split_img_h - (float)roi_in->y;
 
   DT_OMP_FOR()
   for(int j = 0; j < roi_out->height; j++)
@@ -1911,7 +1972,7 @@ void process(dt_iop_module_t *self,
     for(int i = 0; i < roi_out->width; i++)
     {
       const float x_rel = (float)(i + ox);
-      // 2x2 and 4x4 averages are centered at full-res index 1.0 and 2.0,
+      // 2x2 and 4x4 averages are centered at full-res index 0.5 and 1.5,
       // hence the different half-pixel offsets in the two sampling grids
       const float u0 = (x_rel - 0.5f) * 0.5f;
       const float u1 = (x_rel - 1.5f) * 0.25f;
@@ -1983,14 +2044,7 @@ void process(dt_iop_module_t *self,
       }
 
       if(colorize)
-      {
-        const float yh = lum[0] * halo[0] + lum[1] * halo[1] + lum[2] * halo[2];
-        for(int c = 0; c < 3; c++)
-        {
-          const float h = (yh + saturation * (halo[c] - yh)) * tint_rgb[c];
-          halo[c] = h < 0.0f ? 0.0f : h;
-        }
-      }
+        _colorize_glow(halo, lum, saturation, tint_rgb);
 
       if(halation > 0.0f)
       {
@@ -2011,14 +2065,7 @@ void process(dt_iop_module_t *self,
       {
         _sample_bilinear_4c(flare, flare_w, flare_h, uf, vf, ghost);
         if(colorize)
-        {
-          const float yf = lum[0] * ghost[0] + lum[1] * ghost[1] + lum[2] * ghost[2];
-          for(int c = 0; c < 3; c++)
-          {
-            const float h = (yf + saturation * (ghost[c] - yf)) * tint_rgb[c];
-            ghost[c] = h < 0.0f ? 0.0f : h;
-          }
-        }
+          _colorize_glow(ghost, lum, saturation, tint_rgb);
       }
 
       float trail_px[3] = { 0.0f, 0.0f, 0.0f };
@@ -2044,15 +2091,7 @@ void process(dt_iop_module_t *self,
           for(int c = 0; c < 3; c++) trail_px[c] = t4[c];
         }
         if(colorize)
-        {
-          const float yt = lum[0] * trail_px[0] + lum[1] * trail_px[1]
-                         + lum[2] * trail_px[2];
-          for(int c = 0; c < 3; c++)
-          {
-            const float h = (yt + saturation * (trail_px[c] - yt)) * tint_rgb[c];
-            trail_px[c] = h < 0.0f ? 0.0f : h;
-          }
-        }
+          _colorize_glow(trail_px, lum, saturation, tint_rgb);
         if(halation > 0.0f)
         {
           const float yt = lum[0] * trail_px[0] + lum[1] * trail_px[1]
@@ -2142,27 +2181,6 @@ static cl_int _convolve_1d_cl(const int devid,
   return err;
 }
 
-/* exponential taps of the diffraction spikes, as built in _stars_generate() */
-static float *_stars_kernel_1d(const float length_px, int *const taps)
-{
-  const int radius = (int)ceilf(length_px);
-  *taps = 2 * radius + 1;
-
-  float *const kernel = dt_alloc_align_float((size_t)*taps);
-  if(!kernel) return NULL;
-
-  const float tau = fmaxf(1.0f, length_px / 3.0f);
-  float sum = 0.0f;
-  for(int t = -radius; t <= radius; t++)
-  {
-    const float v = expf(-fabsf((float)t) / tau);
-    kernel[t + radius] = v;
-    sum += v;
-  }
-  for(int t = 0; t < *taps; t++) kernel[t] /= sum;
-  return kernel;
-}
-
 static cl_int _copy_roi_cl(const dt_iop_opticalbloom_global_data_t *const gd,
                            const int devid,
                            const cl_mem src,
@@ -2205,7 +2223,8 @@ int process_cl(dt_iop_module_t *self,
   const int branches = stars_effect ? _star_branches(p->stars) : 0;
   const float star_length_px = _star_length_px(p, piece, roi_in);
   const float star_length_q = star_length_px * 0.25f;
-  const gboolean do_stars = stars_effect && p->star_strength > 0.0f
+  const gboolean do_stars = stars_effect && branches > 0
+                         && p->star_strength > 0.0f
                          && star_length_q >= 1.0f;
   const gboolean do_flare = flare_effect && p->flare_strength > 0.0f;
   const gboolean do_trail = p->effect == DT_OPTICALBLOOM_EFFECT_TRAIL
@@ -2270,7 +2289,7 @@ int process_cl(dt_iop_module_t *self,
   const int trail_factor = _trail_factor(piece, roi_in);
   const int trail_w = do_trail ? (in_w + trail_factor - 1) / trail_factor : 0;
   const int trail_h = do_trail ? (in_h + trail_factor - 1) / trail_factor : 0;
-  const float trail_diag = _diag_px(piece) * roi_in->scale / piece->iscale;
+  const float trail_diag = _diag_px(piece, roi_in);
   const float trail_tau = (p->trail_length / 100.0f) * trail_diag / (float)trail_factor;
   const float trail_sigma = (p->trail_width / 100.0f) * trail_diag / (float)trail_factor;
   const float trail_theta = p->trail_angle * M_PI_F / 180.0f;
@@ -2289,14 +2308,39 @@ int process_cl(dt_iop_module_t *self,
   cl_mem dev_near = NULL, dev_wide = NULL, dev_stars = NULL, dev_tmp = NULL;
   cl_mem dev_flare = NULL, dev_smap = NULL, dev_kernel = NULL;
   cl_mem dev_ttrail = NULL, dev_trot = NULL, dev_ttmp = NULL, dev_tback = NULL;
+  cl_mem dev_srot = NULL, dev_sback = NULL;
   float *host_smap = NULL;
-  float *star_kernel = NULL;
+
+  int star_max_rw = 0;
+  int star_max_rh = 0;
+  if(do_stars)
+  {
+    const int axes = branches / 2;
+    const float theta0 = p->star_angle * M_PI_F / 180.0f;
+    const float angle_step = M_PI_F / (float)axes;
+    for(int ax = 0; ax < axes; ax++)
+    {
+      const float theta = theta0 + (float)ax * angle_step;
+      const float c = fabsf(cosf(theta));
+      const float s = fabsf(sinf(theta));
+      star_max_rw = MAX(star_max_rw,
+                        (int)ceilf((float)pw1 * c + (float)ph1 * s) + 2);
+      star_max_rh = MAX(star_max_rh,
+                        (int)ceilf((float)pw1 * s + (float)ph1 * c) + 2);
+    }
+  }
 
   const size_t near_bytes = (size_t)pw0 * ph0 * 4 * sizeof(float);
   dev_near = dt_opencl_alloc_device_buffer(devid, near_bytes);
   dev_wide = dt_opencl_alloc_device_buffer(devid, (size_t)pw1 * ph1 * 4 * sizeof(float));
   if(do_stars)
+  {
     dev_stars = dt_opencl_alloc_device_buffer(devid, (size_t)pw1 * ph1 * 4 * sizeof(float));
+    dev_srot = dt_opencl_alloc_device_buffer(devid,
+                 (size_t)star_max_rw * star_max_rh * 4 * sizeof(float));
+    dev_sback = dt_opencl_alloc_device_buffer(devid,
+                 (size_t)star_max_rw * star_max_rh * 4 * sizeof(float));
+  }
   if(do_flare)
   {
     dev_flare = dt_opencl_alloc_device_buffer(devid, (size_t)flare_w * flare_h * 4 * sizeof(float));
@@ -2317,7 +2361,7 @@ int process_cl(dt_iop_module_t *self,
                     (size_t)trail_rw * trail_rh * 4 * sizeof(float));
   }
 
-  if(!dev_near || !dev_wide || (do_stars && !dev_stars)
+  if(!dev_near || !dev_wide || (do_stars && (!dev_stars || !dev_srot || !dev_sback))
      || (do_flare && (!dev_flare || !dev_smap))
      || ((do_stars || aniso) && !dev_tmp)
      || (do_trail && (!dev_ttrail || !dev_trot || !dev_ttmp
@@ -2327,10 +2371,9 @@ int process_cl(dt_iop_module_t *self,
     goto cleanup;
   }
 
-  if(do_stars || aniso || do_trail)
+  if(aniso || do_trail)
   {
     int max_taps = 1;
-    if(do_stars) max_taps = MAX(max_taps, 2 * (int)ceilf(star_length_q) + 1);
     if(aniso)
     {
       const float sigma = 0.25f * radius_px * sqrtf(ratio);
@@ -2431,11 +2474,9 @@ int process_cl(dt_iop_module_t *self,
 
   if(do_stars)
   {
-    int star_taps = 1;
-    star_kernel = _stars_kernel_1d(star_length_q, &star_taps);
-    if(!star_kernel) { err = DT_OPENCL_SYSMEM_ALLOCATION; goto cleanup; }
-
     const int axes = branches / 2;
+    const float tau = fmaxf(1.0f, star_length_q / 3.0f);
+    const float a = expf(-1.0f / tau);
     const float theta0 = p->star_angle * M_PI_F / 180.0f;
     const float angle_step = M_PI_F / (float)axes;
     const float weight = 1.0f / (float)axes;
@@ -2445,14 +2486,32 @@ int process_cl(dt_iop_module_t *self,
             CLARG(dev_stars), CLARGINT(pw1 * ph1));
     if(err != CL_SUCCESS) goto cleanup;
 
-    for(int a = 0; a < axes; a++)
+    for(int ax = 0; ax < axes; ax++)
     {
-      const float theta = theta0 + (float)a * angle_step;
-      const cl_int cerr = _convolve_1d_cl_kernel(devid, gd->kernel_convolve1d,
-              dev_wide, dev_tmp, pw1, ph1, star_kernel, star_taps, 1.0f,
-              cosf(theta), sinf(theta), dev_kernel);
-      if(cerr != CL_SUCCESS) { err = cerr; goto cleanup; }
+      const float theta = theta0 + (float)ax * angle_step;
+      const float c = cosf(theta);
+      const float s = sinf(theta);
+      const int rw = (int)ceilf((float)pw1 * fabsf(c)
+                                + (float)ph1 * fabsf(s)) + 2;
+      const int rh = (int)ceilf((float)pw1 * fabsf(s)
+                                + (float)ph1 * fabsf(c)) + 2;
 
+      // negate s so the rotated rows follow the same (c, s) direction as the
+      // old direct convolution
+      err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_trail_rotate, rw, rh,
+              CLARG(dev_wide), CLARG(dev_srot),
+              CLARGINT(pw1), CLARGINT(ph1), CLARGINT(rw), CLARGINT(rh),
+              CLARGFLOAT(c), CLARGFLOAT(-s));
+      if(err != CL_SUCCESS) goto cleanup;
+      err = dt_opencl_enqueue_kernel_1d_args(devid, gd->kernel_trail_run, (size_t)rh,
+              CLARG(dev_srot), CLARG(dev_sback),
+              CLARGINT(rw), CLARGINT(rh), CLARGFLOAT(a), CLARGINT(1));
+      if(err != CL_SUCCESS) goto cleanup;
+      err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_trail_unrotate, pw1, ph1,
+              CLARG(dev_srot), CLARG(dev_tmp),
+              CLARGINT(pw1), CLARGINT(ph1), CLARGINT(rw), CLARGINT(rh),
+              CLARGFLOAT(c), CLARGFLOAT(-s));
+      if(err != CL_SUCCESS) goto cleanup;
       err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_accumulate, pw1, ph1,
               CLARG(dev_stars), CLARG(dev_tmp),
               CLARGINT(pw1), CLARGINT(ph1), CLARGFLOAT(weight));
@@ -2586,18 +2645,17 @@ int process_cl(dt_iop_module_t *self,
   const gboolean do_split = p->split_mode != DT_OPTICALBLOOM_SPLIT_OFF
                          && p->split > 1e-6f && (do_halo || do_trail);
   const int split_mode = do_split ? (int)p->split_mode : 0;
-  const float split_scale = roi_in->scale / piece->iscale;
-  const float split_diag = _diag_px(piece) * split_scale;
+  const float split_diag = _diag_px(piece, roi_in);
   const float split_px = (p->split / 100.0f) * split_diag;
   const float split_theta = p->split_angle * M_PI_F / 180.0f;
   const float split_dx = split_mode == DT_OPTICALBLOOM_SPLIT_DIRECTION
                        ? split_px * cosf(split_theta) : 0.0f;
   const float split_dy = split_mode == DT_OPTICALBLOOM_SPLIT_DIRECTION
                        ? split_px * sinf(split_theta) : 0.0f;
-  const float split_cx = 0.5f * (float)piece->iwidth * split_scale
-                       - (float)roi_in->x;
-  const float split_cy = 0.5f * (float)piece->iheight * split_scale
-                       - (float)roi_in->y;
+  float split_img_w, split_img_h;
+  _image_size(piece, roi_in, &split_img_w, &split_img_h);
+  const float split_cx = 0.5f * split_img_w - (float)roi_in->x;
+  const float split_cy = 0.5f * split_img_h - (float)roi_in->y;
 
   err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_combine, out_w, out_h,
           CLARG(dev_in), CLARG(dev_out),
@@ -2626,7 +2684,6 @@ int process_cl(dt_iop_module_t *self,
           CLARGFLOAT(split_px), CLARGFLOAT(split_cx), CLARGFLOAT(split_cy));
 
 cleanup:
-  dt_free_align(star_kernel);
   dt_free_align(host_smap);
   dt_opencl_release_mem_object(dev_near);
   dt_opencl_release_mem_object(dev_wide);
@@ -2639,6 +2696,8 @@ cleanup:
   dt_opencl_release_mem_object(dev_trot);
   dt_opencl_release_mem_object(dev_ttmp);
   dt_opencl_release_mem_object(dev_tback);
+  dt_opencl_release_mem_object(dev_srot);
+  dt_opencl_release_mem_object(dev_sback);
   return err;
 }
 #endif
@@ -2650,18 +2709,11 @@ void tiling_callback(dt_iop_module_t *self,
                      dt_develop_tiling_t *tiling)
 {
   const dt_iop_opticalbloom_data_t *d = piece->data;
-  const float radius_px = _radius_px(&d->params, piece, roi_in);
-  const float ratio = _aniso_ratio(d->params.anisotropy);
-  const float halo_support = fmaxf(5.0f, 3.0f * sqrtf(ratio)) * radius_px;
-
   const float star_px = _star_length_px(&d->params, piece, roi_in);
   const gboolean do_stars = d->params.effect == DT_OPTICALBLOOM_EFFECT_STARS
                          && _star_branches(d->params.stars) > 0
                          && d->params.star_strength > 0.0f
                          && star_px >= 4.0f;
-  // the star kernel is built on the quarter-resolution buffer, so its
-  // support is 4 * ceil(star_px / 4), not exactly star_px
-  const float star_support = 4.0f * ceilf(star_px * 0.25f);
 
   const gboolean do_flare = d->params.effect == DT_OPTICALBLOOM_EFFECT_FLARE
                          && d->params.flare_strength > 0.0f;
@@ -2676,10 +2728,9 @@ void tiling_callback(dt_iop_module_t *self,
   const gboolean split_on = d->params.split_mode != DT_OPTICALBLOOM_SPLIT_OFF
                          && d->params.split > 1e-6f;
   const float split_px = split_on
-                       ? (d->params.split / 100.0f) * _diag_px(piece)
-                         * roi_in->scale / piece->iscale
+                       ? (d->params.split / 100.0f) * _diag_px(piece, roi_in)
                        : 0.0f;
-  const float support = fmaxf(halo_support, do_stars ? star_support : 0.0f)
+  const float support = _spread_support_px(&d->params, piece, roi_in)
                       + split_px;
 
   const float flare_radius_px = _flare_radius_px(&d->params, piece, roi_in);
@@ -2694,10 +2745,11 @@ void tiling_callback(dt_iop_module_t *self,
                         ? 7.0f / ((float)trail_factor * trail_factor)
                         : 0.0f;
 
-  // in + out + half-res glow and its blur temp + quarter-res wide, stars,
-  // flare, source-map and trail temporaries
+  // in + out + half-res glow and its blur temp + quarter-res wide, stars
+  // (quarter-res result plus rotated and backward buffers), flare,
+  // source-map and trail temporaries
   tiling->factor = 2.0f + 0.25f + 0.25f + 0.0625f
-                 + (do_stars ? 0.0625f : 0.0f)
+                 + (do_stars ? 0.3125f : 0.0f)
                  + flare_factor + smap_factor + trail_mem;
   tiling->factor_cl = tiling->factor;
   tiling->maxbuf = 1.0f;

@@ -24,14 +24,18 @@
       opticalbloom_extract      <- _extract_and_downsample()
       opticalbloom_downsample2  <- _downsample_2x2()
       opticalbloom_box          <- _downsample_box_4c()
-      opticalbloom_convolve1d   <- _convolve_1d_4c_kernel()
-      opticalbloom_accumulate   <- the weighted sum of _stars_generate()
+      opticalbloom_convolve1d   <- _convolve_1d_4c_kernel() for the glow and trail
+      opticalbloom_accumulate   <- the weighted sum of the star axes
       opticalbloom_flare_add    <- one source/ghost of _flare_draw_sources()
       opticalbloom_saturate     <- _saturate_4c()
       opticalbloom_combine      <- the composition loop of process()
       opticalbloom_pointwise    <- _process_pointwise()
       opticalbloom_clear        <- the memset of the star and flare buffers
       opticalbloom_copy_roi     <- dt_iop_copy_image_roi() on the device
+      opticalbloom_trail_extract <- _trail_extract()
+      opticalbloom_trail_rotate  <- _trail_rotate()
+      opticalbloom_trail_unrotate <- _trail_unrotate()
+      opticalbloom_trail_run     <- _trail_run(), also used by _stars_generate()
 
     The flare sources themselves are still found on the CPU from a read-back
     of the small source map, so that the preview-pipe cache and the local
@@ -106,6 +110,16 @@ static inline float _ob_soft_knee(const float y, const float t0, const float t1)
   if(t1 <= t0 || y >= t1) return 1.0f;
   const float x = (y - t0) / (t1 - t0);
   return x * x * (3.0f - 2.0f * x);
+}
+
+/* tint and saturation of a glow contribution, mirrors _colorize_glow() */
+static inline float3 _ob_colorize(const float3 rgb,
+                                  const float3 lum,
+                                  const float saturation,
+                                  const float3 tint_rgb)
+{
+  const float y = dot(rgb, lum);
+  return fmax((y + saturation * (rgb - y)) * tint_rgb, (float3)(0.0f));
 }
 
 static inline float _ob_edge_smooth(const float a, const float b, const float x)
@@ -191,7 +205,7 @@ __kernel void opticalbloom_downsample2(__global const float *in,
   out[k + 3] = sum.w * inv;
 }
 
-__kernel void opticalbloom_box(__global const float *in,
+__kernel void opticalbloom_box(__read_only image2d_t in,
                                __global float *out,
                                const int iw,
                                const int ih,
@@ -212,8 +226,8 @@ __kernel void opticalbloom_box(__global const float *in,
   for(int y = y0; y < y1; y++)
     for(int x = x0; x < x1; x++)
     {
-      const size_t k = ((size_t)y * (size_t)iw + (size_t)x) * 4;
-      sum += (float3)(in[k], in[k + 1], in[k + 2]);
+      const float4 p = read_imagef(in, sampleri, (int2)(x, y));
+      sum += p.xyz;
     }
 
   const float inv = 1.0f / (float)((x1 - x0) * (y1 - y0));
@@ -590,7 +604,7 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
   const float weight = _ob_soft_knee(y, t0, t1);
   const float3 e = fmax(p.xyz, (float3)(0.0f)) * weight;
 
-  // 2x2 and 4x4 averages are centered at full-res index 1.0 and 2.0,
+  // 2x2 and 4x4 averages are centered at full-res index 0.5 and 1.5,
   // hence the different half-pixel offsets in the two sampling grids
   const float u0 = ((float)xi - 0.5f) * 0.5f;
   const float v0 = ((float)yj - 0.5f) * 0.5f;
@@ -652,10 +666,7 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
   }
 
   if(colorize)
-  {
-    const float yh = dot(halo, lum);
-    halo = fmax((yh + saturation * (halo - yh)) * tint_rgb, (float3)(0.0f));
-  }
+    halo = _ob_colorize(halo, lum, saturation, tint_rgb);
 
   if(halation > 0.0f)
   {
@@ -676,10 +687,7 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
     const float vf = ((float)yj - flare_off) * flare_inv;
     ghost = _ob_bilinear(flare_buf, fw, fh, uf, vf).xyz;
     if(colorize)
-    {
-      const float yf = dot(ghost, lum);
-      ghost = fmax((yf + saturation * (ghost - yf)) * tint_rgb, (float3)(0.0f));
-    }
+      ghost = _ob_colorize(ghost, lum, saturation, tint_rgb);
   }
 
   float3 trail = (float3)(0.0f);
@@ -701,10 +709,7 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
       trail = _ob_bilinear(trail_buf, tww, tth, tu, tv).xyz;
     }
     if(colorize)
-    {
-      const float yt = dot(trail, lum);
-      trail = fmax((yt + saturation * (trail - yt)) * tint_rgb, (float3)(0.0f));
-    }
+      trail = _ob_colorize(trail, lum, saturation, tint_rgb);
     if(halation > 0.0f)
     {
       const float yt = dot(trail, lum);
