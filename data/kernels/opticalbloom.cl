@@ -142,9 +142,12 @@ __kernel void opticalbloom_extract(__read_only image2d_t in,
                                    const float t0,
                                    const float t1)
 {
-  const int px = get_global_id(0);
-  const int py = get_global_id(1);
-  if(px >= ow || py >= oh) return;
+  if(ow <= 0 || oh <= 0 || iw <= 0 || ih <= 0) return;
+  const size_t gx = get_global_id(0);
+  const size_t gy = get_global_id(1);
+  if(gx >= (size_t)ow || gy >= (size_t)oh) return;
+  const int px = (int)gx;
+  const int py = (int)gy;
 
   const int x0 = 2 * px;
   const int y0 = 2 * py;
@@ -179,9 +182,12 @@ __kernel void opticalbloom_downsample2(__global const float *in,
                                        const int ow,
                                        const int oh)
 {
-  const int px = get_global_id(0);
-  const int py = get_global_id(1);
-  if(px >= ow || py >= oh) return;
+  if(ow <= 0 || oh <= 0 || iw <= 0 || ih <= 0) return;
+  const size_t gx = get_global_id(0);
+  const size_t gy = get_global_id(1);
+  if(gx >= (size_t)ow || gy >= (size_t)oh) return;
+  const int px = (int)gx;
+  const int py = (int)gy;
 
   const int x0 = 2 * px;
   const int y0 = 2 * py;
@@ -213,14 +219,18 @@ __kernel void opticalbloom_box(__read_only image2d_t in,
                                const int oh,
                                const int box)
 {
-  const int px = get_global_id(0);
-  const int py = get_global_id(1);
-  if(px >= ow || py >= oh) return;
+  if(ow <= 0 || oh <= 0 || iw <= 0 || ih <= 0 || box <= 0) return;
+  const size_t gx = get_global_id(0);
+  const size_t gy = get_global_id(1);
+  if(gx >= (size_t)ow || gy >= (size_t)oh) return;
+  const int px = (int)gx;
+  const int py = (int)gy;
 
   const int x0 = px * box;
   const int y0 = py * box;
   const int x1 = min(x0 + box, iw);
   const int y1 = min(y0 + box, ih);
+  if(x1 <= x0 || y1 <= y0) return;
 
   float3 sum = (float3)(0.0f);
   for(int y = y0; y < y1; y++)
@@ -250,9 +260,12 @@ __kernel void opticalbloom_convolve1d(__global const float *in,
                                       const float dx,
                                       const float dy)
 {
-  const int x = get_global_id(0);
-  const int y = get_global_id(1);
-  if(x >= w || y >= h) return;
+  if(w <= 0 || h <= 0 || taps <= 0) return;
+  const size_t gx = get_global_id(0);
+  const size_t gy = get_global_id(1);
+  if(gx >= (size_t)w || gy >= (size_t)h) return;
+  const int x = (int)gx;
+  const int y = (int)gy;
 
   const int center = taps / 2;
   float4 acc = (float4)(0.0f);
@@ -277,9 +290,12 @@ __kernel void opticalbloom_accumulate(__global float *dst,
                                       const int h,
                                       const float weight)
 {
-  const int x = get_global_id(0);
-  const int y = get_global_id(1);
-  if(x >= w || y >= h) return;
+  if(w <= 0 || h <= 0) return;
+  const size_t gx = get_global_id(0);
+  const size_t gy = get_global_id(1);
+  if(gx >= (size_t)w || gy >= (size_t)h) return;
+  const int x = (int)gx;
+  const int y = (int)gy;
 
   const size_t k = ((size_t)y * (size_t)w + (size_t)x) * 4;
   dst[k] += weight * src[k];
@@ -313,9 +329,12 @@ __kernel void opticalbloom_flare_add(__global float *flare,
                                      const float ring_a,
                                      const int blades)
 {
-  const int li = get_global_id(0);
-  const int lj = get_global_id(1);
-  if(li >= bw || lj >= bh) return;
+  if(fw <= 0 || fh <= 0 || bw <= 0 || bh <= 0) return;
+  const size_t tid_x = get_global_id(0);
+  const size_t tid_y = get_global_id(1);
+  if(tid_x >= (size_t)bw || tid_y >= (size_t)bh) return;
+  const int li = (int)tid_x;
+  const int lj = (int)tid_y;
   const int i = i0 + li;
   const int j = j0 + lj;
   if(i < 0 || i >= fw || j < 0 || j >= fh) return;
@@ -358,9 +377,12 @@ __kernel void opticalbloom_saturate(__global float *buf,
                                     const float lb,
                                     const float saturation)
 {
-  const int x = get_global_id(0);
-  const int y = get_global_id(1);
-  if(x >= w || y >= h) return;
+  if(w <= 0 || h <= 0) return;
+  const size_t gx = get_global_id(0);
+  const size_t gy = get_global_id(1);
+  if(gx >= (size_t)w || gy >= (size_t)h) return;
+  const int x = (int)gx;
+  const int y = (int)gy;
 
   const size_t k = ((size_t)y * (size_t)w + (size_t)x) * 4;
   const float3 c = (float3)(buf[k], buf[k + 1], buf[k + 2]);
@@ -386,9 +408,12 @@ __kernel void opticalbloom_trail_extract(__read_only image2d_t in,
                                          const float t0,
                                          const float t1)
 {
-  const int i = get_global_id(0);
-  const int j = get_global_id(1);
-  if(i >= ow || j >= oh) return;
+  if(iw <= 0 || ih <= 0 || ow <= 0 || oh <= 0 || factor <= 0) return;
+  const size_t gx = get_global_id(0);
+  const size_t gy = get_global_id(1);
+  if(gx >= (size_t)ow || gy >= (size_t)oh) return;
+  const int i = (int)gx;
+  const int j = (int)gy;
 
   const int x0 = i * factor;
   const int y0 = j * factor;
@@ -423,9 +448,12 @@ __kernel void opticalbloom_trail_rotate(__global const float *src,
                                         const float c,
                                         const float s)
 {
-  const int u = get_global_id(0);
-  const int v = get_global_id(1);
-  if(u >= rw || v >= rh) return;
+  if(ww <= 0 || wh <= 0 || rw <= 0 || rh <= 0) return;
+  const size_t gx = get_global_id(0);
+  const size_t gy = get_global_id(1);
+  if(gx >= (size_t)rw || gy >= (size_t)rh) return;
+  const int u = (int)gx;
+  const int v = (int)gy;
 
   const float cx = 0.5f * (float)(ww - 1);
   const float cy = 0.5f * (float)(wh - 1);
@@ -453,9 +481,12 @@ __kernel void opticalbloom_trail_unrotate(__global const float *src,
                                           const float c,
                                           const float s)
 {
-  const int x = get_global_id(0);
-  const int y = get_global_id(1);
-  if(x >= ww || y >= wh) return;
+  if(ww <= 0 || wh <= 0 || rw <= 0 || rh <= 0) return;
+  const size_t gx = get_global_id(0);
+  const size_t gy = get_global_id(1);
+  if(gx >= (size_t)ww || gy >= (size_t)wh) return;
+  const int x = (int)gx;
+  const int y = (int)gy;
 
   const float cx = 0.5f * (float)(ww - 1);
   const float cy = 0.5f * (float)(wh - 1);
@@ -483,8 +514,10 @@ __kernel void opticalbloom_trail_run(__global float *buf,
                                      const float ab,
                                      const int both_ways)
 {
-  const int v = get_global_id(0);
-  if(v >= rh) return;
+  if(rw <= 0 || rh <= 0) return;
+  const size_t gv = get_global_id(0);
+  if(gv >= (size_t)rh) return;
+  const int v = (int)gv;
 
   const float3 a = (float3)(ar, ag, ab);
   const float3 b = (float3)(1.0f) - a;
@@ -592,9 +625,16 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
                                    const float split_cx,
                                    const float split_cy)
 {
-  const int i = get_global_id(0);
-  const int j = get_global_id(1);
-  if(i >= ow || j >= oh) return;
+  if(ow <= 0 || oh <= 0) return;
+  if(do_halo && (nw <= 0 || nh <= 0 || ww <= 0 || wh <= 0)) return;
+  if(do_stars && (ww <= 0 || wh <= 0)) return;
+  if(do_flare && (fw <= 0 || fh <= 0)) return;
+  if(do_trail && (tww <= 0 || tth <= 0)) return;
+  const size_t gi = get_global_id(0);
+  const size_t gj = get_global_id(1);
+  if(gi >= (size_t)ow || gj >= (size_t)oh) return;
+  const int i = (int)gi;
+  const int j = (int)gj;
 
   const int xi = i + ox;
   const int yj = j + oy;
@@ -745,9 +785,12 @@ __kernel void opticalbloom_pointwise(__read_only image2d_t in,
                                      const float t1,
                                      const float add)
 {
-  const int i = get_global_id(0);
-  const int j = get_global_id(1);
-  if(i >= ow || j >= oh) return;
+  if(ow <= 0 || oh <= 0) return;
+  const size_t gi = get_global_id(0);
+  const size_t gj = get_global_id(1);
+  if(gi >= (size_t)ow || gj >= (size_t)oh) return;
+  const int i = (int)gi;
+  const int j = (int)gj;
 
   const float4 p = read_imagef(in, sampleri, (int2)(i + ox, j + oy));
   const float y = lr * p.x + lg * p.y + lb * p.z;
@@ -767,7 +810,7 @@ __kernel void opticalbloom_pointwise(__read_only image2d_t in,
 __kernel void opticalbloom_clear(__global float *buf, const ulong n)
 {
   const size_t k = get_global_id(0);
-  if(k >= n) return;
+  if((ulong)k >= n || k > (size_t)-1 / 4) return;
   const size_t o = k * 4;
   buf[o] = 0.0f;
   buf[o + 1] = 0.0f;
@@ -782,9 +825,12 @@ __kernel void opticalbloom_copy_roi(__read_only image2d_t in,
                                     const int ox,
                                     const int oy)
 {
-  const int i = get_global_id(0);
-  const int j = get_global_id(1);
-  if(i >= ow || j >= oh) return;
+  if(ow <= 0 || oh <= 0) return;
+  const size_t gi = get_global_id(0);
+  const size_t gj = get_global_id(1);
+  if(gi >= (size_t)ow || gj >= (size_t)oh) return;
+  const int i = (int)gi;
+  const int j = (int)gj;
   write_imagef(out, (int2)(i, j),
                read_imagef(in, sampleri, (int2)(i + ox, j + oy)));
 }

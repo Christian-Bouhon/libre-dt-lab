@@ -31,12 +31,15 @@
 #include "develop/develop.h"
 #include "develop/imageop.h"
 #include "develop/imageop_gui.h"
+#include "develop/masks.h"
 #include "develop/tiling.h"
 #include "gui/gtk.h"
 #include "gui/presets.h"
 #include "iop/iop_api.h"
 
+#include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -277,9 +280,21 @@ typedef struct dt_iop_opticalbloom_data_t
   dt_iop_opticalbloom_params_t params;
 } dt_iop_opticalbloom_data_t;
 
-#ifdef HAVE_OPENCL
+/* the preview pipe computes the flare sources over the whole image and keeps
+   them normalized so that the full pipe and snapshot renders can reuse them
+   at any zoom */
+#define OPTICALBLOOM_CACHED_SOURCES 12
+typedef struct _opticalbloom_cached_source_t
+{
+  float x, y;      // normalized image coordinates, 0..1
+  float color[3];
+} _opticalbloom_cached_source_t;
+
+/* shared across develop instances so a snapshot uses the same flare sources
+   as the live canvas */
 typedef struct dt_iop_opticalbloom_global_data_t
 {
+#ifdef HAVE_OPENCL
   int kernel_extract;
   int kernel_downsample2;
   int kernel_box;
@@ -295,17 +310,12 @@ typedef struct dt_iop_opticalbloom_global_data_t
   int kernel_trail_rotate;
   int kernel_trail_unrotate;
   int kernel_trail_run;
-} dt_iop_opticalbloom_global_data_t;
 #endif
-
-/* the preview pipe computes the flare sources over the whole image and keeps
-   them normalized so that the full pipe can reuse them at any zoom */
-#define OPTICALBLOOM_CACHED_SOURCES 12
-typedef struct _opticalbloom_cached_source_t
-{
-  float x, y;      // normalized image coordinates, 0..1
-  float color[3];
-} _opticalbloom_cached_source_t;
+  dt_pthread_mutex_t flare_lock;
+  dt_hash_t flare_hash;
+  int flare_ns;
+  _opticalbloom_cached_source_t flare_src[OPTICALBLOOM_CACHED_SOURCES];
+} dt_iop_opticalbloom_global_data_t;
 
 typedef struct dt_iop_opticalbloom_gui_data_t
 {
@@ -344,11 +354,116 @@ typedef struct dt_iop_opticalbloom_gui_data_t
   GtkWidget *split_amount;
   GtkWidget *split_angle;
   GtkWidget *scatter;
-  dt_hash_t flare_hash;
-  int flare_ns;
   gboolean flare_cache_updated;
-  _opticalbloom_cached_source_t flare_src[OPTICALBLOOM_CACHED_SOURCES];
 } dt_iop_opticalbloom_gui_data_t;
+
+static inline gboolean _roi_dims_valid(const dt_iop_roi_t *const roi)
+{
+  return roi && roi->width > 0 && roi->height > 0;
+}
+
+static inline gboolean _roi_contains(const dt_iop_roi_t *const roi_in,
+                                     const dt_iop_roi_t *const roi_out)
+{
+  if(!_roi_dims_valid(roi_in) || !_roi_dims_valid(roi_out)) return FALSE;
+  const int64_t ox = (int64_t)roi_out->x - (int64_t)roi_in->x;
+  const int64_t oy = (int64_t)roi_out->y - (int64_t)roi_in->y;
+  return ox >= 0 && oy >= 0
+      && ox + roi_out->width <= roi_in->width
+      && oy + roi_out->height <= roi_in->height;
+}
+
+static inline int _ceil_div_pos(const int a, const int b)
+{
+  if(a <= 0 || b <= 0) return 0;
+  return (int)(((int64_t)a + (int64_t)b - 1) / (int64_t)b);
+}
+
+static inline float *_alloc_floats(const size_t n)
+{
+  if(n == 0 || n > SIZE_MAX / sizeof(float)) return NULL;
+  return dt_alloc_align_float(n);
+}
+
+static inline float *_alloc_4c(const int w, const int h)
+{
+  if(w <= 0 || h <= 0) return NULL;
+  const size_t sw = (size_t)w;
+  const size_t sh = (size_t)h;
+  if(sw > SIZE_MAX / sh) return NULL;
+  const size_t pixels = sw * sh;
+  if(pixels > SIZE_MAX / 4) return NULL;
+  return _alloc_floats(pixels * 4);
+}
+
+#ifdef HAVE_OPENCL
+static inline gboolean _bytes_4c(const int w, const int h, size_t *const bytes)
+{
+  if(!bytes || w <= 0 || h <= 0) return FALSE;
+  const size_t sw = (size_t)w;
+  const size_t sh = (size_t)h;
+  if(sw > SIZE_MAX / sh) return FALSE;
+  const size_t pixels = sw * sh;
+  if(pixels > SIZE_MAX / (4 * sizeof(float))) return FALSE;
+  *bytes = pixels * 4 * sizeof(float);
+  return TRUE;
+}
+#endif
+
+static gboolean _rotated_size(const int w, const int h,
+                              const float c, const float s,
+                              int *const rw, int *const rh)
+{
+  if(w <= 0 || h <= 0 || !rw || !rh) return FALSE;
+  if(!isfinite(c) || !isfinite(s)) return FALSE;
+  const float x = (float)w * fabsf(c) + (float)h * fabsf(s);
+  const float y = (float)w * fabsf(s) + (float)h * fabsf(c);
+  if(!isfinite(x) || !isfinite(y)
+     || x < 0.0f || y < 0.0f
+     || x > (float)(INT_MAX - 2) || y > (float)(INT_MAX - 2))
+    return FALSE;
+  *rw = (int)ceilf(x) + 2;
+  *rh = (int)ceilf(y) + 2;
+  return *rw >= 1 && *rh >= 1;
+}
+
+static void _sanitize_params(dt_iop_module_t *self,
+                             dt_iop_opticalbloom_params_t *const p)
+{
+  if(!p || !self || !self->so || !self->so->get_introspection_linear) return;
+
+  dt_introspection_field_t *field = self->so->get_introspection_linear();
+  for(; field->header.type != DT_INTROSPECTION_TYPE_NONE; field++)
+  {
+    uint8_t *const dst = (uint8_t *)p + field->header.offset;
+    switch(field->header.type)
+    {
+      case DT_INTROSPECTION_TYPE_FLOAT:
+      {
+        float *const v = (float *)dst;
+        if(!isfinite(*v)) *v = field->Float.Default;
+        else *v = CLAMPF(*v, field->Float.Min, field->Float.Max);
+        break;
+      }
+      case DT_INTROSPECTION_TYPE_INT:
+      {
+        int *const v = (int *)dst;
+        *v = CLAMP(*v, field->Int.Min, field->Int.Max);
+        break;
+      }
+      case DT_INTROSPECTION_TYPE_ENUM:
+      {
+        // the enums of this module are sequential from 0
+        int *const v = (int *)dst;
+        if(*v < 0 || (size_t)*v >= field->Enum.entries)
+          *v = field->Enum.Default;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
 
 const char *name()
 {
@@ -464,6 +579,7 @@ void cleanup_pipe(dt_iop_module_t *self,
                   dt_dev_pixelpipe_t *pipe,
                   dt_dev_pixelpipe_iop_t *piece)
 {
+  if(!piece) return;
   free(piece->data);
   piece->data = NULL;
 }
@@ -473,10 +589,12 @@ void commit_params(dt_iop_module_t *self,
                    dt_dev_pixelpipe_t *pipe,
                    dt_dev_pixelpipe_iop_t *piece)
 {
-  const dt_iop_opticalbloom_params_t *p = (const dt_iop_opticalbloom_params_t *)p1;
+  if(!piece || !piece->data || !p1) return;
   dt_iop_opticalbloom_data_t *d = piece->data;
 
-  memcpy(&d->params, p, sizeof(dt_iop_opticalbloom_params_t));
+  memcpy(&d->params, p1, sizeof(dt_iop_opticalbloom_params_t));
+  _sanitize_params(self, &d->params);
+  const dt_iop_opticalbloom_params_t *const p = &d->params;
 
   // ghosts are placed about the image center from sources found anywhere in
   // the buffer, which no local tile overlap can cover
@@ -674,24 +792,60 @@ static void _convolve_1d_4c_kernel(const float *const in,
 }
 
 /* gaussian taps shared by the CPU convolution and the OpenCL kernel uploads */
+static gboolean _convolve_1d_geometry(const float sigma,
+                                      int *const taps,
+                                      float *const step)
+{
+  if(!taps || !step) return FALSE;
+  *taps = 1;
+  *step = 0.0f;
+  if(!isfinite(sigma) || sigma < 0.1f) return TRUE;
+
+  const float st = fmaxf(1.0f, sigma / 24.0f);
+  const float n = ceilf(3.0f * sigma / st);
+  if(!isfinite(n) || n < 1.0f || n > 1024.0f) return FALSE;
+
+  *step = st;
+  *taps = 2 * (int)n + 1;
+  return TRUE;
+}
+
+#ifdef HAVE_OPENCL
+static int _convolve_1d_taps(const float sigma)
+{
+  int taps = 1;
+  float step = 0.0f;
+  return _convolve_1d_geometry(sigma, &taps, &step) ? MAX(taps, 1) : 0;
+}
+#endif
+
 static float *_convolve_1d_kernel(const float sigma,
                                   int *const taps,
                                   float *const step)
 {
-  *step = fmaxf(1.0f, sigma / 24.0f);
-  const int n = (int)ceilf(3.0f * sigma / *step);
-  *taps = 2 * n + 1;
+  if(!_convolve_1d_geometry(sigma, taps, step)) return NULL;
 
-  float *const kernel = dt_alloc_align_float((size_t)*taps);
+  float *const kernel = _alloc_floats((size_t)*taps);
   if(!kernel) return NULL;
+
+  if(*taps == 1)
+  {
+    kernel[0] = 1.0f;
+    return kernel;
+  }
 
   float sum = 0.0f;
   for(int k = 0; k < *taps; k++)
   {
-    const float t = (float)(k - n) * *step;
+    const float t = (float)(k - *taps / 2) * *step;
     const float v = expf(-0.5f * (t * t) / (sigma * sigma));
     kernel[k] = v;
     sum += v;
+  }
+  if(!(sum > 0.0f) || !isfinite(sum))
+  {
+    dt_free_align(kernel);
+    return NULL;
   }
   for(int k = 0; k < *taps; k++) kernel[k] /= sum;
   return kernel;
@@ -705,7 +859,8 @@ static gboolean _convolve_1d_4c(const float *const in,
                                 const float dx,
                                 const float dy)
 {
-  if(sigma < 0.1f)
+  if(width <= 0 || height <= 0) return TRUE;
+  if(!isfinite(sigma) || sigma < 0.1f)
   {
     memcpy(out, in, (size_t)width * height * 4 * sizeof(float));
     return TRUE;
@@ -731,6 +886,7 @@ static gboolean _blur_anisotropic_4c(float *const buf,
                                      const float ratio,
                                      const float angle_deg)
 {
+  if(width <= 0 || height <= 0) return TRUE;
   const float sigma_long = sigma * sqrtf(ratio);
   // keep the short axis wide enough to avoid a one-pixel staircase on the
   // quarter-resolution buffer when the stretch is extreme
@@ -738,7 +894,7 @@ static gboolean _blur_anisotropic_4c(float *const buf,
 
   if(sigma_long < 0.1f && sigma_short < 0.1f) return TRUE;
 
-  float *const tmp = dt_alloc_align_float((size_t)width * height * 4);
+  float *const tmp = _alloc_4c(width, height);
   if(!tmp) return FALSE;
 
   const float theta = angle_deg * M_PI_F / 180.0f;
@@ -884,6 +1040,7 @@ static gboolean _trail_run(float *const buf,
                            const float a[3],
                            const gboolean both_ways)
 {
+  if(rw <= 0 || rh <= 0) return TRUE;
   if(both_ways && !back) return FALSE;
   float b[3];
   float norm[3];
@@ -950,6 +1107,7 @@ static gboolean _stars_generate(const float *const src,
 {
   const int axes = branches / 2;
   if(axes <= 0 || length_px < 1.0f) return TRUE;
+  if(width <= 0 || height <= 0) return FALSE;
 
   const float d = CLAMPF(dispersion, 0.0f, 1.0f);
   const float scale[3] = { 1.0f + 0.5f * d, 1.0f, 1.0f - 0.5f * d };
@@ -968,15 +1126,17 @@ static gboolean _stars_generate(const float *const src,
   for(int ax = 0; ax < axes; ax++)
   {
     const float theta = theta0 + (float)ax * angle_step;
-    const float c = fabsf(cosf(theta));
-    const float s = fabsf(sinf(theta));
-    max_rw = MAX(max_rw, (int)ceilf((float)width * c + (float)height * s) + 2);
-    max_rh = MAX(max_rh, (int)ceilf((float)width * s + (float)height * c) + 2);
+    int rw = 0;
+    int rh = 0;
+    if(!_rotated_size(width, height, cosf(theta), sinf(theta), &rw, &rh))
+      return FALSE;
+    max_rw = MAX(max_rw, rw);
+    max_rh = MAX(max_rh, rh);
   }
 
-  float *const rot = dt_alloc_align_float((size_t)max_rw * max_rh * 4);
-  float *const back = dt_alloc_align_float((size_t)max_rw * max_rh * 4);
-  float *const tmp = dt_alloc_align_float((size_t)width * height * 4);
+  float *const rot = _alloc_4c(max_rw, max_rh);
+  float *const back = _alloc_4c(max_rw, max_rh);
+  float *const tmp = _alloc_4c(width, height);
   if(!rot || !back || !tmp)
   {
     dt_free_align(rot);
@@ -992,10 +1152,15 @@ static gboolean _stars_generate(const float *const src,
     const float theta = theta0 + (float)ax * angle_step;
     const float c = cosf(theta);
     const float s = sinf(theta);
-    const int rw = (int)ceilf((float)width * fabsf(c)
-                              + (float)height * fabsf(s)) + 2;
-    const int rh = (int)ceilf((float)width * fabsf(s)
-                              + (float)height * fabsf(c)) + 2;
+    int rw = 0;
+    int rh = 0;
+    if(!_rotated_size(width, height, c, s, &rw, &rh))
+    {
+      dt_free_align(rot);
+      dt_free_align(back);
+      dt_free_align(tmp);
+      return FALSE;
+    }
 
     // the trail rotation maps its rows to image direction (c, -s); negate s
     // so the spike follows the same direction as the old convolution (c, s)
@@ -1128,8 +1293,10 @@ static int _flare_find_sources(const float *const smap,
                                const float win,
                                _flare_source_t *const src)
 {
-  const size_t n = (size_t)width * height;
-  float *const y = dt_alloc_align_float(n);
+  if(width <= 0 || height <= 0 || !smap || !src) return 0;
+  if((size_t)width > SIZE_MAX / (size_t)height) return -1;
+  const size_t n = (size_t)width * (size_t)height;
+  float *const y = _alloc_floats(n);
   if(!y) return -1;
 
   DT_OMP_FOR()
@@ -1471,7 +1638,8 @@ static void _process_pointwise(dt_dev_pixelpipe_iop_t *piece,
   for(int j = 0; j < roi_out->height; j++)
   {
     const float *in = (const float *)ivoid
-                      + (size_t)ch * (in_width * (j + oy) + ox);
+                      + (size_t)ch * ((size_t)in_width * (size_t)(j + oy)
+                                      + (size_t)ox);
     float *out = (float *)ovoid + (size_t)ch * out_width * j;
 
     for(int i = 0; i < roi_out->width; i++)
@@ -1557,7 +1725,11 @@ static int _flare_source_cell(const dt_dev_pixelpipe_iop_t *piece,
 {
   float width, height;
   _image_size(piece, roi, &width, &height);
-  return MAX(2 * (int)roundf(width / 640.0f), 4);
+  if(!isfinite(width) || width <= 0.0f) return 4;
+  const float cells = roundf(width / 640.0f);
+  if(!isfinite(cells) || cells <= 1.0f) return 4;
+  const int half = (int)fminf(cells, (float)(INT_MAX / 2 - 1));
+  return MAX(2 * half, 4);
 }
 
 /* downscale of the flare buffer: the largest one (1, 2 or 4) that keeps the
@@ -1567,8 +1739,10 @@ static int _flare_buffer_ds(const float radius_px, const dt_iop_roi_t *roi)
 {
   int ds = radius_px >= 4.0f * OPTICALBLOOM_FLARE_MIN_RADIUS ? 4
          : radius_px >= 2.0f * OPTICALBLOOM_FLARE_MIN_RADIUS ? 2 : 1;
-  const size_t pixels = (size_t)roi->width * roi->height;
-  while(ds < 4 && pixels / ((size_t)ds * ds) > OPTICALBLOOM_FLARE_MAX_PIXELS) ds *= 2;
+  const double pixels = (double)roi->width * (double)roi->height;
+  while(ds < 4
+        && pixels / ((double)ds * (double)ds) > (double)OPTICALBLOOM_FLARE_MAX_PIXELS)
+    ds *= 2;
   return ds;
 }
 
@@ -1598,7 +1772,11 @@ static int _trail_factor(const dt_dev_pixelpipe_iop_t *piece,
 {
   float w, h;
   _image_size(piece, roi, &w, &h);
-  return MAX(1, (int)ceilf(fmaxf(w, h) / OPTICALBLOOM_TRAIL_WORK_SIZE));
+  if(!isfinite(w) || !isfinite(h)) return 1;
+  const float factor = ceilf(fmaxf(w, h) / OPTICALBLOOM_TRAIL_WORK_SIZE);
+  if(!isfinite(factor) || factor <= 1.0f) return 1;
+  if(factor >= (float)INT_MAX) return INT_MAX;
+  return (int)factor;
 }
 
 /* extent in pixels at the roi scale needed around the output for the glow
@@ -1632,12 +1810,14 @@ void modify_roi_in(dt_iop_module_t *self,
                    const dt_iop_roi_t *const roi_out,
                    dt_iop_roi_t *roi_in)
 {
+  if(!roi_in || !roi_out) return;
   *roi_in = *roi_out;
+  if(!piece || !piece->data || !_roi_dims_valid(roi_out)) return;
   const dt_iop_opticalbloom_data_t *const d = piece->data;
-  if(!d) return;
   const dt_iop_opticalbloom_params_t *const p = &d->params;
 
   const float diag = _diag_px(piece, roi_out);
+  if(!isfinite(diag)) return;
   float pad_f = _spread_support_px(p, piece, roi_out);
   const gboolean trail_on = _effects_has_trail(p->effects)
                          && p->trail_strength > 0.0f;
@@ -1652,35 +1832,101 @@ void modify_roi_in(dt_iop_module_t *self,
                          && (p->strength > 0.0f || trail_on);
   if(split_on)
     pad_f += (p->split / 100.0f) * diag;
-  if(pad_f <= 0.0f) return;
+  if(!isfinite(pad_f) || pad_f <= 0.0f) return;
 
-  const int pad = (int)ceilf(pad_f) + 8;
+  const float pad_c = fminf(pad_f, (float)INT_MAX / 4.0f);
+  const int pad = (int)ceilf(pad_c) + 8;
   float img_wf, img_hf;
   _image_size(piece, roi_out, &img_wf, &img_hf);
-  const int img_w = (int)roundf(img_wf);
-  const int img_h = (int)roundf(img_hf);
-  const int x0 = MAX(roi_out->x - pad, 0);
-  const int y0 = MAX(roi_out->y - pad, 0);
-  const int x1 = MAX(MIN(roi_out->x + roi_out->width + pad, img_w),
-                     roi_out->x + roi_out->width);
-  const int y1 = MAX(MIN(roi_out->y + roi_out->height + pad, img_h),
-                     roi_out->y + roi_out->height);
-  roi_in->x = x0;
-  roi_in->y = y0;
-  roi_in->width = x1 - x0;
-  roi_in->height = y1 - y0;
+  if(!isfinite(img_wf) || !isfinite(img_hf)) return;
+  const int64_t img_w = img_wf > 0.0f
+                      ? (img_wf >= (float)INT_MAX ? (int64_t)INT_MAX
+                                                  : (int64_t)roundf(img_wf))
+                      : 0;
+  const int64_t img_h = img_hf > 0.0f
+                      ? (img_hf >= (float)INT_MAX ? (int64_t)INT_MAX
+                                                  : (int64_t)roundf(img_hf))
+                      : 0;
+  const int64_t out_x0 = roi_out->x;
+  const int64_t out_y0 = roi_out->y;
+  const int64_t out_x1 = out_x0 + roi_out->width;
+  const int64_t out_y1 = out_y0 + roi_out->height;
+  const int64_t x0 = MAX(out_x0 - (int64_t)pad, (int64_t)0);
+  const int64_t y0 = MAX(out_y0 - (int64_t)pad, (int64_t)0);
+  const int64_t x1 = MAX(MIN(out_x1 + (int64_t)pad, img_w), out_x1);
+  const int64_t y1 = MAX(MIN(out_y1 + (int64_t)pad, img_h), out_y1);
+  if(x1 <= x0 || y1 <= y0) return;
+  roi_in->x = (int)x0;
+  roi_in->y = (int)y0;
+  roi_in->width = (int)(x1 - x0);
+  roi_in->height = (int)(y1 - y0);
+}
+
+static dt_hash_t _flare_mask_form_hash(dt_hash_t hash,
+                                       const dt_develop_t *dev,
+                                       const dt_mask_id_t formid)
+{
+  dt_masks_form_t *form = dt_masks_get_from_id(dev, formid);
+  if(!form) return hash;
+  hash = dt_hash(hash, &form->type, sizeof(form->type));
+  hash = dt_hash(hash, &form->formid, sizeof(form->formid));
+  hash = dt_hash(hash, &form->version, sizeof(form->version));
+  hash = dt_hash(hash, &form->source, sizeof(float) * 3);
+  for(const GList *points = form->points; points; points = g_list_next(points))
+  {
+    if(form->type & DT_MASKS_GROUP)
+    {
+      const dt_masks_point_group_t *grpt = points->data;
+      dt_masks_form_t *child = dt_masks_get_from_id(dev, grpt->formid);
+      if(child)
+      {
+        hash = dt_hash(hash, &grpt->state, sizeof(grpt->state));
+        hash = dt_hash(hash, &grpt->opacity, sizeof(grpt->opacity));
+        hash = _flare_mask_form_hash(hash, dev, grpt->formid);
+      }
+    }
+    else if(form->functions)
+      hash = dt_hash(hash, points->data, form->functions->point_struct_size);
+  }
+  return hash;
 }
 
 /* the source map only depends on the upstream image and on the parameters
-   that select/group the sources, not on the ghost drawing controls */
+   that select/group the sources, not on the ghost drawing controls. the
+   upstream state is hashed from history params because snapshot pipelines
+   render from history items while their module->params stay at defaults */
 static dt_hash_t _flare_source_hash(dt_iop_module_t *self,
-                                    dt_dev_pixelpipe_t *pipe,
                                     const dt_iop_opticalbloom_params_t *p,
                                     const float lum[3],
                                     const float grey)
 {
-  dt_hash_t h = dt_dev_hash_plus(self->dev, pipe, self->iop_order,
-                                 DT_DEV_TRANSFORM_DIR_BACK_EXCL);
+  dt_hash_t h = DT_INITHASH;
+  dt_pthread_mutex_lock(&self->dev->history_mutex);
+  GList *history = self->dev->history;
+  const int history_end = self->dev->history_end;
+  for(int k = 0; k < history_end && history; k++, history = g_list_next(history))
+  {
+    const dt_dev_history_item_t *hist = history->data;
+    if(!hist || !hist->module || hist->iop_order >= self->iop_order) continue;
+    const char *op = hist->op_name[0] ? hist->op_name
+                                      : (hist->module->so ? hist->module->so->op : "");
+    h = dt_hash(h, op, strlen(op));
+    h = dt_hash(h, &hist->enabled, sizeof(hist->enabled));
+    h = dt_hash(h, &hist->iop_order, sizeof(hist->iop_order));
+    h = dt_hash(h, &hist->multi_priority, sizeof(hist->multi_priority));
+    const int params_size = hist->module->params_size;
+    h = dt_hash(h, &params_size, sizeof(params_size));
+    if(hist->params && params_size > 0)
+      h = dt_hash(h, hist->params, (size_t)params_size);
+    if(hist->blend_params)
+    {
+      h = dt_hash(h, hist->blend_params, sizeof(*hist->blend_params));
+      if(hist->blend_params->mask_mode > DEVELOP_MASK_ENABLED)
+        h = _flare_mask_form_hash(h, self->dev,
+                                  hist->blend_params->mask_id);
+    }
+  }
+  dt_pthread_mutex_unlock(&self->dev->history_mutex);
   h = dt_hash(h, &self->dev->image_storage.id,
               sizeof(self->dev->image_storage.id));
   h = dt_hash(h, &p->threshold, sizeof(float));
@@ -1701,55 +1947,81 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
                                const float lum[3], const float grey,
                                _flare_draw_t draw[OPTICALBLOOM_CACHED_SOURCES])
 {
+  if(!self || !self->dev || !piece || !piece->pipe || !p || !roi || !draw)
+    return 0;
   dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
-  // the preview pipe publishes the global map; only screen canvas pipes
-  // (full / preview2) are allowed to read it back
-  const gboolean gui = self->dev->gui_attached && g;
-  const int safe_ns = CLAMP(ns, 0, OPTICALBLOOM_CACHED_SOURCES);
+  dt_iop_opticalbloom_global_data_t *gd = self->global_data;
+  const int safe_ns = src ? CLAMP(ns, 0, OPTICALBLOOM_CACHED_SOURCES) : 0;
   float img_w, img_h;
   _image_size(piece, roi, &img_w, &img_h);
+  const gboolean cache_ok = gd && isfinite(img_w) && isfinite(img_h)
+                         && img_w > 0.0f && img_h > 0.0f;
+  const gboolean is_image = dt_pipe_is_image(piece->pipe);
+  const gboolean is_preview = dt_pipe_is_preview(piece->pipe);
+  const gboolean is_canvas = dt_pipe_is_canvas(piece->pipe) && !is_image;
+  const gboolean is_snapshot = is_image && self->dev->snapshot_id != -1;
+  const gboolean gui = self->dev->gui_attached && g;
+  const gboolean whole_image = cache_ok && roi->x == 0 && roi->y == 0
+    && (float)roi->width >= 0.98f * img_w
+    && (float)roi->height >= 0.98f * img_h;
+  const gboolean publish_preview = cache_ok && gui && is_preview && whole_image;
+  const gboolean publish_full = cache_ok && gui && dt_pipe_is_full(piece->pipe)
+                             && !is_image && whole_image;
+  const gboolean can_publish = publish_preview || publish_full;
+  const gboolean wants_cache = cache_ok && (can_publish
+    || (is_canvas && gui) || is_snapshot);
+  const dt_hash_t source_hash = wants_cache
+    ? _flare_source_hash(self, p, lum, grey) : DT_INVALID_HASH;
 
-  if(gui && dt_pipe_is_preview(piece->pipe)
-     && roi->x == 0 && roi->y == 0)
+  if(can_publish)
   {
-    // the preview pipe covers the whole image: keep the sources normalized
-    const dt_hash_t source_hash =
-      _flare_source_hash(self, piece->pipe, p, lum, grey);
-    dt_print(DT_DEBUG_PIPE,
-             "[opticalbloom] cached %d flare sources from the preview pipe\n",
-             safe_ns);
-    dt_iop_gui_enter_critical_section(self);
-    const gboolean cache_changed = (g->flare_hash != source_hash);
-    g->flare_ns = safe_ns;
-    for(int s = 0; s < safe_ns; s++)
+    // keep the first full-image map for a given source state: all pipes then
+    // reconstruct exactly the same ghost positions
+    gboolean published = FALSE;
+    dt_pthread_mutex_lock(&gd->flare_lock);
+    if(gd->flare_hash != source_hash)
     {
-      g->flare_src[s].x =
-        CLAMPF((roi->x + (src[s].x + 0.5f) * (float)cell) / img_w,
-               0.0f, 1.0f);
-      g->flare_src[s].y =
-        CLAMPF((roi->y + (src[s].y + 0.5f) * (float)cell) / img_h,
-               0.0f, 1.0f);
-      for(int c = 0; c < 3; c++)
-        g->flare_src[s].color[c] = src[s].color[c];
+      gd->flare_ns = safe_ns;
+      for(int s = 0; s < safe_ns; s++)
+      {
+        gd->flare_src[s].x =
+          CLAMPF((roi->x + (src[s].x + 0.5f) * (float)cell) / img_w,
+                 0.0f, 1.0f);
+        gd->flare_src[s].y =
+          CLAMPF((roi->y + (src[s].y + 0.5f) * (float)cell) / img_h,
+                 0.0f, 1.0f);
+        for(int c = 0; c < 3; c++)
+          gd->flare_src[s].color[c] = src[s].color[c];
+      }
+      gd->flare_hash = source_hash;
+      published = TRUE;
     }
-    g->flare_hash = source_hash;
-    g->flare_cache_updated = cache_changed;
-    dt_iop_gui_leave_critical_section(self);
+    dt_pthread_mutex_unlock(&gd->flare_lock);
+    if(published)
+    {
+      dt_print(DT_DEBUG_PIPE,
+               "[opticalbloom] cached %d flare sources from the %s pipe\n",
+               safe_ns, is_preview ? "preview" : "full");
+      if(is_preview)
+      {
+        dt_iop_gui_enter_critical_section(self);
+        g->flare_cache_updated = TRUE;
+        dt_iop_gui_leave_critical_section(self);
+      }
+    }
   }
 
-  if(gui && dt_pipe_is_canvas(piece->pipe))
+  if(wants_cache)
   {
     _opticalbloom_cached_source_t cached[OPTICALBLOOM_CACHED_SOURCES];
     int cached_ns = -1;
-    const dt_hash_t h = _flare_source_hash(self, piece->pipe, p, lum, grey);
-
-    dt_iop_gui_enter_critical_section(self);
-    if(g->flare_hash == h && g->flare_ns >= 0)
+    dt_pthread_mutex_lock(&gd->flare_lock);
+    if(gd->flare_hash == source_hash && gd->flare_ns >= 0)
     {
-      cached_ns = CLAMP(g->flare_ns, 0, OPTICALBLOOM_CACHED_SOURCES);
-      for(int s = 0; s < cached_ns; s++) cached[s] = g->flare_src[s];
+      cached_ns = CLAMP(gd->flare_ns, 0, OPTICALBLOOM_CACHED_SOURCES);
+      for(int s = 0; s < cached_ns; s++) cached[s] = gd->flare_src[s];
     }
-    dt_iop_gui_leave_critical_section(self);
+    dt_pthread_mutex_unlock(&gd->flare_lock);
 
     if(cached_ns >= 0)
     {
@@ -1764,6 +2036,15 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
       }
       return cached_ns;
     }
+  }
+
+  // the live canvas must not draw a second, locally detected flare map
+  // before the whole-image map is published: wait for the preview callback
+  if(cache_ok && gui && is_canvas)
+  {
+    dt_print(DT_DEBUG_PIPE,
+             "[opticalbloom] waiting for cached flare sources\n");
+    return 0;
   }
 
   dt_print(DT_DEBUG_PIPE,
@@ -1785,6 +2066,8 @@ void process(dt_iop_module_t *self,
              const dt_iop_roi_t *const roi_in,
              const dt_iop_roi_t *const roi_out)
 {
+  if(!self || !piece || !roi_in || !roi_out || !ivoid || !ovoid) return;
+  if(!_roi_contains(roi_in, roi_out)) return;
   if(!dt_iop_have_required_input_format(4 /*we need full-color pixels*/,
                                         self,
                                         piece->colors,
@@ -1795,6 +2078,12 @@ void process(dt_iop_module_t *self,
     return;
 
   const dt_iop_opticalbloom_data_t *d = piece->data;
+  if(!d || !piece->pipe)
+  {
+    dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
+                          piece->colors, roi_in, roi_out);
+    return;
+  }
   const dt_iop_opticalbloom_params_t *p = &d->params;
 
   const gboolean stars_effect = _effects_has_stars(p->effects);
@@ -1854,28 +2143,29 @@ void process(dt_iop_module_t *self,
     return;
   }
 
-  const int pw0 = (roi_in->width + 1) / 2;
-  const int ph0 = (roi_in->height + 1) / 2;
-  const int pw1 = (pw0 + 1) / 2;
-  const int ph1 = (ph0 + 1) / 2;
-
-  float *const near = dt_alloc_align_float((size_t)pw0 * ph0 * 4);
-  float *const wide = dt_alloc_align_float((size_t)pw1 * ph1 * 4);
-  float *const stars = do_stars
-                     ? dt_alloc_align_float((size_t)pw1 * ph1 * 4)
-                     : NULL;
+  const int pw0 = _ceil_div_pos(roi_in->width, 2);
+  const int ph0 = _ceil_div_pos(roi_in->height, 2);
+  const int pw1 = _ceil_div_pos(pw0, 2);
+  const int ph1 = _ceil_div_pos(ph0, 2);
   // the ghosts are drawn at their own resolution, from a coarse source map
-  const int flare_w = (roi_in->width + flare_ds - 1) / flare_ds;
-  const int flare_h = (roi_in->height + flare_ds - 1) / flare_ds;
+  const int flare_w = _ceil_div_pos(roi_in->width, flare_ds);
+  const int flare_h = _ceil_div_pos(roi_in->height, flare_ds);
   const int cell_near = flare_cell / 2;
-  const int smap_w = (pw0 + cell_near - 1) / cell_near;
-  const int smap_h = (ph0 + cell_near - 1) / cell_near;
-  float *const flare = do_flare
-                     ? dt_alloc_align_float((size_t)flare_w * flare_h * 4)
-                     : NULL;
-  float *const smap = do_flare
-                    ? dt_alloc_align_float((size_t)smap_w * smap_h * 4)
-                    : NULL;
+  const int smap_w = _ceil_div_pos(pw0, cell_near);
+  const int smap_h = _ceil_div_pos(ph0, cell_near);
+  if(pw0 < 1 || ph0 < 1 || pw1 < 1 || ph1 < 1
+     || flare_w < 1 || flare_h < 1 || smap_w < 1 || smap_h < 1)
+  {
+    dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
+                          piece->colors, roi_in, roi_out);
+    return;
+  }
+
+  float *const near = _alloc_4c(pw0, ph0);
+  float *const wide = _alloc_4c(pw1, ph1);
+  float *const stars = do_stars ? _alloc_4c(pw1, ph1) : NULL;
+  float *const flare = do_flare ? _alloc_4c(flare_w, flare_h) : NULL;
+  float *const smap = do_flare ? _alloc_4c(smap_w, smap_h) : NULL;
 
   if(!near || !wide || (do_stars && !stars) || (do_flare && (!flare || !smap)))
   {
@@ -2003,39 +2293,42 @@ void process(dt_iop_module_t *self,
   if(do_trail)
   {
     trail_factor = _trail_factor(piece, roi_in);
-    trail_w = (roi_in->width + trail_factor - 1) / trail_factor;
-    trail_h = (roi_in->height + trail_factor - 1) / trail_factor;
+    trail_w = _ceil_div_pos(roi_in->width, trail_factor);
+    trail_h = _ceil_div_pos(roi_in->height, trail_factor);
     const float diag_px = _diag_px(piece, roi_in);
     const float tau = (p->trail_length / 100.0f) * diag_px / (float)trail_factor;
     const float sigma = (p->trail_width / 100.0f) * diag_px / (float)trail_factor;
     const float theta = p->trail_angle * M_PI_F / 180.0f;
     const float ct = cosf(theta);
     const float st = sinf(theta);
-    const int rw = (int)ceilf((float)trail_w * fabsf(ct)
-                              + (float)trail_h * fabsf(st)) + 2;
-    const int rh = (int)ceilf((float)trail_w * fabsf(st)
-                              + (float)trail_h * fabsf(ct)) + 2;
-    const float a_scalar = expf(-1.0f / fmaxf(tau, 1e-3f));
-    const float a[3] = { a_scalar, a_scalar, a_scalar };
+    int rw = 0;
+    int rh = 0;
+    float *trot = NULL;
+    float *ttmp = NULL;
+    float *tback = NULL;
 
-    trail = dt_alloc_align_float((size_t)trail_w * trail_h * 4);
-    float *const trot = dt_alloc_align_float((size_t)rw * rh * 4);
-    float *const ttmp = dt_alloc_align_float((size_t)rw * rh * 4);
-    float *const tback = trail_both
-                       ? dt_alloc_align_float((size_t)rw * rh * 4)
-                       : NULL;
-
-    gboolean trail_ok = trail && trot && ttmp && (!trail_both || tback);
+    gboolean trail_ok = isfinite(diag_px) && trail_w >= 1 && trail_h >= 1
+                     && _rotated_size(trail_w, trail_h, ct, st, &rw, &rh);
     if(trail_ok)
     {
-      _trail_extract((const float *)ivoid, roi_in->width, roi_in->height,
-                     trail, trail_w, trail_h, trail_factor, lum, t0, t1);
-      _trail_rotate(trail, trot, trail_w, trail_h, rw, rh, ct, st);
-      trail_ok = _trail_run(trot, tback, rw, rh, a, trail_both);
+      const float a_scalar = expf(-1.0f / fmaxf(tau, 1e-3f));
+      const float a[3] = { a_scalar, a_scalar, a_scalar };
+      trail = _alloc_4c(trail_w, trail_h);
+      trot = _alloc_4c(rw, rh);
+      ttmp = _alloc_4c(rw, rh);
+      tback = trail_both ? _alloc_4c(rw, rh) : NULL;
+      trail_ok = trail && trot && ttmp && (!trail_both || tback);
       if(trail_ok)
-        trail_ok = _convolve_1d_4c(trot, ttmp, rw, rh, sigma, 0.0f, 1.0f);
-      if(trail_ok)
-        _trail_unrotate(ttmp, trail, trail_w, trail_h, rw, rh, ct, st);
+      {
+        _trail_extract((const float *)ivoid, roi_in->width, roi_in->height,
+                       trail, trail_w, trail_h, trail_factor, lum, t0, t1);
+        _trail_rotate(trail, trot, trail_w, trail_h, rw, rh, ct, st);
+        trail_ok = _trail_run(trot, tback, rw, rh, a, trail_both);
+        if(trail_ok)
+          trail_ok = _convolve_1d_4c(trot, ttmp, rw, rh, sigma, 0.0f, 1.0f);
+        if(trail_ok)
+          _trail_unrotate(ttmp, trail, trail_w, trail_h, rw, rh, ct, st);
+      }
     }
 
     dt_free_align(trot);
@@ -2101,7 +2394,8 @@ void process(dt_iop_module_t *self,
   for(int j = 0; j < roi_out->height; j++)
   {
     const float *in = (const float *)ivoid
-                      + (size_t)4 * (in_width * (j + oy) + ox);
+                      + (size_t)4 * ((size_t)in_width * (size_t)(j + oy)
+                                     + (size_t)ox);
     float *out = (float *)ovoid + (size_t)4 * out_width * j;
 
     const float y_rel = (float)(j + oy);
@@ -2305,7 +2599,8 @@ static cl_int _convolve_1d_cl(const int devid,
                               const float dy,
                               const cl_mem dev_kernel)
 {
-  if(sigma < 0.1f)
+  if(w <= 0 || h <= 0) return CL_SUCCESS;
+  if(!isfinite(sigma) || sigma < 0.1f)
   {
     // the CPU path copies the buffer below that sigma; one tap does the same
     const float one = 1.0f;
@@ -2339,6 +2634,13 @@ static cl_int _copy_roi_cl(const dt_iop_opticalbloom_global_data_t *const gd,
            CLARGINT(roi_out->y - roi_in->y));
 }
 
+static cl_mem _alloc_dev_4c(const int devid, const int w, const int h)
+{
+  size_t bytes = 0;
+  if(!_bytes_4c(w, h, &bytes)) return NULL;
+  return dt_opencl_alloc_device_buffer(devid, bytes);
+}
+
 int process_cl(dt_iop_module_t *self,
                dt_dev_pixelpipe_iop_t *piece,
                cl_mem dev_in,
@@ -2346,12 +2648,16 @@ int process_cl(dt_iop_module_t *self,
                const dt_iop_roi_t *const roi_in,
                const dt_iop_roi_t *const roi_out)
 {
+  if(!self || !piece || !piece->pipe || !roi_in || !roi_out
+     || !dev_in || !dev_out)
+    return DT_OPENCL_PROCESS_CL;
   const dt_iop_opticalbloom_data_t *const d = piece->data;
-  const dt_iop_opticalbloom_params_t *const p = &d->params;
   const dt_iop_opticalbloom_global_data_t *const gd = self->global_data;
+  if(!d || !gd) return DT_OPENCL_PROCESS_CL;
+  const dt_iop_opticalbloom_params_t *const p = &d->params;
 
   if(piece->colors != 4) return DT_OPENCL_PROCESS_CL;
-  if(roi_in->width < 1 || roi_in->height < 1) return CL_SUCCESS;
+  if(!_roi_contains(roi_in, roi_out)) return CL_SUCCESS;
 
   const int devid = piece->pipe->devid;
   const int in_w = roi_in->width;
@@ -2418,34 +2724,35 @@ int process_cl(dt_iop_module_t *self,
              CLARGFLOAT(t0), CLARGFLOAT(t1), CLARGFLOAT(add));
   }
 
-  const int pw0 = (in_w + 1) / 2;
-  const int ph0 = (in_h + 1) / 2;
-  const int pw1 = (pw0 + 1) / 2;
-  const int ph1 = (ph0 + 1) / 2;
-  const int flare_w = (in_w + flare_ds - 1) / flare_ds;
-  const int flare_h = (in_h + flare_ds - 1) / flare_ds;
+  const int pw0 = _ceil_div_pos(in_w, 2);
+  const int ph0 = _ceil_div_pos(in_h, 2);
+  const int pw1 = _ceil_div_pos(pw0, 2);
+  const int ph1 = _ceil_div_pos(ph0, 2);
+  const int flare_w = _ceil_div_pos(in_w, flare_ds);
+  const int flare_h = _ceil_div_pos(in_h, flare_ds);
   const int cell_near = flare_cell / 2;
-  const int smap_w = (pw0 + cell_near - 1) / cell_near;
-  const int smap_h = (ph0 + cell_near - 1) / cell_near;
+  const int smap_w = _ceil_div_pos(pw0, cell_near);
+  const int smap_h = _ceil_div_pos(ph0, cell_near);
+  if(pw0 < 1 || ph0 < 1 || pw1 < 1 || ph1 < 1
+     || flare_w < 1 || flare_h < 1 || smap_w < 1 || smap_h < 1)
+    return DT_OPENCL_PROCESS_CL;
   const gboolean aniso = do_halo && p->anisotropy > 0.001f;
 
   const int trail_factor = _trail_factor(piece, roi_in);
-  const int trail_w = do_trail ? (in_w + trail_factor - 1) / trail_factor : 0;
-  const int trail_h = do_trail ? (in_h + trail_factor - 1) / trail_factor : 0;
+  const int trail_w = do_trail ? _ceil_div_pos(in_w, trail_factor) : 0;
+  const int trail_h = do_trail ? _ceil_div_pos(in_h, trail_factor) : 0;
   const float trail_diag = _diag_px(piece, roi_in);
   const float trail_tau = (p->trail_length / 100.0f) * trail_diag / (float)trail_factor;
   const float trail_sigma = (p->trail_width / 100.0f) * trail_diag / (float)trail_factor;
   const float trail_theta = p->trail_angle * M_PI_F / 180.0f;
   const float trail_ct = cosf(trail_theta);
   const float trail_st = sinf(trail_theta);
-  const int trail_rw = do_trail
-                     ? (int)ceilf((float)trail_w * fabsf(trail_ct)
-                                  + (float)trail_h * fabsf(trail_st)) + 2
-                     : 0;
-  const int trail_rh = do_trail
-                     ? (int)ceilf((float)trail_w * fabsf(trail_st)
-                                  + (float)trail_h * fabsf(trail_ct)) + 2
-                     : 0;
+  int trail_rw = 0;
+  int trail_rh = 0;
+  if(do_trail && (!isfinite(trail_diag) || trail_w < 1 || trail_h < 1
+                  || !_rotated_size(trail_w, trail_h, trail_ct, trail_st,
+                                    &trail_rw, &trail_rh)))
+    return DT_OPENCL_PROCESS_CL;
 
   cl_int err = CL_SUCCESS;
   cl_mem dev_near = NULL, dev_wide = NULL, dev_stars = NULL, dev_tmp = NULL;
@@ -2459,49 +2766,53 @@ int process_cl(dt_iop_module_t *self,
   if(do_stars)
   {
     const int axes = branches / 2;
+    if(axes <= 0) return DT_OPENCL_PROCESS_CL;
     const float theta0 = p->star_angle * M_PI_F / 180.0f;
     const float angle_step = M_PI_F / (float)axes;
     for(int ax = 0; ax < axes; ax++)
     {
       const float theta = theta0 + (float)ax * angle_step;
-      const float c = fabsf(cosf(theta));
-      const float s = fabsf(sinf(theta));
-      star_max_rw = MAX(star_max_rw,
-                        (int)ceilf((float)pw1 * c + (float)ph1 * s) + 2);
-      star_max_rh = MAX(star_max_rh,
-                        (int)ceilf((float)pw1 * s + (float)ph1 * c) + 2);
+      int rw = 0;
+      int rh = 0;
+      if(!_rotated_size(pw1, ph1, cosf(theta), sinf(theta), &rw, &rh))
+        return DT_OPENCL_PROCESS_CL;
+      star_max_rw = MAX(star_max_rw, rw);
+      star_max_rh = MAX(star_max_rh, rh);
     }
+    if(star_max_rw < 1 || star_max_rh < 1)
+      return DT_OPENCL_PROCESS_CL;
   }
 
-  const size_t near_bytes = (size_t)pw0 * ph0 * 4 * sizeof(float);
+  size_t near_bytes = 0;
+  size_t smap_bytes = 0;
+  if(!_bytes_4c(pw0, ph0, &near_bytes)
+     || (do_flare && !_bytes_4c(smap_w, smap_h, &smap_bytes)))
+  {
+    err = CL_MEM_OBJECT_ALLOCATION_FAILURE;
+    goto cleanup;
+  }
   dev_near = dt_opencl_alloc_device_buffer(devid, near_bytes);
-  dev_wide = dt_opencl_alloc_device_buffer(devid, (size_t)pw1 * ph1 * 4 * sizeof(float));
+  dev_wide = _alloc_dev_4c(devid, pw1, ph1);
   if(do_stars)
   {
-    dev_stars = dt_opencl_alloc_device_buffer(devid, (size_t)pw1 * ph1 * 4 * sizeof(float));
-    dev_srot = dt_opencl_alloc_device_buffer(devid,
-                 (size_t)star_max_rw * star_max_rh * 4 * sizeof(float));
-    dev_sback = dt_opencl_alloc_device_buffer(devid,
-                 (size_t)star_max_rw * star_max_rh * 4 * sizeof(float));
+    dev_stars = _alloc_dev_4c(devid, pw1, ph1);
+    dev_srot = _alloc_dev_4c(devid, star_max_rw, star_max_rh);
+    dev_sback = _alloc_dev_4c(devid, star_max_rw, star_max_rh);
   }
   if(do_flare)
   {
-    dev_flare = dt_opencl_alloc_device_buffer(devid, (size_t)flare_w * flare_h * 4 * sizeof(float));
-    dev_smap = dt_opencl_alloc_device_buffer(devid, (size_t)smap_w * smap_h * 4 * sizeof(float));
+    dev_flare = _alloc_dev_4c(devid, flare_w, flare_h);
+    dev_smap = dt_opencl_alloc_device_buffer(devid, smap_bytes);
   }
   if(do_stars || aniso)
     dev_tmp = dt_opencl_alloc_device_buffer(devid, near_bytes);
   if(do_trail)
   {
-    dev_ttrail = dt_opencl_alloc_device_buffer(devid,
-                   (size_t)trail_w * trail_h * 4 * sizeof(float));
-    dev_trot = dt_opencl_alloc_device_buffer(devid,
-                 (size_t)trail_rw * trail_rh * 4 * sizeof(float));
-    dev_ttmp = dt_opencl_alloc_device_buffer(devid,
-                 (size_t)trail_rw * trail_rh * 4 * sizeof(float));
+    dev_ttrail = _alloc_dev_4c(devid, trail_w, trail_h);
+    dev_trot = _alloc_dev_4c(devid, trail_rw, trail_rh);
+    dev_ttmp = _alloc_dev_4c(devid, trail_rw, trail_rh);
     if(trail_both)
-      dev_tback = dt_opencl_alloc_device_buffer(devid,
-                    (size_t)trail_rw * trail_rh * 4 * sizeof(float));
+      dev_tback = _alloc_dev_4c(devid, trail_rw, trail_rh);
   }
 
   if(!dev_near || !dev_wide || (do_stars && (!dev_stars || !dev_srot || !dev_sback))
@@ -2519,11 +2830,15 @@ int process_cl(dt_iop_module_t *self,
     int max_taps = 1;
     if(aniso)
     {
-      const float sigma = 0.25f * radius_px * sqrtf(ratio);
-      max_taps = MAX(max_taps, 2 * (int)ceilf(3.0f * sigma) + 1);
+      const float sqrt_ratio = sqrtf(ratio);
+      const float sigma_long = 0.25f * radius_px * sqrt_ratio;
+      const float sigma_short = fmaxf(0.25f * radius_px / sqrt_ratio, 0.6f);
+      max_taps = MAX(max_taps, _convolve_1d_taps(sigma_long));
+      max_taps = MAX(max_taps, _convolve_1d_taps(sigma_short));
     }
     if(do_trail)
-      max_taps = MAX(max_taps, 2 * (int)ceilf(3.0f * trail_sigma) + 1);
+      max_taps = MAX(max_taps, _convolve_1d_taps(trail_sigma));
+    max_taps = MAX(max_taps, 1);
     dev_kernel = dt_opencl_alloc_device_buffer(devid, (size_t)max_taps * sizeof(float));
     if(!dev_kernel) { err = CL_MEM_OBJECT_ALLOCATION_FAILURE; goto cleanup; }
   }
@@ -2548,11 +2863,11 @@ int process_cl(dt_iop_module_t *self,
             CLARGINT(flare_cell));
     if(err != CL_SUCCESS) goto cleanup;
 
-    host_smap = dt_alloc_align_float((size_t)smap_w * smap_h * 4);
+    host_smap = _alloc_4c(smap_w, smap_h);
     if(!host_smap) { err = DT_OPENCL_SYSMEM_ALLOCATION; goto cleanup; }
 
     err = dt_opencl_read_buffer_from_device(devid, host_smap, dev_smap, 0,
-            (size_t)smap_w * smap_h * 4 * sizeof(float), CL_TRUE);
+            smap_bytes, CL_TRUE);
     if(err != CL_SUCCESS) goto cleanup;
 
     // the sources and the draw list stay on the CPU: the map is small, and it
@@ -2647,10 +2962,13 @@ int process_cl(dt_iop_module_t *self,
       const float theta = theta0 + (float)ax * angle_step;
       const float c = cosf(theta);
       const float s = sinf(theta);
-      const int rw = (int)ceilf((float)pw1 * fabsf(c)
-                                + (float)ph1 * fabsf(s)) + 2;
-      const int rh = (int)ceilf((float)pw1 * fabsf(s)
-                                + (float)ph1 * fabsf(c)) + 2;
+      int rw = 0;
+      int rh = 0;
+      if(!_rotated_size(pw1, ph1, c, s, &rw, &rh))
+      {
+        err = CL_INVALID_WORK_GROUP_SIZE;
+        goto cleanup;
+      }
 
       // negate s so the rotated rows follow the same (c, s) direction as the
       // old direct convolution
@@ -2868,6 +3186,18 @@ void tiling_callback(dt_iop_module_t *self,
                      const dt_iop_roi_t *roi_out,
                      dt_develop_tiling_t *tiling)
 {
+  if(!tiling) return;
+  tiling->factor = 1.0f;
+  tiling->factor_cl = 1.0f;
+  tiling->maxbuf = 1.0f;
+  tiling->maxbuf_cl = 1.0f;
+  tiling->overhead = 0;
+  tiling->overlap = 0;
+  tiling->align = 4;
+  if(!piece || !piece->data || !roi_in || !roi_out
+     || !_roi_dims_valid(roi_in) || !_roi_dims_valid(roi_out))
+    return;
+
   const dt_iop_opticalbloom_data_t *d = piece->data;
   const float star_px = _star_length_px(&d->params, piece, roi_in);
   const gboolean do_stars = _effects_has_stars(d->params.effects)
@@ -2892,6 +3222,7 @@ void tiling_callback(dt_iop_module_t *self,
                        : 0.0f;
   const float support = _spread_support_px(&d->params, piece, roi_in)
                       + split_px;
+  if(!isfinite(support) || support < 0.0f) return;
 
   const float flare_radius_px = _flare_radius_px(&d->params, piece, roi_in);
   const int flare_ds = _flare_buffer_ds(flare_radius_px, roi_in);
@@ -2908,22 +3239,23 @@ void tiling_callback(dt_iop_module_t *self,
   // in + out + half-res glow and its blur temp + quarter-res wide, stars
   // (quarter-res result plus rotated and backward buffers), flare,
   // source-map and trail temporaries
-  tiling->factor = 2.0f + 0.25f + 0.25f + 0.0625f
-                 + (do_stars ? 0.3125f : 0.0f)
-                 + flare_factor + smap_factor + trail_mem;
+  const float factor = 2.0f + 0.25f + 0.25f + 0.0625f
+                     + (do_stars ? 0.3125f : 0.0f)
+                     + flare_factor + smap_factor + trail_mem;
+  if(!isfinite(factor) || factor <= 0.0f) return;
+  tiling->factor = factor;
   tiling->factor_cl = tiling->factor;
-  tiling->maxbuf = 1.0f;
-  tiling->maxbuf_cl = 1.0f;
-  tiling->overhead = 0;
-  tiling->overlap = do_flare ? 0 : (int)ceilf(support) + 8;
+  tiling->overlap = do_flare
+                  ? 0
+                  : (int)ceilf(fminf(support, (float)INT_MAX - 8.0f)) + 8;
   tiling->align = 4;
 }
 
 static void _preview_pipe_finished_callback(gpointer instance,
                                             dt_iop_module_t *self)
 {
+  if(!self || !self->gui_data || !self->enabled) return;
   dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
-  if(!g || !self->enabled) return;
 
   dt_iop_gui_enter_critical_section(self);
   const gboolean updated = g->flare_cache_updated;
@@ -2940,8 +3272,6 @@ void gui_init(dt_iop_module_t *self)
   dt_iop_opticalbloom_gui_data_t *g = IOP_GUI_ALLOC(opticalbloom);
   GtkWidget *main_box = self->widget = dt_gui_vbox();
 
-  g->flare_hash = DT_INVALID_HASH;
-  g->flare_ns = -1;
   g->flare_cache_updated = FALSE;
 
   dt_gui_box_add(main_box, dt_ui_section_label_new(C_("section", "source")));
@@ -3204,6 +3534,7 @@ void gui_cleanup(dt_iop_module_t *self)
 
 void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
 {
+  if(!self || !self->gui_data || !self->params) return;
   dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
   const dt_iop_opticalbloom_params_t *p = self->params;
 
@@ -3257,10 +3588,19 @@ void gui_update(dt_iop_module_t *self)
 
 void init_global(dt_iop_module_so_t *self)
 {
+  if(!self) return;
+  dt_iop_opticalbloom_global_data_t *gd = calloc(1, sizeof(*gd));
+  if(!gd)
+  {
+    self->data = NULL;
+    return;
+  }
+  self->data = gd;
+  dt_pthread_mutex_init(&gd->flare_lock, NULL);
+  gd->flare_hash = DT_INVALID_HASH;
+  gd->flare_ns = -1;
 #ifdef HAVE_OPENCL
   const int program = 47; // opticalbloom.cl, from programs.conf
-  dt_iop_opticalbloom_global_data_t *gd = malloc(sizeof(*gd));
-  self->data = gd;
   gd->kernel_extract    = dt_opencl_create_kernel(program, "opticalbloom_extract");
   gd->kernel_downsample2 = dt_opencl_create_kernel(program, "opticalbloom_downsample2");
   gd->kernel_box        = dt_opencl_create_kernel(program, "opticalbloom_box");
@@ -3276,35 +3616,33 @@ void init_global(dt_iop_module_so_t *self)
   gd->kernel_trail_rotate = dt_opencl_create_kernel(program, "opticalbloom_trail_rotate");
   gd->kernel_trail_unrotate = dt_opencl_create_kernel(program, "opticalbloom_trail_unrotate");
   gd->kernel_trail_run = dt_opencl_create_kernel(program, "opticalbloom_trail_run");
-#else
-  self->data = NULL;
 #endif
 }
 
 void cleanup_global(dt_iop_module_so_t *self)
 {
-#ifdef HAVE_OPENCL
+  if(!self || !self->data) return;
   dt_iop_opticalbloom_global_data_t *gd = self->data;
-  if(gd)
-  {
-    dt_opencl_free_kernel(gd->kernel_extract);
-    dt_opencl_free_kernel(gd->kernel_downsample2);
-    dt_opencl_free_kernel(gd->kernel_box);
-    dt_opencl_free_kernel(gd->kernel_convolve1d);
-    dt_opencl_free_kernel(gd->kernel_accumulate);
-    dt_opencl_free_kernel(gd->kernel_flare_add);
-    dt_opencl_free_kernel(gd->kernel_saturate);
-    dt_opencl_free_kernel(gd->kernel_combine);
-    dt_opencl_free_kernel(gd->kernel_pointwise);
-    dt_opencl_free_kernel(gd->kernel_clear);
-    dt_opencl_free_kernel(gd->kernel_copy);
-    dt_opencl_free_kernel(gd->kernel_trail_extract);
-    dt_opencl_free_kernel(gd->kernel_trail_rotate);
-    dt_opencl_free_kernel(gd->kernel_trail_unrotate);
-    dt_opencl_free_kernel(gd->kernel_trail_run);
-    free(self->data);
-  }
+#ifdef HAVE_OPENCL
+  dt_opencl_free_kernel(gd->kernel_extract);
+  dt_opencl_free_kernel(gd->kernel_downsample2);
+  dt_opencl_free_kernel(gd->kernel_box);
+  dt_opencl_free_kernel(gd->kernel_convolve1d);
+  dt_opencl_free_kernel(gd->kernel_accumulate);
+  dt_opencl_free_kernel(gd->kernel_flare_add);
+  dt_opencl_free_kernel(gd->kernel_saturate);
+  dt_opencl_free_kernel(gd->kernel_combine);
+  dt_opencl_free_kernel(gd->kernel_pointwise);
+  dt_opencl_free_kernel(gd->kernel_clear);
+  dt_opencl_free_kernel(gd->kernel_copy);
+  dt_opencl_free_kernel(gd->kernel_trail_extract);
+  dt_opencl_free_kernel(gd->kernel_trail_rotate);
+  dt_opencl_free_kernel(gd->kernel_trail_unrotate);
+  dt_opencl_free_kernel(gd->kernel_trail_run);
 #endif
+  dt_pthread_mutex_destroy(&gd->flare_lock);
+  free(gd);
+  self->data = NULL;
 }
 
 // clang-format off
