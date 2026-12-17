@@ -42,29 +42,53 @@
 
 DT_MODULE_INTROSPECTION(2, dt_iop_opticalbloom_params_t)
 
-typedef enum dt_iop_opticalbloom_effect_t
+typedef enum dt_iop_opticalbloom_effects_t
 {
-  DT_OPTICALBLOOM_EFFECT_NONE = 0,   // $DESCRIPTION: "none"
-  DT_OPTICALBLOOM_EFFECT_STARS = 1,  // $DESCRIPTION: "diffraction stars"
-  DT_OPTICALBLOOM_EFFECT_FLARE = 2,  // $DESCRIPTION: "lens flare"
-  DT_OPTICALBLOOM_EFFECT_TRAIL = 3,  // $DESCRIPTION: "light trail"
-} dt_iop_opticalbloom_effect_t;
+  DT_OPTICALBLOOM_EFFECTS_NONE = 0,             // $DESCRIPTION: "none"
+  DT_OPTICALBLOOM_EFFECTS_STARS = 1,            // $DESCRIPTION: "diffraction stars"
+  DT_OPTICALBLOOM_EFFECTS_FLARE = 2,            // $DESCRIPTION: "lens flare"
+  DT_OPTICALBLOOM_EFFECTS_TRAIL = 3,            // $DESCRIPTION: "light trail"
+  DT_OPTICALBLOOM_EFFECTS_STARS_FLARE = 4,      // $DESCRIPTION: "stars + flare"
+  DT_OPTICALBLOOM_EFFECTS_STARS_TRAIL = 5,      // $DESCRIPTION: "stars + trail"
+  DT_OPTICALBLOOM_EFFECTS_FLARE_TRAIL = 6,      // $DESCRIPTION: "flare + trail"
+  DT_OPTICALBLOOM_EFFECTS_ALL = 7,              // $DESCRIPTION: "stars + flare + trail"
+} dt_iop_opticalbloom_effects_t;
 
-typedef enum dt_iop_opticalbloom_stars_t
+/* the enum values follow the combobox order, not a bitmask: decode them
+   through these helpers instead of testing bits */
+static inline gboolean _effects_has_stars(const dt_iop_opticalbloom_effects_t e)
 {
-  DT_OPTICALBLOOM_STARS_4 = 0, // $DESCRIPTION: "4 branches"
-  DT_OPTICALBLOOM_STARS_6 = 1, // $DESCRIPTION: "6 branches"
-  DT_OPTICALBLOOM_STARS_8 = 2, // $DESCRIPTION: "8 branches"
-} dt_iop_opticalbloom_stars_t;
+  return e == DT_OPTICALBLOOM_EFFECTS_STARS
+      || e == DT_OPTICALBLOOM_EFFECTS_STARS_FLARE
+      || e == DT_OPTICALBLOOM_EFFECTS_STARS_TRAIL
+      || e == DT_OPTICALBLOOM_EFFECTS_ALL;
+}
+
+static inline gboolean _effects_has_flare(const dt_iop_opticalbloom_effects_t e)
+{
+  return e == DT_OPTICALBLOOM_EFFECTS_FLARE
+      || e == DT_OPTICALBLOOM_EFFECTS_STARS_FLARE
+      || e == DT_OPTICALBLOOM_EFFECTS_FLARE_TRAIL
+      || e == DT_OPTICALBLOOM_EFFECTS_ALL;
+}
+
+static inline gboolean _effects_has_trail(const dt_iop_opticalbloom_effects_t e)
+{
+  return e == DT_OPTICALBLOOM_EFFECTS_TRAIL
+      || e == DT_OPTICALBLOOM_EFFECTS_STARS_TRAIL
+      || e == DT_OPTICALBLOOM_EFFECTS_FLARE_TRAIL
+      || e == DT_OPTICALBLOOM_EFFECTS_ALL;
+}
 
 typedef enum dt_iop_opticalbloom_aperture_t
 {
   DT_OPTICALBLOOM_APERTURE_CIRCLE = 0, // $DESCRIPTION: "circle"
-  DT_OPTICALBLOOM_APERTURE_5 = 1,      // $DESCRIPTION: "5 blades"
-  DT_OPTICALBLOOM_APERTURE_6 = 2,      // $DESCRIPTION: "6 blades"
-  DT_OPTICALBLOOM_APERTURE_7 = 3,      // $DESCRIPTION: "7 blades"
-  DT_OPTICALBLOOM_APERTURE_8 = 4,      // $DESCRIPTION: "8 blades"
-  DT_OPTICALBLOOM_APERTURE_9 = 5,      // $DESCRIPTION: "9 blades"
+  DT_OPTICALBLOOM_APERTURE_4 = 1,      // $DESCRIPTION: "4 blades"
+  DT_OPTICALBLOOM_APERTURE_5 = 2,      // $DESCRIPTION: "5 blades"
+  DT_OPTICALBLOOM_APERTURE_6 = 3,      // $DESCRIPTION: "6 blades"
+  DT_OPTICALBLOOM_APERTURE_7 = 4,      // $DESCRIPTION: "7 blades"
+  DT_OPTICALBLOOM_APERTURE_8 = 5,      // $DESCRIPTION: "8 blades"
+  DT_OPTICALBLOOM_APERTURE_9 = 6,      // $DESCRIPTION: "9 blades"
 } dt_iop_opticalbloom_aperture_t;
 
 typedef enum dt_iop_opticalbloom_trail_t
@@ -93,11 +117,11 @@ typedef struct dt_iop_opticalbloom_params_t
   float tint;            // $MIN: -1.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "tint"
   float saturation;      // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 1.0 $DESCRIPTION: "saturation"
   float halation;        // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "halation"
-  dt_iop_opticalbloom_effect_t effect; // $DEFAULT: DT_OPTICALBLOOM_EFFECT_NONE $DESCRIPTION: "effect"
-  dt_iop_opticalbloom_stars_t stars;   // $DEFAULT: DT_OPTICALBLOOM_STARS_4 $DESCRIPTION: "branches"
+  dt_iop_opticalbloom_effects_t effects; // $DEFAULT: DT_OPTICALBLOOM_EFFECTS_NONE $DESCRIPTION: "effects"
   float star_strength;   // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.25 $DESCRIPTION: "star strength"
   float star_length;     // $MIN: 0.0 $MAX: 20.0 $DEFAULT: 3.0 $DESCRIPTION: "star length"
   float star_angle;      // $MIN: -90.0 $MAX: 90.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "star angle"
+  float star_dispersion; // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $STEP: 0.01 $DESCRIPTION: "star dispersion"
   float flare_strength;  // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.05 $STEP: 0.001 $DESCRIPTION: "flare strength"
   int flare_ghosts;      // $MIN: 1 $MAX: 5 $DEFAULT: 2 $DESCRIPTION: "ghosts"
   float flare_ring;      // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.5 $DESCRIPTION: "ring"
@@ -134,8 +158,8 @@ typedef struct dt_iop_opticalbloom_params_v1_t
   float tint;
   float saturation;
   float halation;
-  dt_iop_opticalbloom_effect_t effect;
-  dt_iop_opticalbloom_stars_t stars;
+  int effect;
+  int stars;
   float star_strength;
   float star_length;
   float star_angle;
@@ -147,7 +171,7 @@ typedef struct dt_iop_opticalbloom_params_v1_t
   float flare_angle;
   float flare_size;
   float flare_softness;
-  dt_iop_opticalbloom_aperture_t flare_aperture;
+  int flare_aperture;
   float flare_tint;
   float flare_saturation;
 } dt_iop_opticalbloom_params_v1_t;
@@ -204,8 +228,6 @@ int legacy_params(dt_iop_module_t *self,
     n->tint = old->tint;
     n->saturation = old->saturation;
     n->halation = old->halation;
-    n->effect = old->effect;
-    n->stars = old->stars;
     n->star_strength = old->star_strength;
     n->star_length = old->star_length;
     n->star_angle = old->star_angle;
@@ -217,7 +239,28 @@ int legacy_params(dt_iop_module_t *self,
     n->flare_angle = old->flare_angle;
     n->flare_size = old->flare_size;
     n->flare_softness = old->flare_softness;
-    n->flare_aperture = old->flare_aperture;
+    static const dt_iop_opticalbloom_aperture_t aperture_map[6] = {
+      DT_OPTICALBLOOM_APERTURE_CIRCLE,
+      DT_OPTICALBLOOM_APERTURE_5,
+      DT_OPTICALBLOOM_APERTURE_6,
+      DT_OPTICALBLOOM_APERTURE_7,
+      DT_OPTICALBLOOM_APERTURE_8,
+      DT_OPTICALBLOOM_APERTURE_9,
+    };
+    dt_iop_opticalbloom_aperture_t aperture = DT_OPTICALBLOOM_APERTURE_CIRCLE;
+    if(old->flare_aperture >= 1 && old->flare_aperture <= 5)
+      aperture = aperture_map[old->flare_aperture];
+    if(old->effect == 1)
+    {
+      // old star branch count becomes the aperture that produces it
+      if(old->stars == 0) aperture = DT_OPTICALBLOOM_APERTURE_4;
+      else if(old->stars == 1) aperture = DT_OPTICALBLOOM_APERTURE_6;
+      else if(old->stars == 2) aperture = DT_OPTICALBLOOM_APERTURE_8;
+    }
+    n->effects = old->effect == 1 ? DT_OPTICALBLOOM_EFFECTS_STARS
+               : old->effect == 2 ? DT_OPTICALBLOOM_EFFECTS_FLARE
+               : DT_OPTICALBLOOM_EFFECTS_NONE;
+    n->flare_aperture = aperture;
     n->flare_tint = old->flare_tint;
     n->flare_saturation = old->flare_saturation;
 
@@ -276,11 +319,11 @@ typedef struct dt_iop_opticalbloom_gui_data_t
   GtkWidget *tint;
   GtkWidget *saturation;
   GtkWidget *halation;
-  GtkWidget *effect;
-  GtkWidget *stars;
+  GtkWidget *effects;
   GtkWidget *star_strength;
   GtkWidget *star_length;
   GtkWidget *star_angle;
+  GtkWidget *star_dispersion;
   GtkWidget *flare_strength;
   GtkWidget *flare_ghosts;
   GtkWidget *flare_ring;
@@ -398,8 +441,8 @@ void init_presets(dt_iop_module_so_t *self)
   p.threshold = 1.0f;
   p.radius = 1.0f;
   p.strength = 0.3f;
-  p.effect = DT_OPTICALBLOOM_EFFECT_STARS;
-  p.stars = DT_OPTICALBLOOM_STARS_6;
+  p.effects = DT_OPTICALBLOOM_EFFECTS_STARS;
+  p.flare_aperture = DT_OPTICALBLOOM_APERTURE_6;
   p.star_strength = 0.5f;
   p.star_length = 5.0f;
   dt_gui_presets_add_generic(_("diffraction star 6"), self->op, self->version(),
@@ -437,10 +480,11 @@ void commit_params(dt_iop_module_t *self,
 
   // ghosts are placed about the image center from sources found anywhere in
   // the buffer, which no local tile overlap can cover
-  const gboolean trail = p->effect == DT_OPTICALBLOOM_EFFECT_TRAIL
+  const gboolean trail = _effects_has_trail(p->effects)
                       && p->trail_strength > 0.0f;
-  if((p->effect == DT_OPTICALBLOOM_EFFECT_FLARE && p->flare_strength > 0.0f)
-     || trail)
+  const gboolean flare = _effects_has_flare(p->effects)
+                      && p->flare_strength > 0.0f;
+  if(flare || trail)
     piece->process_tiling_ready = FALSE;
 }
 
@@ -837,11 +881,17 @@ static gboolean _trail_run(float *const buf,
                            float *const back,
                            const int rw,
                            const int rh,
-                           const float a,
+                           const float a[3],
                            const gboolean both_ways)
 {
-  const float b = 1.0f - a;
   if(both_ways && !back) return FALSE;
+  float b[3];
+  float norm[3];
+  for(int c = 0; c < 3; c++)
+  {
+    b[c] = 1.0f - a[c];
+    norm[c] = 1.0f / (1.0f + a[c]);
+  }
 
   DT_OMP_FOR()
   for(int v = 0; v < rh; v++)
@@ -854,7 +904,7 @@ static gboolean _trail_run(float *const buf,
       for(int u = 0; u < rw; u++)
         for(int c = 0; c < 3; c++)
         {
-          acc[c] = b * row[4 * u + c] + a * acc[c];
+          acc[c] = b[c] * row[4 * u + c] + a[c] * acc[c];
           row[4 * u + c] = acc[c];
         }
       continue;
@@ -867,19 +917,18 @@ static gboolean _trail_run(float *const buf,
       {
         const float x = row[4 * u + c];
         brow[4 * u + c] = x;
-        acc[c] = b * x + a * acc[c];
+        acc[c] = b[c] * x + a[c] * acc[c];
         row[4 * u + c] = acc[c];
       }
     }
 
-    const float norm = 1.0f / (1.0f + a);
     float bw[3] = { 0.0f, 0.0f, 0.0f };
     for(int u = rw - 1; u >= 0; u--)
       for(int c = 0; c < 3; c++)
       {
         const float x = brow[4 * u + c];
-        bw[c] = b * x + a * bw[c];
-        row[4 * u + c] = (row[4 * u + c] + bw[c] - b * x) * norm;
+        bw[c] = b[c] * x + a[c] * bw[c];
+        row[4 * u + c] = (row[4 * u + c] + bw[c] - b[c] * x) * norm[c];
       }
   }
   return TRUE;
@@ -896,13 +945,20 @@ static gboolean _stars_generate(const float *const src,
                                 const int height,
                                 const int branches,
                                 const float angle_deg,
-                                const float length_px)
+                                const float length_px,
+                                const float dispersion)
 {
   const int axes = branches / 2;
   if(axes <= 0 || length_px < 1.0f) return TRUE;
 
-  const float tau = fmaxf(1.0f, length_px / 3.0f);
-  const float a = expf(-1.0f / tau);
+  const float d = CLAMPF(dispersion, 0.0f, 1.0f);
+  const float scale[3] = { 1.0f + 0.5f * d, 1.0f, 1.0f - 0.5f * d };
+  float a[3];
+  for(int c = 0; c < 3; c++)
+  {
+    const float tau = fmaxf(1.0f, length_px * scale[c] / 3.0f);
+    a[c] = expf(-1.0f / tau);
+  }
   const float theta0 = angle_deg * M_PI_F / 180.0f;
   const float angle_step = M_PI_F / (float)axes;
   const float weight = 1.0f / (float)axes;
@@ -1004,7 +1060,17 @@ typedef struct _flare_draw_t
 
 static inline int _aperture_blades(const dt_iop_opticalbloom_aperture_t aperture)
 {
-  return aperture == DT_OPTICALBLOOM_APERTURE_CIRCLE ? 0 : (int)aperture + 4;
+  return aperture == DT_OPTICALBLOOM_APERTURE_CIRCLE ? 0 : (int)aperture + 3;
+}
+
+/* straight aperture edges diffract: an even blade count gives N spikes on
+   N/2 axes, an odd count gives 2N spikes because no two edges are parallel;
+   a round aperture has no straight edge and no spikes */
+static inline int _aperture_branches(const dt_iop_opticalbloom_aperture_t aperture)
+{
+  const int blades = _aperture_blades(aperture);
+  if(blades <= 0) return 0;
+  return (blades & 1) ? 2 * blades : blades;
 }
 
 static inline float _edge_smooth(const float a, const float b, const float x)
@@ -1377,17 +1443,6 @@ static inline float _aniso_ratio(const float anisotropy)
   return powf(16.0f, anisotropy);
 }
 
-static inline int _star_branches(const dt_iop_opticalbloom_stars_t stars)
-{
-  switch(stars)
-  {
-    case DT_OPTICALBLOOM_STARS_4: return 4;
-    case DT_OPTICALBLOOM_STARS_6: return 6;
-    case DT_OPTICALBLOOM_STARS_8: return 8;
-    default: return 0;
-  }
-}
-
 static float _radius_px(const dt_iop_opticalbloom_params_t *p,
                         const dt_dev_pixelpipe_iop_t *piece,
                         const dt_iop_roi_t *roi)
@@ -1479,8 +1534,8 @@ static float _spread_support_px(const dt_iop_opticalbloom_params_t *p,
   }
   float star_support = 0.0f;
   const float star_px = _star_length_px(p, piece, roi);
-  if(p->effect == DT_OPTICALBLOOM_EFFECT_STARS
-     && _star_branches(p->stars) > 0
+  if(_effects_has_stars(p->effects)
+     && _aperture_branches(p->flare_aperture) > 0
      && p->star_strength > 0.0f
      && star_px >= 4.0f)
     star_support = 4.0f * ceilf(star_px * 0.25f);
@@ -1501,7 +1556,7 @@ void modify_roi_in(dt_iop_module_t *self,
 
   const float diag = _diag_px(piece, roi_out);
   float pad_f = _spread_support_px(p, piece, roi_out);
-  const gboolean trail_on = p->effect == DT_OPTICALBLOOM_EFFECT_TRAIL
+  const gboolean trail_on = _effects_has_trail(p->effects)
                          && p->trail_strength > 0.0f;
   if(trail_on)
   {
@@ -1657,9 +1712,9 @@ void process(dt_iop_module_t *self,
   const dt_iop_opticalbloom_data_t *d = piece->data;
   const dt_iop_opticalbloom_params_t *p = &d->params;
 
-  const gboolean stars_effect = p->effect == DT_OPTICALBLOOM_EFFECT_STARS;
-  const gboolean flare_effect = p->effect == DT_OPTICALBLOOM_EFFECT_FLARE;
-  const int branches = stars_effect ? _star_branches(p->stars) : 0;
+  const gboolean stars_effect = _effects_has_stars(p->effects);
+  const gboolean flare_effect = _effects_has_flare(p->effects);
+  const int branches = stars_effect ? _aperture_branches(p->flare_aperture) : 0;
   const float star_length_px = _star_length_px(p, piece, roi_in);
   // the stars are convolved on the quarter-resolution wide buffer
   const float star_length_q = star_length_px * 0.25f;
@@ -1667,7 +1722,7 @@ void process(dt_iop_module_t *self,
                          && p->star_strength > 0.0f
                          && star_length_q >= 1.0f;
   const gboolean do_flare = flare_effect && p->flare_strength > 0.0f;
-  const gboolean do_trail = p->effect == DT_OPTICALBLOOM_EFFECT_TRAIL
+  const gboolean do_trail = _effects_has_trail(p->effects)
                          && p->trail_strength > 0.0f;
 
   if(p->strength <= 0.0f && p->scatter <= 0.0f && !do_stars && !do_flare
@@ -1761,7 +1816,7 @@ void process(dt_iop_module_t *self,
 
   if(do_stars
      && !_stars_generate(wide, stars, pw1, ph1, branches,
-                         p->star_angle, star_length_q))
+                         p->star_angle, star_length_q, p->star_dispersion))
   {
     dt_free_align(near);
     dt_free_align(wide);
@@ -1873,7 +1928,8 @@ void process(dt_iop_module_t *self,
                               + (float)trail_h * fabsf(st)) + 2;
     const int rh = (int)ceilf((float)trail_w * fabsf(st)
                               + (float)trail_h * fabsf(ct)) + 2;
-    const float a = expf(-1.0f / fmaxf(tau, 1e-3f));
+    const float a_scalar = expf(-1.0f / fmaxf(tau, 1e-3f));
+    const float a[3] = { a_scalar, a_scalar, a_scalar };
 
     trail = dt_alloc_align_float((size_t)trail_w * trail_h * 4);
     float *const trot = dt_alloc_align_float((size_t)rw * rh * 4);
@@ -2218,16 +2274,16 @@ int process_cl(dt_iop_module_t *self,
   const int ox = roi_out->x - roi_in->x;
   const int oy = roi_out->y - roi_in->y;
 
-  const gboolean stars_effect = p->effect == DT_OPTICALBLOOM_EFFECT_STARS;
-  const gboolean flare_effect = p->effect == DT_OPTICALBLOOM_EFFECT_FLARE;
-  const int branches = stars_effect ? _star_branches(p->stars) : 0;
+  const gboolean stars_effect = _effects_has_stars(p->effects);
+  const gboolean flare_effect = _effects_has_flare(p->effects);
+  const int branches = stars_effect ? _aperture_branches(p->flare_aperture) : 0;
   const float star_length_px = _star_length_px(p, piece, roi_in);
   const float star_length_q = star_length_px * 0.25f;
   const gboolean do_stars = stars_effect && branches > 0
                          && p->star_strength > 0.0f
                          && star_length_q >= 1.0f;
   const gboolean do_flare = flare_effect && p->flare_strength > 0.0f;
-  const gboolean do_trail = p->effect == DT_OPTICALBLOOM_EFFECT_TRAIL
+  const gboolean do_trail = _effects_has_trail(p->effects)
                          && p->trail_strength > 0.0f;
   const gboolean trail_both = p->trail_mode == DT_OPTICALBLOOM_TRAIL_BOTH;
 
@@ -2475,8 +2531,14 @@ int process_cl(dt_iop_module_t *self,
   if(do_stars)
   {
     const int axes = branches / 2;
-    const float tau = fmaxf(1.0f, star_length_q / 3.0f);
-    const float a = expf(-1.0f / tau);
+    const float disp = CLAMPF(p->star_dispersion, 0.0f, 1.0f);
+    const float scale[3] = { 1.0f + 0.5f * disp, 1.0f, 1.0f - 0.5f * disp };
+    float a[3];
+    for(int c = 0; c < 3; c++)
+    {
+      const float tau = fmaxf(1.0f, star_length_q * scale[c] / 3.0f);
+      a[c] = expf(-1.0f / tau);
+    }
     const float theta0 = p->star_angle * M_PI_F / 180.0f;
     const float angle_step = M_PI_F / (float)axes;
     const float weight = 1.0f / (float)axes;
@@ -2505,7 +2567,9 @@ int process_cl(dt_iop_module_t *self,
       if(err != CL_SUCCESS) goto cleanup;
       err = dt_opencl_enqueue_kernel_1d_args(devid, gd->kernel_trail_run, (size_t)rh,
               CLARG(dev_srot), CLARG(dev_sback),
-              CLARGINT(rw), CLARGINT(rh), CLARGFLOAT(a), CLARGINT(1));
+              CLARGINT(rw), CLARGINT(rh),
+              CLARGFLOAT(a[0]), CLARGFLOAT(a[1]), CLARGFLOAT(a[2]),
+              CLARGINT(1));
       if(err != CL_SUCCESS) goto cleanup;
       err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_trail_unrotate, pw1, ph1,
               CLARG(dev_srot), CLARG(dev_tmp),
@@ -2586,7 +2650,8 @@ int process_cl(dt_iop_module_t *self,
 
   if(do_trail)
   {
-    const float a = expf(-1.0f / fmaxf(trail_tau, 1e-3f));
+    const float a_scalar = expf(-1.0f / fmaxf(trail_tau, 1e-3f));
+    const float a[3] = { a_scalar, a_scalar, a_scalar };
     const cl_mem tback_arg = trail_both ? dev_tback : dev_trot;
 
     err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_trail_extract,
@@ -2610,7 +2675,8 @@ int process_cl(dt_iop_module_t *self,
             (size_t)trail_rh,
             CLARG(dev_trot), CLARG(tback_arg),
             CLARGINT(trail_rw), CLARGINT(trail_rh),
-            CLARGFLOAT(a), CLARGINT(trail_both ? 1 : 0));
+            CLARGFLOAT(a[0]), CLARGFLOAT(a[1]), CLARGFLOAT(a[2]),
+            CLARGINT(trail_both ? 1 : 0));
     if(err != CL_SUCCESS) goto cleanup;
 
     err = _convolve_1d_cl(devid, gd->kernel_convolve1d, dev_trot, dev_ttmp,
@@ -2710,14 +2776,14 @@ void tiling_callback(dt_iop_module_t *self,
 {
   const dt_iop_opticalbloom_data_t *d = piece->data;
   const float star_px = _star_length_px(&d->params, piece, roi_in);
-  const gboolean do_stars = d->params.effect == DT_OPTICALBLOOM_EFFECT_STARS
-                         && _star_branches(d->params.stars) > 0
+  const gboolean do_stars = _effects_has_stars(d->params.effects)
+                         && _aperture_branches(d->params.flare_aperture) > 0
                          && d->params.star_strength > 0.0f
                          && star_px >= 4.0f;
 
-  const gboolean do_flare = d->params.effect == DT_OPTICALBLOOM_EFFECT_FLARE
+  const gboolean do_flare = _effects_has_flare(d->params.effects)
                          && d->params.flare_strength > 0.0f;
-  const gboolean do_trail = d->params.effect == DT_OPTICALBLOOM_EFFECT_TRAIL
+  const gboolean do_trail = _effects_has_trail(d->params.effects)
                          && d->params.trail_strength > 0.0f;
   // commit_params() already does this; repeat it here so a caller that
   // re-evaluates tiling after commit cannot split an image-centered ghost
@@ -2889,9 +2955,15 @@ void gui_init(dt_iop_module_t *self)
 
   dt_gui_box_add(main_box, dt_ui_section_label_new(C_("section", "optical effects")));
 
-  g->effect = dt_bauhaus_combobox_from_params(self, "effect");
-  gtk_widget_set_tooltip_text(g->effect,
-                              _("add an optical effect to the diffused highlights"));
+  g->effects = dt_bauhaus_combobox_from_params(self, "effects");
+  gtk_widget_set_tooltip_text(g->effects,
+                              _("add one or more optical effects to the diffused highlights"));
+
+  g->flare_aperture = dt_bauhaus_combobox_from_params(self, "flare_aperture");
+  gtk_widget_set_tooltip_text(g->flare_aperture,
+                              _("shape of the ghosts and number of diffraction spikes,\n"
+                                "set by the lens aperture blades: an even blade count gives\n"
+                                "as many spikes, an odd count twice as many, a circle none"));
 
   g->flare_saturation = dt_bauhaus_slider_from_params(self, "flare_saturation");
   dt_bauhaus_slider_set_format(g->flare_saturation, "%");
@@ -2900,10 +2972,6 @@ void gui_init(dt_iop_module_t *self)
   gtk_widget_set_tooltip_text(g->flare_saturation,
                               _("chroma of the ghost and of the diffraction stars\n"
                                 "0 gives a neutral gray, 100 keeps the color of the source"));
-
-  g->stars = dt_bauhaus_combobox_from_params(self, "stars");
-  gtk_widget_set_tooltip_text(g->stars,
-                              _("number of diffraction spikes"));
 
   g->star_strength = dt_bauhaus_slider_from_params(self, "star_strength");
   dt_bauhaus_slider_set_format(g->star_strength, "%");
@@ -2923,6 +2991,14 @@ void gui_init(dt_iop_module_t *self)
   dt_bauhaus_slider_set_digits(g->star_angle, 0);
   gtk_widget_set_tooltip_text(g->star_angle,
                               _("rotation of the diffraction spikes"));
+
+  g->star_dispersion = dt_bauhaus_slider_from_params(self, "star_dispersion");
+  dt_bauhaus_slider_set_format(g->star_dispersion, "%");
+  dt_bauhaus_slider_set_factor(g->star_dispersion, 100.0f);
+  dt_bauhaus_slider_set_digits(g->star_dispersion, 0);
+  gtk_widget_set_tooltip_text(g->star_dispersion,
+                              _("different spike length per color channel\n"
+                                "zero gives white spikes"));
 
   g->flare_strength = dt_bauhaus_slider_from_params(self, "flare_strength");
   dt_bauhaus_slider_set_format(g->flare_strength, "%");
@@ -2975,10 +3051,6 @@ void gui_init(dt_iop_module_t *self)
   gtk_widget_set_tooltip_text(g->flare_softness,
                               _("softness of the ghost edge, relative to the ghost size\n"
                                 "the ghosts look the same at any zoom level and in the export"));
-
-  g->flare_aperture = dt_bauhaus_combobox_from_params(self, "flare_aperture");
-  gtk_widget_set_tooltip_text(g->flare_aperture,
-                              _("shape of the ghosts, set by the lens aperture blades"));
 
   g->flare_ring = dt_bauhaus_slider_from_params(self, "flare_ring");
   dt_bauhaus_slider_set_format(g->flare_ring, "%");
@@ -3052,17 +3124,17 @@ void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
                            p->split_mode == DT_OPTICALBLOOM_SPLIT_DIRECTION);
   }
 
-  if(!w || w == g->effect || w == g->flare_ghosts)
+  if(!w || w == g->effects || w == g->flare_ghosts)
   {
-    const gboolean stars_on = p->effect == DT_OPTICALBLOOM_EFFECT_STARS;
-    const gboolean flare_on = p->effect == DT_OPTICALBLOOM_EFFECT_FLARE;
-    const gboolean trail_on = p->effect == DT_OPTICALBLOOM_EFFECT_TRAIL;
+    const gboolean stars_on = _effects_has_stars(p->effects);
+    const gboolean flare_on = _effects_has_flare(p->effects);
+    const gboolean trail_on = _effects_has_trail(p->effects);
 
     gtk_widget_set_visible(g->flare_saturation, flare_on || stars_on);
-    gtk_widget_set_visible(g->stars, stars_on);
     gtk_widget_set_visible(g->star_strength, stars_on);
     gtk_widget_set_visible(g->star_length, stars_on);
     gtk_widget_set_visible(g->star_angle, stars_on);
+    gtk_widget_set_visible(g->star_dispersion, stars_on);
 
     gtk_widget_set_visible(g->flare_strength, flare_on);
     gtk_widget_set_visible(g->flare_ghosts, flare_on);
@@ -3072,7 +3144,7 @@ void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
     gtk_widget_set_visible(g->flare_angle, flare_on);
     gtk_widget_set_visible(g->flare_size, flare_on);
     gtk_widget_set_visible(g->flare_softness, flare_on);
-    gtk_widget_set_visible(g->flare_aperture, flare_on);
+    gtk_widget_set_visible(g->flare_aperture, stars_on || flare_on);
     gtk_widget_set_visible(g->flare_ring, flare_on);
     gtk_widget_set_visible(g->flare_tint, flare_on);
 

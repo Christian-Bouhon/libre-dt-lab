@@ -478,13 +478,17 @@ __kernel void opticalbloom_trail_run(__global float *buf,
                                      __global float *back,
                                      const int rw,
                                      const int rh,
-                                     const float a,
+                                     const float ar,
+                                     const float ag,
+                                     const float ab,
                                      const int both_ways)
 {
   const int v = get_global_id(0);
   if(v >= rh) return;
 
-  const float b = 1.0f - a;
+  const float3 a = (float3)(ar, ag, ab);
+  const float3 b = (float3)(1.0f) - a;
+  const float3 norm = (float3)(1.0f) / ((float3)(1.0f) + a);
   const size_t row = (size_t)v * (size_t)rw;
 
   if(!both_ways)
@@ -516,7 +520,6 @@ __kernel void opticalbloom_trail_run(__global float *buf,
     buf[k + 2] = acc.z;
   }
 
-  const float norm = 1.0f / (1.0f + a);
   float3 bw = (float3)(0.0f);
   for(int u = rw - 1; u >= 0; u--)
   {

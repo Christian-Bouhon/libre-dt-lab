@@ -45762,8 +45762,8 @@ msgid "adds a warm red scatter to the strongest highlights, like film halation"
 msgstr "Ajoute une diffusion rouge chaude aux hautes lumières les plus fortes, comme l’halation argentique"
 
 #: ../src/iop/opticalbloom.c:1660
-msgid "add an optical effect to the diffused highlights"
-msgstr "Ajoute un effet optique aux hautes lumières diffusées"
+msgid "add one or more optical effects to the diffused highlights"
+msgstr "Ajoutez un ou plusieurs effets optiques aux hautes lumières diffusées"
 
 #: ../src/iop/opticalbloom.c:1667
 msgid ""
@@ -45838,8 +45838,14 @@ msgstr ""
 "les ghosts sont identiques à tout niveau de zoom et à l’exportation"
 
 #: ../src/iop/opticalbloom.c:1747
-msgid "shape of the ghosts, set by the lens aperture blades"
-msgstr "Forme des ghosts, déterminée par les lamelles du diaphragme"
+msgid ""
+"shape of the ghosts and number of diffraction spikes,\n"
+"set by the lens aperture blades: an even blade count gives\n"
+"as many spikes, an odd count twice as many, a circle none"
+msgstr ""
+"Forme des ghosts et nombre de branches de diffraction,\n"
+"déterminés par les lamelles du diaphragme : un nombre pair de lamelles donne\n"
+"autant de branches, un nombre impair le double, un cercle aucune"
 
 #: ../src/iop/opticalbloom.c:1754
 msgid ""
@@ -46433,3 +46439,35 @@ msgstr ""
 #: ../src/iop/opticalbloom.c:2835
 msgid "direction of the red and blue separation"
 msgstr "Direction de la séparation rouge et bleu"
+
+#: ../src/iop/opticalbloom.c:50
+msgid "stars + flare"
+msgstr "étoiles + flare"
+
+#: ../src/iop/opticalbloom.c:52
+msgid "stars + trail"
+msgstr "étoiles + traînée"
+
+#: ../src/iop/opticalbloom.c:53
+msgid "flare + trail"
+msgstr "flare + traînée"
+
+#: ../src/iop/opticalbloom.c:54
+msgid "stars + flare + trail"
+msgstr "étoiles + flare + traînée"
+
+#: ../src/iop/opticalbloom.c:60
+msgid "4 blades"
+msgstr "4 lamelles"
+
+#: ../src/iop/opticalbloom.c:98
+msgid "star dispersion"
+msgstr "dispersion des étoiles"
+
+#: ../src/iop/opticalbloom.c:2974
+msgid ""
+"different spike length per color channel\n"
+"zero gives white spikes"
+msgstr ""
+"Longueur de branche différente par canal de couleur\n"
+"zéro donne des branches blanches"

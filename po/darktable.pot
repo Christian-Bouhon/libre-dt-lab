@@ -33483,7 +33483,7 @@ msgid "adds a warm red scatter to the strongest highlights, like film halation"
 msgstr ""
 
 #: ../src/iop/opticalbloom.c:1660
-msgid "add an optical effect to the diffused highlights"
+msgid "add one or more optical effects to the diffused highlights"
 msgstr ""
 
 #: ../src/iop/opticalbloom.c:1667
@@ -33547,7 +33547,10 @@ msgid ""
 msgstr ""
 
 #: ../src/iop/opticalbloom.c:1747
-msgid "shape of the ghosts, set by the lens aperture blades"
+msgid ""
+"shape of the ghosts and number of diffraction spikes,\n"
+"set by the lens aperture blades: an even blade count gives\n"
+"as many spikes, an odd count twice as many, a circle none"
 msgstr ""
 
 #: ../src/iop/opticalbloom.c:1754
@@ -33795,4 +33798,34 @@ msgstr ""
 
 #: ../src/iop/opticalbloom.c:2835
 msgid "direction of the red and blue separation"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:50
+msgid "stars + flare"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:52
+msgid "stars + trail"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:53
+msgid "flare + trail"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:54
+msgid "stars + flare + trail"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:60
+msgid "4 blades"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:98
+msgid "star dispersion"
+msgstr ""
+
+#: ../src/iop/opticalbloom.c:2974
+msgid ""
+"different spike length per color channel\n"
+"zero gives white spikes"
 msgstr ""
