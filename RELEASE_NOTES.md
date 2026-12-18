@@ -69,7 +69,9 @@
   glow, halo tint and halation, diffraction stars, one to five lens ghosts
   with an adjustable hue and varied hues from one ghost to the next, a
   directional light trail (symmetric streak or one-way motion) and a
-  red/blue chromatic split of the glow, on CPU and OpenCL.
+  red/blue chromatic split of the glow, on CPU and OpenCL. When several
+  optical effects are active, their controls are grouped into adaptive tabs
+  so the module stays compact.
 - Added an eraser to the drawn-mask panel. It paints a brush combined with
   "difference", removing the painted area from the mask built by the shapes
   above it; reorder it with the existing up/down controls. The button is

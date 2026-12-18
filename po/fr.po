@@ -45703,6 +45703,21 @@ msgctxt "section"
 msgid "optical effects"
 msgstr "Effets optiques"
 
+#: ../src/iop/opticalbloom.c:3313
+msgctxt "section"
+msgid "stars"
+msgstr "Étoiles"
+
+#: ../src/iop/opticalbloom.c:3314
+msgctxt "section"
+msgid "flare"
+msgstr "Flare"
+
+#: ../src/iop/opticalbloom.c:3315
+msgctxt "section"
+msgid "trail"
+msgstr "Traînée"
+
 #: ../src/iop/opticalbloom.c:1586
 msgid ""
 "highlights above this scene-linear level are diffused\n"

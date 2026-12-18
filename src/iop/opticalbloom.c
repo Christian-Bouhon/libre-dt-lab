@@ -135,7 +135,7 @@ typedef struct dt_iop_opticalbloom_params_t
   float flare_softness;  // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.8 $DESCRIPTION: "edge softness"
   dt_iop_opticalbloom_aperture_t flare_aperture; // $DEFAULT: DT_OPTICALBLOOM_APERTURE_7 $DESCRIPTION: "aperture shape"
   float flare_shade;     // $MIN: 0.0 $MAX: 360.0 $DEFAULT: 40.0 $STEP: 1.0 $DESCRIPTION: "flare shade"
-  float flare_shades;    // $MIN: -180.0 $MAX: 180.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "various shades"
+  float flare_shades;    // $MIN: -180.0 $MAX: 180.0 $DEFAULT: 0.0 $STEP: 0.1 $DESCRIPTION: "various shades"
   float flare_saturation; // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 1.0 $DESCRIPTION: "ghost chroma"
   dt_iop_opticalbloom_trail_t trail_mode; // $DEFAULT: DT_OPTICALBLOOM_TRAIL_BOTH $DESCRIPTION: "trail"
   float trail_strength;  // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 0.5 $STEP: 0.01 $DESCRIPTION: "trail strength"
@@ -248,6 +248,10 @@ typedef struct dt_iop_opticalbloom_gui_data_t
   GtkWidget *trail_length;
   GtkWidget *trail_width;
   GtkWidget *trail_angle;
+  GtkWidget *effect_tabs;
+  GtkWidget *star_page;
+  GtkWidget *flare_page;
+  GtkWidget *trail_page;
   GtkWidget *split_mode;
   GtkWidget *split_amount;
   GtkWidget *split_angle;
@@ -3292,6 +3296,80 @@ static void _paint_tint_slider(GtkWidget *w)
   gtk_widget_queue_draw(w);
 }
 
+static void _effect_tabs_update(dt_iop_module_t *self)
+{
+  dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
+  const dt_iop_opticalbloom_params_t *const p = self->params;
+  if(!g || !g->effect_tabs || !p) return;
+
+  const dt_iop_opticalbloom_effects_t effects = p->effects;
+  const gboolean active[3] = {
+    _effects_has_stars(effects),
+    _effects_has_flare(effects),
+    _effects_has_trail(effects),
+  };
+  GtkWidget *const pages[3] = { g->star_page, g->flare_page, g->trail_page };
+  const char *const labels[3] = {
+    C_("section", "stars"),
+    C_("section", "flare"),
+    C_("section", "trail"),
+  };
+  const char *const tooltips[3] = {
+    _("diffraction stars"),
+    _("lens flare"),
+    _("light trail"),
+  };
+  GtkNotebook *nb = GTK_NOTEBOOK(g->effect_tabs);
+
+  GtkWidget *const current =
+    gtk_notebook_get_current_page(nb) >= 0
+      ? gtk_notebook_get_nth_page(nb, gtk_notebook_get_current_page(nb))
+      : NULL;
+
+  const int active_count = (active[0] ? 1 : 0) + (active[1] ? 1 : 0)
+                         + (active[2] ? 1 : 0);
+  gboolean matches = gtk_notebook_get_n_pages(nb) == active_count;
+  if(matches)
+  {
+    int pos = 0;
+    for(int k = 0; k < 3 && matches; k++)
+    {
+      if(!active[k]) continue;
+      if(gtk_notebook_get_nth_page(nb, pos) != pages[k]) matches = FALSE;
+      pos++;
+    }
+  }
+
+  if(!matches)
+  {
+    while(gtk_notebook_get_n_pages(nb) > 0)
+      gtk_notebook_remove_page(nb, gtk_notebook_get_n_pages(nb) - 1);
+
+    for(int k = 0; k < 3; k++)
+    {
+      if(!active[k]) continue;
+      GtkWidget *const tab = gtk_label_new(labels[k]);
+      gtk_label_set_ellipsize(GTK_LABEL(tab), PANGO_ELLIPSIZE_END);
+      gtk_widget_set_tooltip_text(tab, tooltips[k]);
+      gtk_notebook_append_page(nb, pages[k], tab);
+      gtk_container_child_set(GTK_CONTAINER(nb), pages[k],
+                              "tab-expand", TRUE, "tab-fill", TRUE, NULL);
+    }
+  }
+
+  if(active_count == 0)
+  {
+    gtk_widget_hide(g->effect_tabs);
+    return;
+  }
+
+  int page_num = current ? gtk_notebook_page_num(nb, current) : -1;
+  if(page_num < 0) page_num = 0;
+  gtk_notebook_set_current_page(nb, page_num);
+  gtk_notebook_set_show_tabs(nb, active_count > 1);
+  gtk_widget_show(g->effect_tabs);
+}
+
 void gui_init(dt_iop_module_t *self)
 {
   dt_iop_opticalbloom_gui_data_t *g = IOP_GUI_ALLOC(opticalbloom);
@@ -3424,6 +3502,18 @@ void gui_init(dt_iop_module_t *self)
                               _("chroma of the ghost and of the diffraction stars\n"
                                 "0 gives a neutral gray, 100 keeps the color of the source"));
 
+  g->effect_tabs = gtk_notebook_new();
+  gtk_widget_set_no_show_all(g->effect_tabs, TRUE);
+  dt_gui_box_add(main_box, g->effect_tabs);
+
+  g->star_page = dt_gui_vbox();
+  g->flare_page = dt_gui_vbox();
+  g->trail_page = dt_gui_vbox();
+  g_object_ref_sink(g->star_page);
+  g_object_ref_sink(g->flare_page);
+  g_object_ref_sink(g->trail_page);
+
+  self->widget = g->star_page;
   g->star_strength = dt_bauhaus_slider_from_params(self, "star_strength");
   dt_bauhaus_slider_set_format(g->star_strength, "%");
   dt_bauhaus_slider_set_factor(g->star_strength, 100.0f);
@@ -3451,6 +3541,7 @@ void gui_init(dt_iop_module_t *self)
                               _("different spike length per color channel\n"
                                 "zero gives white spikes"));
 
+  self->widget = g->flare_page;
   g->flare_strength = dt_bauhaus_slider_from_params(self, "flare_strength");
   dt_bauhaus_slider_set_format(g->flare_strength, "%");
   dt_bauhaus_slider_set_factor(g->flare_strength, 100.0f);
@@ -3517,13 +3608,15 @@ void gui_init(dt_iop_module_t *self)
 
   g->flare_shades = dt_bauhaus_slider_from_params(self, "flare_shades");
   dt_bauhaus_slider_set_format(g->flare_shades, "°");
-  dt_bauhaus_slider_set_step(g->flare_shades, 1.0f);
-  dt_bauhaus_slider_set_digits(g->flare_shades, 0);
+  dt_bauhaus_slider_set_soft_range(g->flare_shades, -20.0f, 20.0f);
+  dt_bauhaus_slider_set_step(g->flare_shades, 0.1f);
+  dt_bauhaus_slider_set_digits(g->flare_shades, 1);
   gtk_widget_set_tooltip_text(g->flare_shades,
                               _("hue shift from one ghost to the next, in degrees\n"
                                 "zero gives all ghosts the same color\n"
                                 "positive and negative turn the hue wheel in opposite directions"));
 
+  self->widget = g->trail_page;
   g->trail_mode = dt_bauhaus_combobox_from_params(self, "trail_mode");
   gtk_widget_set_tooltip_text(g->trail_mode,
                               _("shape of the trail\n"
@@ -3554,6 +3647,12 @@ void gui_init(dt_iop_module_t *self)
   gtk_widget_set_tooltip_text(g->trail_angle,
                               _("direction of the trail"));
 
+  self->widget = main_box;
+  gtk_widget_show_all(g->star_page);
+  gtk_widget_show_all(g->flare_page);
+  gtk_widget_show_all(g->trail_page);
+  _effect_tabs_update(self);
+
   DT_CONTROL_SIGNAL_HANDLE(DT_SIGNAL_DEVELOP_PREVIEW_PIPE_FINISHED,
                            _preview_pipe_finished_callback);
 }
@@ -3561,6 +3660,14 @@ void gui_init(dt_iop_module_t *self)
 void gui_cleanup(dt_iop_module_t *self)
 {
   DT_CONTROL_SIGNAL_DISCONNECT(_preview_pipe_finished_callback, self);
+  dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
+  if(g)
+  {
+    if(g->star_page) g_object_unref(g->star_page);
+    if(g->flare_page) g_object_unref(g->flare_page);
+    if(g->trail_page) g_object_unref(g->trail_page);
+    g->star_page = g->flare_page = g->trail_page = NULL;
+  }
 }
 
 void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
@@ -3609,6 +3716,7 @@ void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
     const gboolean multi_ghost = p->flare_ghosts > 1;
     const gboolean on_axis = fabsf(p->flare_distance) > 1e-6f;
 
+    _effect_tabs_update(self);
     gtk_widget_set_visible(g->flare_saturation, flare_on || stars_on);
     gtk_widget_set_sensitive(g->flare_saturation, shared_ok);
     gtk_widget_set_visible(g->star_strength, stars_on);
