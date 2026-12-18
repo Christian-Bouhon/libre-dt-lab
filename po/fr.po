@@ -45797,17 +45797,24 @@ msgstr "Intensité du ghost décalé de l’objectif"
 msgid "number of reflected ghosts"
 msgstr "Nombre de ghosts réfléchis"
 
-#: ../src/iop/opticalbloom.c:1713
+#: ../src/iop/opticalbloom.c:3474
 msgid ""
-"position of the first ghost on the line through the source and\n"
-"the optical center, relative to the distance of the source\n"
-"100% is the exact mirror image through the center\n"
-"0% is on the center, negative values stay on the source side"
+"position of the first ghost on the line through each bright point and\n"
+"the optical center, relative to the distance of that point\n"
+"0% puts the ghost on the center, negative values stay on the point side\n"
+"100% is the exact mirror image through the center, above 100% moves farther past it\n"
+"each bright point has its own ghost set; overlapping ghost disks keep only the brightest\n"
+"bringing points closer can merge their flares\n"
+"very close bright points are treated as a single source"
 msgstr ""
-"Position du premier ghost sur la droite passant par la source et\n"
-"le centre optique, par rapport à la distance de la source\n"
-"100 % est l’image miroir exacte par le centre\n"
-"0 % est sur le centre, les valeurs négatives restent du côté de la source"
+"Position du premier ghost sur la droite passant par chaque point lumineux et\n"
+"le centre optique, par rapport à la distance de ce point\n"
+"0 % place le ghost sur le centre, les valeurs négatives restent du côté du point\n"
+"100 % est l’image miroir exacte par le centre, au-delà de 100 % il s’en éloigne encore\n"
+"chaque point lumineux a son propre jeu de ghosts ; des disques qui se chevauchent\n"
+"ne gardent que le plus lumineux\n"
+"rapprocher les points peut fusionner leurs flares\n"
+"des points lumineux très proches sont traités comme une seule source"
 
 #: ../src/iop/opticalbloom.c:1721
 msgid ""
@@ -45847,23 +45854,25 @@ msgstr ""
 "déterminés par les lamelles du diaphragme : un nombre pair de lamelles donne\n"
 "autant de branches, un nombre impair le double, un cercle aucune"
 
-#: ../src/iop/opticalbloom.c:1754
+#: ../src/iop/opticalbloom.c:1747
 msgid ""
-"strength of the bright rim on the lens ghosts\n"
-"zero gives a flat disk"
+"base hue of the lens ghosts\n"
+"0 is red, 120 green and 240 blue\n"
+"the brightness of the source is preserved"
 msgstr ""
-"Intensité du bord brillant sur les ghosts de l’objectif\n"
-"zéro donne un disque uniforme"
+"Teinte de base des flares de l’objectif\n"
+"0 est le rouge, 120 le vert et 240 le bleu\n"
+"la luminosité de la source est conservée"
 
-#: ../src/iop/opticalbloom.c:1762
+#: ../src/iop/opticalbloom.c:1770
 msgid ""
-"chromatic aberration along the edge of the ghosts\n"
-"zero removes it, positive puts a warm fringe outside,\n"
-"negative a cool one"
+"hue shift from one ghost to the next, in degrees\n"
+"zero gives all ghosts the same color\n"
+"positive and negative turn the hue wheel in opposite directions"
 msgstr ""
-"Aberration chromatique sur le bord des ghosts\n"
-"zéro la supprime, une valeur positive place une frange chaude à l’extérieur,\n"
-"une valeur négative une frange froide"
+"Décalage de teinte d’un flare au suivant, en degrés\n"
+"zéro donne la même couleur à tous les flares\n"
+"les valeurs positives et négatives font tourner la roue des teintes dans des sens opposés"
 
 #: ../src/iop/opticalbloom.c:2130
 msgid ""
@@ -45939,6 +45948,10 @@ msgstr "Equilibre proche/lointain"
 msgid "anisotropy"
 msgstr "Anisotropie"
 
+#: ../src/iop/opticalbloom.c:77
+msgid "warm/cool"
+msgstr "Chaud / froid"
+
 #: ../src/iop/opticalbloom.c:78
 msgid "scatter"
 msgstr "Retrait"
@@ -45971,10 +45984,6 @@ msgstr "Intensité du flare"
 msgid "ghosts"
 msgstr "Flares"
 
-#: ../src/iop/opticalbloom.c:89
-msgid "ring"
-msgstr "Cercle"
-
 #: ../src/iop/opticalbloom.c:90
 msgid "flare distance"
 msgstr "Distance du flare"
@@ -46000,12 +46009,16 @@ msgid "aperture shape"
 msgstr "Forme du diaphragme"
 
 #: ../src/iop/opticalbloom.c:96
-msgid "fringe"
-msgstr "Frange"
+msgid "flare shade"
+msgstr "Teinte du flare"
 
 #: ../src/iop/opticalbloom.c:97
+msgid "various shades"
+msgstr "Teintes variées"
+
+#: ../src/iop/opticalbloom.c:98
 msgid "ghost chroma"
-msgstr "Chroma de l'effet optiques"
+msgstr "Chroma des flares"
 
 #: src/gui/preferences_assistant.c
 msgid "The endpoint must be loopback or a private LAN address ending in /api/chat."

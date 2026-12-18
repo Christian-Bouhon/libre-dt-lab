@@ -322,11 +322,7 @@ __kernel void opticalbloom_flare_add(__global float *flare,
                                      const float c0,
                                      const float c1,
                                      const float c2,
-                                     const float ca,
                                      const float soft,
-                                     const float rim_c,
-                                     const float rim_w,
-                                     const float ring_a,
                                      const int blades)
 {
   if(fw <= 0 || fh <= 0 || bw <= 0 || bh <= 0) return;
@@ -352,21 +348,17 @@ __kernel void opticalbloom_flare_add(__global float *flare,
     d *= cos(a) / cos(0.5f * sec);
   }
 
-  const float color[3] = { c0, c1, c2 };
   const size_t o = ((size_t)j * (size_t)fw + (size_t)i) * 4;
-
-  for(int c = 0; c < 3; c++)
-  {
-    const float rc = r * (1.0f + (c == 0 ? ca : (c == 2 ? -ca : 0.0f)));
-    // the transition never gets thinner than a pixel
-    const float ew = fmax(soft * rc, 1.0f);
-    const float rho = d / rc;
-    const float edge = 1.0f - _ob_edge_smooth(rc - ew, rc + ew, d);
-    const float body = 0.55f + 0.45f * rho * rho;   // darker center
-    const float t = (rho - rim_c) / rim_w;
-    const float rim = ring_a * 1.6f * exp(-t * t);  // bright rim
-    flare[o + c] += color[c] * peak * edge * (body + rim);
-  }
+  // the transition never gets thinner than a pixel
+  const float ew = fmax(soft * r, 1.0f);
+  const float edge_size = fmax(r - ew, 0.0f);
+  const float rho = d / r;
+  const float edge = 1.0f - _ob_edge_smooth(edge_size, r + ew, d);
+  const float body = 0.55f + 0.45f * rho * rho;   // darker center
+  const float wgt = peak * edge * body;
+  flare[o] += c0 * wgt;
+  flare[o + 1] += c1 * wgt;
+  flare[o + 2] += c2 * wgt;
 }
 
 __kernel void opticalbloom_saturate(__global float *buf,

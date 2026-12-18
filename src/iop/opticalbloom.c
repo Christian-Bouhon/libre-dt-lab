@@ -22,6 +22,7 @@
 
 #include "bauhaus/bauhaus.h"
 #include "common/darktable.h"
+#include "common/gamut_mapping.h"
 #include "common/gaussian.h"
 #include "common/imagebuf.h"
 #include "common/iop_profile.h"
@@ -43,7 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-DT_MODULE_INTROSPECTION(2, dt_iop_opticalbloom_params_t)
+DT_MODULE_INTROSPECTION(1, dt_iop_opticalbloom_params_t)
 
 typedef enum dt_iop_opticalbloom_effects_t
 {
@@ -117,7 +118,7 @@ typedef struct dt_iop_opticalbloom_params_t
   float angle;           // $MIN: -90.0 $MAX: 90.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "angle"
   float strength;        // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 0.5 $STEP: 0.01 $DESCRIPTION: "strength"
   float scatter;         // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "scatter"
-  float tint;            // $MIN: -1.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "tint"
+  float tint;            // $MIN: -1.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "warm/cool"
   float saturation;      // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 1.0 $DESCRIPTION: "saturation"
   float halation;        // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "halation"
   dt_iop_opticalbloom_effects_t effects; // $DEFAULT: DT_OPTICALBLOOM_EFFECTS_NONE $DESCRIPTION: "effects"
@@ -127,14 +128,14 @@ typedef struct dt_iop_opticalbloom_params_t
   float star_dispersion; // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $STEP: 0.01 $DESCRIPTION: "star dispersion"
   float flare_strength;  // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.05 $STEP: 0.001 $DESCRIPTION: "flare strength"
   int flare_ghosts;      // $MIN: 1 $MAX: 5 $DEFAULT: 2 $DESCRIPTION: "ghosts"
-  float flare_ring;      // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.5 $DESCRIPTION: "ring"
   float flare_distance;  // $MIN: -1.5 $MAX: 1.5 $DEFAULT: 0.5 $STEP: 0.01 $DESCRIPTION: "flare distance"
   float flare_spread;    // $MIN: 1.2 $MAX: 2.5 $DEFAULT: 1.3 $STEP: 0.01 $DESCRIPTION: "ghost spacing"
   float flare_angle;     // $MIN: -180.0 $MAX: 180.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "flare angle"
   float flare_size;      // $MIN: 0.0 $MAX: 20.0 $DEFAULT: 2.0 $DESCRIPTION: "flare size"
   float flare_softness;  // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.8 $DESCRIPTION: "edge softness"
   dt_iop_opticalbloom_aperture_t flare_aperture; // $DEFAULT: DT_OPTICALBLOOM_APERTURE_7 $DESCRIPTION: "aperture shape"
-  float flare_tint;      // $MIN: -1.0 $MAX: 1.0 $DEFAULT: 0.4 $DESCRIPTION: "fringe"
+  float flare_shade;     // $MIN: 0.0 $MAX: 360.0 $DEFAULT: 40.0 $STEP: 1.0 $DESCRIPTION: "flare shade"
+  float flare_shades;    // $MIN: -180.0 $MAX: 180.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "various shades"
   float flare_saturation; // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 1.0 $DESCRIPTION: "ghost chroma"
   dt_iop_opticalbloom_trail_t trail_mode; // $DEFAULT: DT_OPTICALBLOOM_TRAIL_BOTH $DESCRIPTION: "trail"
   float trail_strength;  // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 0.5 $STEP: 0.01 $DESCRIPTION: "trail strength"
@@ -145,39 +146,6 @@ typedef struct dt_iop_opticalbloom_params_t
   float split;           // $MIN: 0.0 $MAX: 5.0 $DEFAULT: 0.5 $STEP: 0.05 $DESCRIPTION: "split amount"
   float split_angle;     // $MIN: -180.0 $MAX: 180.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "split angle"
 } dt_iop_opticalbloom_params_t;
-
-/* version 1 layout, kept so that edits made before the trail was added load
-   without losing their settings */
-typedef struct dt_iop_opticalbloom_params_v1_t
-{
-  float threshold;
-  float knee;
-  float radius;
-  float balance;
-  float anisotropy;
-  float angle;
-  float strength;
-  float scatter;
-  float tint;
-  float saturation;
-  float halation;
-  int effect;
-  int stars;
-  float star_strength;
-  float star_length;
-  float star_angle;
-  float flare_strength;
-  int flare_ghosts;
-  float flare_ring;
-  float flare_distance;
-  float flare_spread;
-  float flare_angle;
-  float flare_size;
-  float flare_softness;
-  int flare_aperture;
-  float flare_tint;
-  float flare_saturation;
-} dt_iop_opticalbloom_params_v1_t;
 
 /* fill the params from the introspection defaults so that $DEFAULT stays the
    only place where a default value is written */
@@ -203,76 +171,6 @@ static void _load_defaults(dt_introspection_field_t *field,
         break;
     }
   }
-}
-
-int legacy_params(dt_iop_module_t *self,
-                  const void *const old_params,
-                  const int old_version,
-                  void **new_params,
-                  int32_t *new_params_size,
-                  int *new_version)
-{
-  if(old_version == 1)
-  {
-    if(!self || !self->so || !self->so->get_introspection_linear) return 1;
-    const dt_iop_opticalbloom_params_v1_t *const old = old_params;
-    dt_iop_opticalbloom_params_t *const n = calloc(1, sizeof(*n));
-    if(!n) return 1;
-    _load_defaults(self->so->get_introspection_linear(), n);
-
-    n->threshold = old->threshold;
-    n->knee = old->knee;
-    n->radius = old->radius;
-    n->balance = old->balance;
-    n->anisotropy = old->anisotropy;
-    n->angle = old->angle;
-    n->strength = old->strength;
-    n->scatter = old->scatter;
-    n->tint = old->tint;
-    n->saturation = old->saturation;
-    n->halation = old->halation;
-    n->star_strength = old->star_strength;
-    n->star_length = old->star_length;
-    n->star_angle = old->star_angle;
-    n->flare_strength = old->flare_strength;
-    n->flare_ghosts = old->flare_ghosts;
-    n->flare_ring = old->flare_ring;
-    n->flare_distance = old->flare_distance;
-    n->flare_spread = old->flare_spread;
-    n->flare_angle = old->flare_angle;
-    n->flare_size = old->flare_size;
-    n->flare_softness = old->flare_softness;
-    static const dt_iop_opticalbloom_aperture_t aperture_map[6] = {
-      DT_OPTICALBLOOM_APERTURE_CIRCLE,
-      DT_OPTICALBLOOM_APERTURE_5,
-      DT_OPTICALBLOOM_APERTURE_6,
-      DT_OPTICALBLOOM_APERTURE_7,
-      DT_OPTICALBLOOM_APERTURE_8,
-      DT_OPTICALBLOOM_APERTURE_9,
-    };
-    dt_iop_opticalbloom_aperture_t aperture = DT_OPTICALBLOOM_APERTURE_CIRCLE;
-    if(old->flare_aperture >= 1 && old->flare_aperture <= 5)
-      aperture = aperture_map[old->flare_aperture];
-    if(old->effect == 1)
-    {
-      // old star branch count becomes the aperture that produces it
-      if(old->stars == 0) aperture = DT_OPTICALBLOOM_APERTURE_4;
-      else if(old->stars == 1) aperture = DT_OPTICALBLOOM_APERTURE_6;
-      else if(old->stars == 2) aperture = DT_OPTICALBLOOM_APERTURE_8;
-    }
-    n->effects = old->effect == 1 ? DT_OPTICALBLOOM_EFFECTS_STARS
-               : old->effect == 2 ? DT_OPTICALBLOOM_EFFECTS_FLARE
-               : DT_OPTICALBLOOM_EFFECTS_NONE;
-    n->flare_aperture = aperture;
-    n->flare_tint = old->flare_tint;
-    n->flare_saturation = old->flare_saturation;
-
-    *new_params = n;
-    *new_params_size = sizeof(*n);
-    *new_version = 2;
-    return 0;
-  }
-  return 1;
 }
 
 typedef struct dt_iop_opticalbloom_data_t
@@ -336,14 +234,14 @@ typedef struct dt_iop_opticalbloom_gui_data_t
   GtkWidget *star_dispersion;
   GtkWidget *flare_strength;
   GtkWidget *flare_ghosts;
-  GtkWidget *flare_ring;
   GtkWidget *flare_distance;
   GtkWidget *flare_size;
   GtkWidget *flare_softness;
   GtkWidget *flare_spread;
   GtkWidget *flare_angle;
   GtkWidget *flare_aperture;
-  GtkWidget *flare_tint;
+  GtkWidget *flare_shade;
+  GtkWidget *flare_shades;
   GtkWidget *flare_saturation;
   GtkWidget *trail_mode;
   GtkWidget *trail_strength;
@@ -354,6 +252,7 @@ typedef struct dt_iop_opticalbloom_gui_data_t
   GtkWidget *split_amount;
   GtkWidget *split_angle;
   GtkWidget *scatter;
+  const dt_iop_order_iccprofile_info_t *sliders_output_profile;
   gboolean flare_cache_updated;
 } dt_iop_opticalbloom_gui_data_t;
 
@@ -1188,8 +1087,8 @@ static gboolean _stars_generate(const float *const src,
 /* lens ghosts.
    a ghost is the defocused image of a *point source* reflected between lens
    elements: a sharp-edged copy of the aperture shape (disk or polygon), placed
-   on the line through the source and the optical center, with a chromatic
-   fringe along its edge. blurring the whole highlight map instead gives fog
+   on the line through the source and the optical center, colored by a
+   dedicated hue. blurring the whole highlight map instead gives fog
    and soft blobs, so the few brightest sources are extracted first and each
    ghost is drawn as a sprite.
 
@@ -1221,6 +1120,7 @@ typedef struct _flare_source_t
 typedef struct _flare_draw_t
 {
   float x, y;        // centroid in flare-buffer coordinates
+  float nx, ny;      // normalized full-image centroid, 0..1
   float color[3];
 } _flare_draw_t;
 
@@ -1383,6 +1283,18 @@ typedef struct _flare_ghost_t
   float peak;     // intensity before the source color
 } _flare_ghost_t;
 
+static inline float _flare_ghost_k(const float distance,
+                                   const float spread,
+                                   const int g)
+{
+  return -distance * powf(spread, (float)g) * ((g & 1) ? -1.0f : 1.0f);
+}
+
+static inline float _flare_ghost_radius(const float radius, const int g)
+{
+  return radius * (1.0f + 0.35f * (float)g);
+}
+
 /* geometry of ghost g of one source; shared by the CPU drawing loop and the
    OpenCL launch parameters so that both place the ghosts identically */
 static inline void _flare_ghost(const _flare_draw_t *const src,
@@ -1402,11 +1314,62 @@ static inline void _flare_ghost(const _flare_draw_t *const src,
   // `spread` times further and on the other side of the center, with no
   // clamp so that a ghost can fall beyond the source. the whole line is
   // then rotated about the optical center by the flare angle
-  const float k = -distance * powf(spread, (float)g) * ((g & 1) ? -1.0f : 1.0f);
+  const float k = _flare_ghost_k(distance, spread, g);
   ghost->gx = cx + k * (ox * cos_axis - oy * sin_axis);
   ghost->gy = cy + k * (ox * sin_axis + oy * cos_axis);
-  ghost->r = fmaxf(radius * (1.0f + 0.35f * (float)g), 2.0f);
+  ghost->r = fmaxf(_flare_ghost_radius(radius, g), 2.0f);
   ghost->peak = 0.2f / (1.0f + 0.5f * (float)g);
+}
+
+/* map a hue angle to a fully saturated RGB shade normalized to unit
+   luminance, so the ghost keeps the brightness of its source */
+static inline void _flare_shade_rgb(const float hue,
+                                    const float lum[3],
+                                    float out[3])
+{
+  float h = fmodf(hue, 360.0f);
+  if(h < 0.0f) h += 360.0f;
+  const float h6 = h / 60.0f;
+  const float sector_f = floorf(h6);
+  const int sector = ((int)sector_f) % 6;
+  const float f = h6 - sector_f;
+  float r = 0.0f, g = 0.0f, b = 0.0f;
+  switch(sector)
+  {
+    case 0: r = 1.0f; g = f; break;
+    case 1: r = 1.0f - f; g = 1.0f; break;
+    case 2: g = 1.0f; b = f; break;
+    case 3: g = 1.0f - f; b = 1.0f; break;
+    case 4: r = f; b = 1.0f; break;
+    default: r = 1.0f; b = 1.0f - f; break;
+  }
+  const float y = lum[0] * r + lum[1] * g + lum[2] * b;
+  if(isfinite(y) && y > 1e-6f)
+  {
+    out[0] = r / y;
+    out[1] = g / y;
+    out[2] = b / y;
+  }
+  else
+  {
+    out[0] = out[1] = out[2] = 1.0f;
+  }
+}
+
+/* the ghost color before chroma scaling: source luminance times the ghost's
+   hue, graded from one ghost to the next by various shades */
+static inline void _flare_ghost_color(const _flare_draw_t *const src,
+                                      const int g,
+                                      const float shade,
+                                      const float shades,
+                                      const float lum[3],
+                                      float out[3])
+{
+  float rgb[3];
+  _flare_shade_rgb(shade + (float)g * shades, lum, rgb);
+  const float y = lum[0] * src->color[0] + lum[1] * src->color[1]
+                + lum[2] * src->color[2];
+  for(int c = 0; c < 3; c++) out[c] = y * rgb[c];
 }
 
 typedef struct _flare_circle_t
@@ -1419,36 +1382,38 @@ typedef struct _flare_circle_t
    draw[] arrives ordered from brightest to faintest, so keeping the first
    source of each overlapping group keeps the strongest. the source cache
    stays unfiltered so a source masked by a large ghost reappears when the
-   ghost is made smaller. */
+   ghost is made smaller. the test uses normalized full-image positions in
+   width units, with the geometric ghost radius, so it gives the same result
+   at every zoom level, flare buffer downscale and export scale. */
 static int _flare_filter_sources(const dt_iop_opticalbloom_params_t *const p,
                                  _flare_draw_t *const draw,
                                  const int ns,
-                                 const float cx,
-                                 const float cy,
-                                 const float radius)
+                                 const float aspect)
 {
+  if(!p || !draw || ns <= 0) return 0;
+  if(!isfinite(aspect) || aspect <= 0.0f) return ns;
   const int n = CLAMP(p->flare_ghosts, 1, OPTICALBLOOM_FLARE_MAX_GHOSTS);
-  const float ca = 0.08f * CLAMPF(p->flare_tint, -1.0f, 1.0f);
   const float soft = 0.04f + 0.4f * CLAMPF(p->flare_softness, 0.0f, 1.0f);
   const float axis = p->flare_angle * M_PI_F / 180.0f;
   const float cos_axis = cosf(axis);
   const float sin_axis = sinf(axis);
+  const float radius = (p->flare_size / 100.0f)
+                     * sqrtf(1.0f + aspect * aspect);
   _flare_circle_t kept[OPTICALBLOOM_CACHED_SOURCES * OPTICALBLOOM_FLARE_MAX_GHOSTS];
   int nkept = 0;
   int out = 0;
 
   for(int s = 0; s < ns; s++)
   {
+    const float ox = draw[s].nx - 0.5f;
+    const float oy = (draw[s].ny - 0.5f) * aspect;
     _flare_circle_t cand[OPTICALBLOOM_FLARE_MAX_GHOSTS];
     for(int g = 0; g < n; g++)
     {
-      _flare_ghost_t ghost;
-      _flare_ghost(&draw[s], g, cx, cy, radius,
-                   p->flare_distance, p->flare_spread,
-                   cos_axis, sin_axis, &ghost);
-      cand[g].x = ghost.gx;
-      cand[g].y = ghost.gy;
-      cand[g].r = ghost.r * (1.0f + fabsf(ca)) * (1.0f + soft) + 1.0f;
+      const float k = _flare_ghost_k(p->flare_distance, p->flare_spread, g);
+      cand[g].x = k * (ox * cos_axis - oy * sin_axis);
+      cand[g].y = k * (ox * sin_axis + oy * cos_axis);
+      cand[g].r = _flare_ghost_radius(radius, g) * (1.0f + soft);
     }
 
     gboolean overlap = FALSE;
@@ -1479,25 +1444,19 @@ static void _flare_draw_sources(const _flare_draw_t *const src, const int ns,
                                 const float radius,
                                 const float distance, const float spread,
                                 const float axis_angle,
-                                const float ring, const float softness,
+                                const float softness,
                                 const int ghosts, const int blades,
-                                const float tint)
+                                const float shade, const float shades,
+                                const float lum[3])
 {
-  // chromatic aberration of the ghost edge: the radius of the red and blue
-  // channels differs by +-ca. positive puts the red (warm) fringe outside,
-  // negative the blue (cool) one, zero removes it
-  const float ca = 0.08f * CLAMPF(tint, -1.0f, 1.0f);
   const float cos_axis = cosf(axis_angle);
   const float sin_axis = sinf(axis_angle);
 
   memset(flare, 0, (size_t)fw * fh * 4 * sizeof(float));
 
   const int n = CLAMP(ghosts, 1, OPTICALBLOOM_FLARE_MAX_GHOSTS);
-  const float ring_a = CLAMPF(ring, 0.0f, 1.0f);
   // half-width of the edge transition, as a fraction of the ghost radius
   const float soft = 0.04f + 0.4f * CLAMPF(softness, 0.0f, 1.0f);
-  const float rim_c = 0.93f - 0.5f * soft;
-  const float rim_w = 0.07f + 0.5f * soft;
 
   for(int s = 0; s < ns; s++)
   {
@@ -1510,10 +1469,15 @@ static void _flare_draw_sources(const _flare_draw_t *const src, const int ns,
       const float gy = ghost.gy;
       const float r = ghost.r;
       const float peak = ghost.peak;
+      float color[3];
+      _flare_ghost_color(&src[s], g, shade, shades, lum, color);
 
-      const int R = (int)ceilf(r * (1.0f + fabsf(ca)) * (1.0f + soft) + 2.0f);
+      const int R = (int)ceilf(r * (1.0f + soft) + 2.0f);
       const int j0 = MAX((int)gy - R, 0), j1 = MIN((int)gy + R, fh - 1);
       const int i0 = MAX((int)gx - R, 0), i1 = MIN((int)gx + R, fw - 1);
+      // the transition never gets thinner than a pixel
+      const float ew = fmaxf(soft * r, 1.0f);
+      const float edge_size = fmaxf(r - ew, 0.0f);
 
       DT_OMP_FOR()
       for(int j = j0; j <= j1; j++)
@@ -1533,18 +1497,11 @@ static void _flare_draw_sources(const _flare_draw_t *const src, const int ns,
           }
 
           float *const o = flare + ((size_t)j * fw + i) * 4;
-          for(int c = 0; c < 3; c++)
-          {
-            const float rc = r * (1.0f + (c == 0 ? ca : (c == 2 ? -ca : 0.0f)));
-            // the transition never gets thinner than a pixel
-            const float ew = fmaxf(soft * rc, 1.0f);
-            const float rho = d / rc;
-            const float edge = 1.0f - _edge_smooth(rc - ew, rc + ew, d);
-            const float body = 0.55f + 0.45f * rho * rho;   // darker center
-            const float t = (rho - rim_c) / rim_w;
-            const float rim = ring_a * 1.6f * expf(-t * t); // bright rim
-            o[c] += src[s].color[c] * peak * edge * (body + rim);
-          }
+          const float rho = d / r;
+          const float edge = 1.0f - _edge_smooth(edge_size, r + ew, d);
+          const float body = 0.55f + 0.45f * rho * rho;   // darker center
+          const float a = peak * edge * body;
+          for(int c = 0; c < 3; c++) o[c] += color[c] * a;
         }
       }
     }
@@ -2032,6 +1989,8 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
       {
         draw[s].x = (cached[s].x * img_w - roi->x - off) / (float)ds;
         draw[s].y = (cached[s].y * img_h - roi->y - off) / (float)ds;
+        draw[s].nx = cached[s].x;
+        draw[s].ny = cached[s].y;
         for(int c = 0; c < 3; c++) draw[s].color[c] = cached[s].color[c];
       }
       return cached_ns;
@@ -2054,6 +2013,14 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
   {
     draw[s].x = (src[s].x + 0.5f) * cell_f - 0.5f;
     draw[s].y = (src[s].y + 0.5f) * cell_f - 0.5f;
+    draw[s].nx = (isfinite(img_w) && img_w > 0.0f)
+               ? CLAMPF((roi->x + (src[s].x + 0.5f) * (float)cell) / img_w,
+                        0.0f, 1.0f)
+               : 0.5f;
+    draw[s].ny = (isfinite(img_h) && img_h > 0.0f)
+               ? CLAMPF((roi->y + (src[s].y + 0.5f) * (float)cell) / img_h,
+                        0.0f, 1.0f)
+               : 0.5f;
     for(int c = 0; c < 3; c++) draw[s].color[c] = src[s].color[c];
   }
   return safe_ns;
@@ -2234,14 +2201,16 @@ void process(dt_iop_module_t *self,
                                                 flare_cell, flare_ds,
                                                 lum, grey, draw);
     const float flare_radius = flare_radius_px / (float)flare_ds;
-    const int draw_ns = _flare_filter_sources(p, draw, draw_ns_raw,
-                                              flare_cx, flare_cy, flare_radius);
+    const float aspect = piece->buf_in.width > 0 && piece->buf_in.height > 0
+                       ? (float)piece->buf_in.height / (float)piece->buf_in.width
+                       : 1.0f;
+    const int draw_ns = _flare_filter_sources(p, draw, draw_ns_raw, aspect);
     _flare_draw_sources(draw, draw_ns, flare, flare_w, flare_h,
                         flare_cx, flare_cy, flare_radius,
                         p->flare_distance, p->flare_spread,
                         p->flare_angle * M_PI_F / 180.0f,
-                        p->flare_ring, p->flare_softness, p->flare_ghosts,
-                        blades, p->flare_tint);
+                        p->flare_softness, p->flare_ghosts,
+                        blades, p->flare_shade, p->flare_shades, lum);
   }
 
   if(do_stars)
@@ -2880,16 +2849,13 @@ int process_cl(dt_iop_module_t *self,
     _flare_draw_t draw[OPTICALBLOOM_CACHED_SOURCES];
     const int draw_ns_raw = _flare_prepare_draw(self, piece, p, roi_in, src, ns,
                                                 flare_cell, flare_ds, lum, grey, draw);
-    const int draw_ns = _flare_filter_sources(p, draw, draw_ns_raw,
-                                              flare_cx, flare_cy,
-                                              flare_radius_px / (float)flare_ds);
+    const float aspect = piece->buf_in.width > 0 && piece->buf_in.height > 0
+                       ? (float)piece->buf_in.height / (float)piece->buf_in.width
+                       : 1.0f;
+    const int draw_ns = _flare_filter_sources(p, draw, draw_ns_raw, aspect);
 
     const int n = CLAMP(p->flare_ghosts, 1, OPTICALBLOOM_FLARE_MAX_GHOSTS);
-    const float ca = 0.08f * CLAMPF(p->flare_tint, -1.0f, 1.0f);
     const float soft = 0.04f + 0.4f * CLAMPF(p->flare_softness, 0.0f, 1.0f);
-    const float rim_c = 0.93f - 0.5f * soft;
-    const float rim_w = 0.07f + 0.5f * soft;
-    const float ring_a = CLAMPF(p->flare_ring, 0.0f, 1.0f);
     const float axis = p->flare_angle * M_PI_F / 180.0f;
     const float cos_axis = cosf(axis);
     const float sin_axis = sinf(axis);
@@ -2911,7 +2877,7 @@ int process_cl(dt_iop_module_t *self,
                      p->flare_distance, p->flare_spread,
                      cos_axis, sin_axis, &ghost);
 
-        const int R = (int)ceilf(ghost.r * (1.0f + fabsf(ca)) * (1.0f + soft) + 2.0f);
+        const int R = (int)ceilf(ghost.r * (1.0f + soft) + 2.0f);
         const int j0 = MAX((int)ghost.gy - R, 0);
         const int j1 = MIN((int)ghost.gy + R, flare_h - 1);
         const int i0 = MAX((int)ghost.gx - R, 0);
@@ -2919,6 +2885,9 @@ int process_cl(dt_iop_module_t *self,
         if(i1 < i0 || j1 < j0) continue;
         const int bw = i1 - i0 + 1;
         const int bh = j1 - j0 + 1;
+        float color[3];
+        _flare_ghost_color(&draw[s], g, p->flare_shade, p->flare_shades,
+                           lum, color);
 
         err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_flare_add, bw, bh,
                 CLARG(dev_flare),
@@ -2926,10 +2895,9 @@ int process_cl(dt_iop_module_t *self,
                 CLARGINT(i0), CLARGINT(j0), CLARGINT(bw), CLARGINT(bh),
                 CLARGFLOAT(ghost.gx), CLARGFLOAT(ghost.gy),
                 CLARGFLOAT(ghost.r), CLARGFLOAT(ghost.peak),
-                CLARGFLOAT(draw[s].color[0]), CLARGFLOAT(draw[s].color[1]),
-                CLARGFLOAT(draw[s].color[2]),
-                CLARGFLOAT(ca), CLARGFLOAT(soft), CLARGFLOAT(rim_c),
-                CLARGFLOAT(rim_w), CLARGFLOAT(ring_a), CLARGINT(blades));
+                CLARGFLOAT(color[0]), CLARGFLOAT(color[1]),
+                CLARGFLOAT(color[2]),
+                CLARGFLOAT(soft), CLARGINT(blades));
         if(err != CL_SUCCESS) goto cleanup;
       }
     }
@@ -3267,11 +3235,69 @@ static void _preview_pipe_finished_callback(gpointer instance,
   if(updated) dt_iop_refresh_center(self);
 }
 
+/* paint the full hue wheel on the flare shade slider, using the same
+   profile-aware rendering as the color balance rgb hue sliders */
+static void _paint_flare_shade_slider(const dt_iop_order_iccprofile_info_t *output_profile,
+                                      const dt_colormatrix_t output_matrix,
+                                      GtkWidget *w)
+{
+  for(int i = 0; i < DT_BAUHAUS_SLIDER_MAX_STOPS; i++)
+  {
+    const float stop = (float)i / (float)(DT_BAUHAUS_SLIDER_MAX_STOPS - 1);
+    // Filmlight Yrg puts red at 330 degrees, shift the conventional wheel
+    const float h = deg2radf(stop * 360.0f - 30.0f);
+    const float max_chroma = Ych_max_chroma_without_negatives(output_matrix, cosf(h), sinf(h));
+    dt_aligned_pixel_t Ych = { 0.f };
+    make_Ych(0.75f, MIN(0.2f, max_chroma), h, Ych);
+
+    dt_aligned_pixel_t XYZ_D65 = { 0.f };
+    dt_aligned_pixel_t XYZ_D50 = { 0.f };
+    dt_aligned_pixel_t rgb = { 0.f };
+    Ych_to_XYZ(Ych, XYZ_D65);
+    XYZ_D65_to_D50(XYZ_D65, XYZ_D50);
+    dt_apply_transposed_color_matrix(XYZ_D50, output_profile->matrix_out_transposed, rgb);
+
+    const float max_RGB = max3f(rgb);
+    if(max_RGB > 0.0f)
+      for(int c = 0; c < 3; c++) rgb[c] = MAX(rgb[c] / max_RGB, 0.0f);
+
+    dt_aligned_pixel_t display = { 0.f };
+    if(output_profile->nonlinearlut)
+      dt_ioppr_apply_trc(rgb, display, output_profile->lut_out,
+                         output_profile->unbounded_coeffs_out,
+                         output_profile->lutsize);
+    else
+      memcpy(display, rgb, sizeof(display));
+
+    dt_bauhaus_slider_set_stop(w, stop, display[0], display[1], display[2]);
+  }
+  gtk_widget_queue_draw(w);
+}
+
+/* cool-to-warm background on the tint slider, matching its effect on the glow */
+static void _paint_tint_slider(GtkWidget *w)
+{
+  static const float stops[5] = { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f };
+  static const float colors[5][3] = {
+    { 0.50f, 0.70f, 1.00f }, // cool blue
+    { 0.72f, 0.85f, 1.00f },
+    { 1.00f, 1.00f, 1.00f }, // neutral
+    { 1.00f, 0.86f, 0.65f },
+    { 1.00f, 0.62f, 0.30f }, // warm amber
+  };
+
+  for(int i = 0; i < 5; i++)
+    dt_bauhaus_slider_set_stop(w, stops[i],
+                               colors[i][0], colors[i][1], colors[i][2]);
+  gtk_widget_queue_draw(w);
+}
+
 void gui_init(dt_iop_module_t *self)
 {
   dt_iop_opticalbloom_gui_data_t *g = IOP_GUI_ALLOC(opticalbloom);
   GtkWidget *main_box = self->widget = dt_gui_vbox();
 
+  g->sliders_output_profile = NULL;
   g->flare_cache_updated = FALSE;
 
   dt_gui_box_add(main_box, dt_ui_section_label_new(C_("section", "source")));
@@ -3343,6 +3369,7 @@ void gui_init(dt_iop_module_t *self)
   dt_bauhaus_slider_set_digits(g->tint, 0);
   gtk_widget_set_tooltip_text(g->tint,
                               _("negative cools the glow, positive warms it"));
+  _paint_tint_slider(g->tint);
 
   g->saturation = dt_bauhaus_slider_from_params(self, "saturation");
   dt_bauhaus_slider_set_format(g->saturation, "%");
@@ -3444,10 +3471,13 @@ void gui_init(dt_iop_module_t *self)
   dt_bauhaus_slider_set_factor(g->flare_distance, 100.0f);
   dt_bauhaus_slider_set_digits(g->flare_distance, 1);
   gtk_widget_set_tooltip_text(g->flare_distance,
-                              _("position of the first ghost on the line through the source and\n"
-                                "the optical center, relative to the distance of the source\n"
-                                "100% is the exact mirror image through the center\n"
-                                "0% is on the center, negative values stay on the source side"));
+                              _("position of the first ghost on the line through each bright point and\n"
+                                "the optical center, relative to the distance of that point\n"
+                                "0% puts the ghost on the center, negative values stay on the point side\n"
+                                "100% is the exact mirror image through the center, above 100% moves farther past it\n"
+                                "each bright point has its own ghost set; overlapping ghost disks keep only the brightest\n"
+                                "bringing points closer can merge their flares\n"
+                                "very close bright points are treated as a single source"));
 
   g->flare_spread = dt_bauhaus_slider_from_params(self, "flare_spread");
   dt_bauhaus_slider_set_digits(g->flare_spread, 2);
@@ -3476,22 +3506,23 @@ void gui_init(dt_iop_module_t *self)
                               _("softness of the ghost edge, relative to the ghost size\n"
                                 "the ghosts look the same at any zoom level and in the export"));
 
-  g->flare_ring = dt_bauhaus_slider_from_params(self, "flare_ring");
-  dt_bauhaus_slider_set_format(g->flare_ring, "%");
-  dt_bauhaus_slider_set_factor(g->flare_ring, 100.0f);
-  dt_bauhaus_slider_set_digits(g->flare_ring, 0);
-  gtk_widget_set_tooltip_text(g->flare_ring,
-                              _("strength of the bright rim on the lens ghosts\n"
-                                "zero gives a flat disk"));
+  g->flare_shade = dt_bauhaus_slider_from_params(self, "flare_shade");
+  dt_bauhaus_slider_set_format(g->flare_shade, "°");
+  dt_bauhaus_slider_set_step(g->flare_shade, 1.0f);
+  dt_bauhaus_slider_set_digits(g->flare_shade, 0);
+  gtk_widget_set_tooltip_text(g->flare_shade,
+                              _("base hue of the lens ghosts\n"
+                                "0 is red, 120 green and 240 blue\n"
+                                "the brightness of the source is preserved"));
 
-  g->flare_tint = dt_bauhaus_slider_from_params(self, "flare_tint");
-  dt_bauhaus_slider_set_format(g->flare_tint, "%");
-  dt_bauhaus_slider_set_factor(g->flare_tint, 100.0f);
-  dt_bauhaus_slider_set_digits(g->flare_tint, 0);
-  gtk_widget_set_tooltip_text(g->flare_tint,
-                              _("chromatic aberration along the edge of the ghosts\n"
-                                "zero removes it, positive puts a warm fringe outside,\n"
-                                "negative a cool one"));
+  g->flare_shades = dt_bauhaus_slider_from_params(self, "flare_shades");
+  dt_bauhaus_slider_set_format(g->flare_shades, "°");
+  dt_bauhaus_slider_set_step(g->flare_shades, 1.0f);
+  dt_bauhaus_slider_set_digits(g->flare_shades, 0);
+  gtk_widget_set_tooltip_text(g->flare_shades,
+                              _("hue shift from one ghost to the next, in degrees\n"
+                                "zero gives all ghosts the same color\n"
+                                "positive and negative turn the hue wheel in opposite directions"));
 
   g->trail_mode = dt_bauhaus_combobox_from_params(self, "trail_mode");
   gtk_widget_set_tooltip_text(g->trail_mode,
@@ -3538,6 +3569,24 @@ void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
   dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
   const dt_iop_opticalbloom_params_t *p = self->params;
 
+  // make our best effort to find the display profile; fall back to sRGB
+  const dt_iop_order_iccprofile_info_t *output_profile = NULL;
+  if(self->dev && self->dev->full.pipe)
+    output_profile = dt_ioppr_get_pipe_output_profile_info(self->dev->full.pipe);
+  if(!output_profile || !dt_is_valid_colormatrix(output_profile->matrix_out[0][0]))
+    output_profile = dt_ioppr_add_profile_info_to_list(self->dev, DT_COLORSPACE_SRGB, "",
+                                                       DT_INTENT_RELATIVE_COLORIMETRIC);
+  if(output_profile && g->flare_shade && output_profile != g->sliders_output_profile)
+  {
+    dt_colormatrix_t input_matrix = { { 0.f } };
+    dt_colormatrix_t output_matrix = { { 0.f } };
+    prepare_RGB_Yrg_matrices(output_profile, input_matrix, output_matrix);
+    DT_ENTER_GUI_UPDATE();
+    _paint_flare_shade_slider(output_profile, output_matrix, g->flare_shade);
+    DT_LEAVE_GUI_UPDATE();
+    g->sliders_output_profile = output_profile;
+  }
+
   if(!w || w == g->anisotropy)
     gtk_widget_set_visible(g->angle, p->anisotropy > 0.0f);
 
@@ -3549,13 +3598,19 @@ void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
                            p->split_mode == DT_OPTICALBLOOM_SPLIT_DIRECTION);
   }
 
-  if(!w || w == g->effects || w == g->flare_ghosts)
+  if(!w || w == g->effects || w == g->flare_ghosts
+     || w == g->flare_strength || w == g->flare_distance)
   {
     const gboolean stars_on = _effects_has_stars(p->effects);
     const gboolean flare_on = _effects_has_flare(p->effects);
     const gboolean trail_on = _effects_has_trail(p->effects);
+    const gboolean flare_ok = flare_on && p->flare_strength > 0.0f;
+    const gboolean shared_ok = stars_on || flare_ok;
+    const gboolean multi_ghost = p->flare_ghosts > 1;
+    const gboolean on_axis = fabsf(p->flare_distance) > 1e-6f;
 
     gtk_widget_set_visible(g->flare_saturation, flare_on || stars_on);
+    gtk_widget_set_sensitive(g->flare_saturation, shared_ok);
     gtk_widget_set_visible(g->star_strength, stars_on);
     gtk_widget_set_visible(g->star_length, stars_on);
     gtk_widget_set_visible(g->star_angle, stars_on);
@@ -3563,15 +3618,25 @@ void gui_changed(dt_iop_module_t *self, GtkWidget *w, void *previous)
 
     gtk_widget_set_visible(g->flare_strength, flare_on);
     gtk_widget_set_visible(g->flare_ghosts, flare_on);
+    gtk_widget_set_sensitive(g->flare_ghosts, flare_ok);
     gtk_widget_set_visible(g->flare_distance, flare_on);
-    // spacing only matters with several ghosts
-    gtk_widget_set_visible(g->flare_spread, flare_on && p->flare_ghosts > 1);
+    gtk_widget_set_sensitive(g->flare_distance, flare_ok);
+    // spacing and varied hues only matter with several ghosts
+    gtk_widget_set_visible(g->flare_spread, flare_on && multi_ghost);
+    gtk_widget_set_sensitive(g->flare_spread,
+                             flare_ok && multi_ghost && on_axis);
     gtk_widget_set_visible(g->flare_angle, flare_on);
+    gtk_widget_set_sensitive(g->flare_angle, flare_ok && on_axis);
     gtk_widget_set_visible(g->flare_size, flare_on);
+    gtk_widget_set_sensitive(g->flare_size, flare_ok);
     gtk_widget_set_visible(g->flare_softness, flare_on);
+    gtk_widget_set_sensitive(g->flare_softness, flare_ok);
     gtk_widget_set_visible(g->flare_aperture, stars_on || flare_on);
-    gtk_widget_set_visible(g->flare_ring, flare_on);
-    gtk_widget_set_visible(g->flare_tint, flare_on);
+    gtk_widget_set_sensitive(g->flare_aperture, shared_ok);
+    gtk_widget_set_visible(g->flare_shade, flare_on);
+    gtk_widget_set_sensitive(g->flare_shade, flare_ok);
+    gtk_widget_set_visible(g->flare_shades, flare_on && multi_ghost);
+    gtk_widget_set_sensitive(g->flare_shades, flare_ok && multi_ghost);
 
     gtk_widget_set_visible(g->trail_mode, trail_on);
     gtk_widget_set_visible(g->trail_strength, trail_on);
