@@ -108,6 +108,12 @@
   instead of one long panel. The highlight hue rotation, highlight roll-off
   and desaturation threshold sit at the end of the colors tab. The active tab
   is remembered for the current photo and resets to tone for a new one.
+- Fixed denoise (profiled) barely denoising luma in its default Y0U0V0
+  color mode, where the luma channel was normalized several times too
+  large, and where per-channel white balance exponents could tint neutral
+  textures in chroma. New edits get the fixes; existing edits render as
+  before and show a "fix Y0U0V0 luma normalization" option to switch to
+  it.
 
 ## Libre DT-Lab 1.1.1 - opt-in AI assistant and provider presets
 
