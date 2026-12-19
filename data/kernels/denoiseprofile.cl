@@ -155,6 +155,75 @@ denoiseprofile_dist(read_only image2d_t in, global float* U4, const int width, c
   U4[gidx] = dist;
 }
 
+static inline float denoiseprofile_dist_pixel(read_only image2d_t in, const int x, const int y,
+                                              const int width, const int height, const int2 q)
+{
+  const int xq = x + q.x;
+  const int yq = y + q.y;
+  if(xq < 0 || xq >= width || yq < 0 || yq >= height) return 0.0f;
+
+  const float4 p1 = readpixel(in, x, y);
+  const float4 p2 = readpixel(in, xq, yq);
+  const float4 tmp = (p1 - p2) * (p1 - p2);
+  return tmp.x + tmp.y + tmp.z;
+}
+
+
+// fused denoiseprofile_dist + denoiseprofile_horiz for the hybrid path:
+// computes the pixel distance on the fly while filling the horizontal
+// sliding window, avoiding one full read/write pass over a scratch buffer.
+// U4_single still gets the raw distance for the central-pixel term in vert.
+kernel void
+denoiseprofile_dist_horiz_hybrid(read_only image2d_t in, global float* U4_single, global float* U4_out,
+              const int width, const int height, const int2 q, const int P, local float *buffer)
+{
+  const int lid = get_local_id(0);
+  const int lsz = get_local_size(0);
+  const int x = get_global_id(0);
+  const int y = get_global_id(1);
+
+  if(y < height)
+  {
+    const int xc = min(x, width - 1);
+    const float dc = denoiseprofile_dist_pixel(in, xc, y, width, height, q);
+    buffer[P + lid] = dc;
+    if(x < width) U4_single[mad24(y, width, x)] = dc;
+
+    for(int n = 0; n <= P / lsz; n++)
+    {
+      const int l = mad24(n, lsz, lid + 1);
+      if(l > P) continue;
+      int xx = mad24((int)get_group_id(0), lsz, -l);
+      xx = max(xx, 0);
+      buffer[P - l] = denoiseprofile_dist_pixel(in, xx, y, width, height, q);
+    }
+
+    for(int n = 0; n <= P / lsz; n++)
+    {
+      const int r = mad24(n, lsz, lsz - lid);
+      if(r > P) continue;
+      int xx = mad24((int)get_group_id(0), lsz, lsz - 1 + r);
+      xx = min(xx, width - 1);
+      buffer[P + lsz - 1 + r] = denoiseprofile_dist_pixel(in, xx, y, width, height, q);
+    }
+  }
+
+  barrier(CLK_LOCAL_MEM_FENCE);
+
+  if(x >= width || y >= height) return;
+
+  buffer += lid + P;
+
+  float distacc = 0.0f;
+  for(int pi = -P; pi <= P; pi++)
+  {
+    distacc += buffer[pi];
+  }
+
+  U4_out[mad24(y, width, x)] = distacc;
+}
+
+
 kernel void
 denoiseprofile_horiz(global float* U4_in, global float* U4_out, const int width, const int height,
               const int2 q, const int P, local float *buffer)
@@ -266,6 +335,60 @@ denoiseprofile_vert(global float* U4_in, global float* U4_out, const int width, 
 }
 
 
+// 2d workgroup variant of denoiseprofile_vert for the hybrid path: threads
+// in a warp cover contiguous x, so the global reads and writes are coalesced
+kernel void
+denoiseprofile_vert_hybrid(global float* U4_in, global float* U4_out, const int width, const int height,
+              const int2 q, const int P, const float norm, local float *buffer,
+              const float central_pixel_weight, global float* U4_single_pixel)
+{
+  const int lx = get_local_id(0);
+  const int ly = get_local_id(1);
+  const int lszy = get_local_size(1);
+  const int x = get_global_id(0);
+  const int y = get_global_id(1);
+  const int stride = lszy + 2 * P;
+  const int base = get_group_id(1) * lszy;
+
+  if(x < width)
+  {
+    float *const col = buffer + lx * stride;
+
+    // center rows, clamped like the 1d kernel's gidx
+    const int cy = min(y, height - 1);
+    col[P + ly] = U4_in[mad24(cy, width, x)];
+
+    // rows above and below the workgroup, distributed over the local y
+    for(int r = ly; r < 2 * P; r += lszy)
+    {
+      int yy = (r < P) ? base - (P - r) : base + lszy + (r - P);
+      yy = max(0, min(yy, height - 1));
+      const int idx = (r < P) ? r : P + lszy + (r - P);
+      col[idx] = U4_in[mad24(yy, width, x)];
+    }
+  }
+
+  barrier(CLK_LOCAL_MEM_FENCE);
+
+  if(x >= width || y >= height) return;
+
+  const float *const col = buffer + lx * stride + P + ly;
+  float distacc = 0.0f;
+  for(int pj = -P; pj <= P; pj++)
+  {
+    distacc += col[pj];
+  }
+
+  const int gidx = mad24(y, width, x);
+  distacc += U4_single_pixel[gidx] * (2 * P + 1) * (2 * P + 1) * central_pixel_weight;
+  distacc /= (1.0f + central_pixel_weight);
+
+  distacc = fast_mexp2f(fmax(0.0f, distacc*norm - 2.0f));
+
+  U4_out[gidx] = distacc;
+}
+
+
 kernel void
 denoiseprofile_accu(read_only image2d_t in, global float4* U2, global float* U4,
              const int width, const int height, const int2 q)
@@ -310,6 +433,57 @@ denoiseprofile_accu(read_only image2d_t in, global float4* U2, global float* U4,
   accu.w = (wpq * u4 + wmq * u4_mq_dd);
 
   U2[gidx] += accu;
+}
+
+
+static inline float4 denoiseprofile_accu_component(read_only image2d_t in, global float* U4,
+             const int gidx, const int x, const int y, const int width, const int height, const int2 q)
+{
+  int wpq = 1;
+  int wmq = 1;
+  wpq *= (x+q.x < width) ? 1 : 0;
+  wmq *= (x-q.x < width) ? 1 : 0;
+  wpq *= (x+q.x >= 0) ? 1 : 0;
+  wmq *= (x-q.x >= 0) ? 1 : 0;
+  wpq *= (y+q.y >= 0) ? 1 : 0;
+  wmq *= (y-q.y >= 0) ? 1 : 0;
+  wpq *= (y+q.y < height) ? 1 : 0;
+  wmq *= (y-q.y < height) ? 1 : 0;
+
+  const float4 u1_pq = wpq ? readpixel(in, x+q.x, y+q.y) : (float4)0.0f;
+  const float4 u1_mq = wmq ? readpixel(in, x-q.x, y-q.y) : (float4)0.0f;
+
+  const float u4 = U4[gidx];
+  const float u4_mq = U4[mad24(clamp(y-q.y, 0, height-1), width, clamp(x-q.x, 0, width-1))];
+  const float u4_mq_dd = u4_mq * ddirac(q);
+
+  float4 accu = (u4 * u1_pq) + (u4_mq_dd * u1_mq);
+  accu.w = (wpq * u4 + wmq * u4_mq_dd);
+  return accu;
+}
+
+
+// four offsets in one pass: reads and writes the U2 accumulator once instead
+// of four times, adding the four contributions in the same order as four
+// separate accu launches would.
+kernel void
+denoiseprofile_accu4(read_only image2d_t in, global float4* U2,
+             global float* U4_0, global float* U4_1, global float* U4_2, global float* U4_3,
+             const int width, const int height,
+             const int2 q0, const int2 q1, const int2 q2, const int2 q3)
+{
+  const int x = get_global_id(0);
+  const int y = get_global_id(1);
+  const int gidx = mad24(y, width, x);
+
+  if(x >= width || y >= height) return;
+
+  float4 u2 = U2[gidx];
+  u2 += denoiseprofile_accu_component(in, U4_0, gidx, x, y, width, height, q0);
+  u2 += denoiseprofile_accu_component(in, U4_1, gidx, x, y, width, height, q1);
+  u2 += denoiseprofile_accu_component(in, U4_2, gidx, x, y, width, height, q2);
+  u2 += denoiseprofile_accu_component(in, U4_3, gidx, x, y, width, height, q3);
+  U2[gidx] = u2;
 }
 
 

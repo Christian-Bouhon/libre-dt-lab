@@ -51,6 +51,9 @@
 //   match value in src/common/nlmeans_core.c to correctly compute
 //   tiling
 #define NUM_BUCKETS 4
+// hybrid path: scratch (raw distance + horizontal sum) plus four weight
+// buffers batched into one accu4 pass
+#define HYBRID_NUM_BUCKETS 6
 
 #define DT_IOP_DENOISE_PROFILE_INSET DT_PIXEL_APPLY_DPI(5)
 #define DT_IOP_DENOISE_PROFILE_RES 64
@@ -250,9 +253,12 @@ typedef struct dt_iop_denoiseprofile_global_data_t
   int kernel_denoiseprofile_precondition_Y0U0V0;
   int kernel_denoiseprofile_init;
   int kernel_denoiseprofile_dist;
+  int kernel_denoiseprofile_dist_horiz_hybrid;
   int kernel_denoiseprofile_horiz;
   int kernel_denoiseprofile_vert;
+  int kernel_denoiseprofile_vert_hybrid;
   int kernel_denoiseprofile_accu;
+  int kernel_denoiseprofile_accu4;
   int kernel_denoiseprofile_finish;
   int kernel_denoiseprofile_finish_v2;
   int kernel_denoiseprofile_finish_plain;
@@ -1051,9 +1057,10 @@ void tiling_callback(dt_iop_module_t *self,
     // on the cpu path. on opencl the hybrid reuses the wavelets buffers for
     // the finest-band nlm pass: its peak is either the wavelets detail
     // buffers during decomposition or in + out + tmp + detail + U2 + buckets
-    // (3 + 3 = 6 full-size buffers) during the nlm pass, whichever is larger.
+    // (in + out + tmp + detail + U2 + 6 buckets = 6.5) during the nlm pass,
+    // whichever is larger. keep 7 as a small margin.
     tiling->factor += 1.0f;
-    tiling->factor_cl = fmaxf(tiling->factor_cl, 6.0f);
+    tiling->factor_cl = fmaxf(tiling->factor_cl, 7.0f);
   }
 }
 
@@ -2562,8 +2569,7 @@ static int process_wavelets_cl(dt_iop_module_t *self,
         goto hybrid_error;
       }
       cl_mem dev_U2h = NULL;
-      cl_mem hbuckets[NUM_BUCKETS] = { NULL };
-      unsigned int hstate = 0;
+      cl_mem hbuckets[HYBRID_NUM_BUCKETS] = { NULL };
 
       const float nlm_scale = fminf(fminf(roi_in->scale, 2.0f) / fmaxf(piece->iscale, 1.0f), 1.0f);
       const int hP = ceilf(n_hybrid->radius * nlm_scale);
@@ -2573,10 +2579,10 @@ static int process_wavelets_cl(dt_iop_module_t *self,
       const float hcenter = n_hybrid->central_pixel_weight * nlm_scale;
 
       dev_U2h = dt_opencl_alloc_device_buffer(devid, sizeof(float) * 4 * width * height);
-      for(int k = 0; k < NUM_BUCKETS; k++)
+      for(int k = 0; k < HYBRID_NUM_BUCKETS; k++)
         hbuckets[k] = dt_opencl_alloc_device_buffer(devid, sizeof(float) * width * height);
       if(!dev_U2h) { nerr = CL_MEM_OBJECT_ALLOCATION_FAILURE; goto hybrid_error; }
-      for(int k = 0; k < NUM_BUCKETS; k++)
+      for(int k = 0; k < HYBRID_NUM_BUCKETS; k++)
         if(!hbuckets[k]) { nerr = CL_MEM_OBJECT_ALLOCATION_FAILURE; goto hybrid_error; }
 
       nerr = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_denoiseprofile_init, width, height,
@@ -2587,18 +2593,37 @@ static int process_wavelets_cl(dt_iop_module_t *self,
       dt_opencl_local_buffer_t hlocopt_l
         = (dt_opencl_local_buffer_t){ .xoffset = 2 * hP, .xfactor = 1, .yoffset = 0, .yfactor = 1,
                                       .cellsize = sizeof(float), .overhead = 0, .sizex = 1u << 16, .sizey = 1 };
-      hblocksize_l = (dt_opencl_local_buffer_opt(devid, gd->kernel_denoiseprofile_horiz, &hlocopt_l) == CL_SUCCESS)
-                     ? hlocopt_l.sizex : 1;
+      hblocksize_l =
+        (dt_opencl_local_buffer_opt(devid, gd->kernel_denoiseprofile_dist_horiz_hybrid, &hlocopt_l) == CL_SUCCESS)
+        ? hlocopt_l.sizex : 1;
 
-      int vblocksize_l;
+      int vblocksize_x_l, vblocksize_y_l;
       dt_opencl_local_buffer_t vlocopt_l
-        = (dt_opencl_local_buffer_t){ .xoffset = 1, .xfactor = 1, .yoffset = 2 * hP, .yfactor = 1,
-                                      .cellsize = sizeof(float), .overhead = 0, .sizex = 1, .sizey = 1u << 16 };
-      vblocksize_l = (dt_opencl_local_buffer_opt(devid, gd->kernel_denoiseprofile_vert, &vlocopt_l) == CL_SUCCESS)
-                     ? vlocopt_l.sizey : 1;
+        = (dt_opencl_local_buffer_t){ .xoffset = 0, .xfactor = 1, .yoffset = 2 * hP, .yfactor = 1,
+                                      .cellsize = sizeof(float), .overhead = 0, .sizex = 32, .sizey = 16 };
+      if(dt_opencl_local_buffer_opt(devid, gd->kernel_denoiseprofile_vert_hybrid, &vlocopt_l) == CL_SUCCESS)
+      {
+        vblocksize_x_l = vlocopt_l.sizex;
+        vblocksize_y_l = vlocopt_l.sizey;
+      }
+      else
+      {
+        vblocksize_x_l = 1;
+        vblocksize_y_l = 1;
+      }
 
       const size_t hbwidth = ROUNDUP(width, hblocksize_l);
-      const size_t hbheight = ROUNDUP(height, vblocksize_l);
+      const size_t vbwidth = ROUNDUP(width, vblocksize_x_l);
+      const size_t vbheight = ROUNDUP(height, vblocksize_y_l);
+
+      int hbatch = 0;
+      int hbatch_q[4][2];
+      const size_t hsizesl[2] = { hbwidth, ROUNDUPDHT(height, devid) };
+      const size_t hlocal[2] = { (size_t)hblocksize_l, 1 };
+      const size_t vsizesl[2] = { vbwidth, vbheight };
+      const size_t vlocal[2] = { (size_t)vblocksize_x_l, (size_t)vblocksize_y_l };
+      cl_mem dev_U4 = hbuckets[0];
+      cl_mem dev_U4_t = hbuckets[1];
 
       // each pass also adds the mirrored offset -q, so the row kj_index = 0
       // stops at ki_index = 0: its right half is the mirror of its left half
@@ -2612,35 +2637,45 @@ static int process_wavelets_cl(dt_iop_module_t *self,
                                        * hscattering / 6.0 + kj_index);
           const int hi = nlm_scale * ((abs_ki * abs_ki * abs_ki + 7.0 * abs_ki * sqrt(abs_kj)) * sign(ki_index)
                                        * hscattering / 6.0 + ki_index);
-          int hq[2] = { hi, hj };
+          hbatch_q[hbatch][0] = hi;
+          hbatch_q[hbatch][1] = hj;
 
-          cl_mem dev_U4 = hbuckets[bucket_next(&hstate, NUM_BUCKETS)];
-          nerr = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_denoiseprofile_dist, width, height,
-                    CLARG(dev_detail[0]), CLARG(dev_U4), CLARG(width), CLARG(height), CLARG(hq));
-          if(nerr != CL_SUCCESS) goto hybrid_error;
-
-          size_t hsizesl[2] = { hbwidth, ROUNDUPDHT(height, devid) };
-          size_t hlocal[2] = { (size_t)hblocksize_l, 1 };
-          cl_mem dev_U4_t = hbuckets[bucket_next(&hstate, NUM_BUCKETS)];
-          nerr = dt_opencl_enqueue_kernel_2d_local_args(devid, gd->kernel_denoiseprofile_horiz, hsizesl, hlocal,
-                    CLARG(dev_U4), CLARG(dev_U4_t), CLARG(width), CLARG(height), CLARG(hq), CLARG(hP),
+          nerr = dt_opencl_enqueue_kernel_2d_local_args(devid,
+                    gd->kernel_denoiseprofile_dist_horiz_hybrid, hsizesl, hlocal,
+                    CLARG(dev_detail[0]), CLARG(dev_U4), CLARG(dev_U4_t),
+                    CLARG(width), CLARG(height), CLARG(hbatch_q[hbatch]), CLARG(hP),
                     CLLOCAL(sizeof(float) * (hblocksize_l + 2 * hP)));
           if(nerr != CL_SUCCESS) goto hybrid_error;
 
-          size_t vsizesl[2] = { ROUNDUPDWD(width, devid), hbheight };
-          size_t vlocal[2] = { 1, (size_t)vblocksize_l };
-          cl_mem dev_U4_tt = hbuckets[bucket_next(&hstate, NUM_BUCKETS)];
-          nerr = dt_opencl_enqueue_kernel_2d_local_args(devid, gd->kernel_denoiseprofile_vert, vsizesl, vlocal,
-                    CLARG(dev_U4_t), CLARG(dev_U4_tt), CLARG(width), CLARG(height), CLARG(hq), CLARG(hP),
-                    CLARG(hnorm), CLLOCAL(sizeof(float) * (vblocksize_l + 2 * hP)),
+          cl_mem dev_U4_tt = hbuckets[2 + hbatch];
+          nerr = dt_opencl_enqueue_kernel_2d_local_args(devid, gd->kernel_denoiseprofile_vert_hybrid, vsizesl, vlocal,
+                    CLARG(dev_U4_t), CLARG(dev_U4_tt), CLARG(width), CLARG(height),
+                    CLARG(hbatch_q[hbatch]), CLARG(hP),
+                    CLARG(hnorm), CLLOCAL(sizeof(float) * vblocksize_x_l * (vblocksize_y_l + 2 * hP)),
                     CLARG(hcenter), CLARG(dev_U4));
           if(nerr != CL_SUCCESS) goto hybrid_error;
-
-          nerr = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_denoiseprofile_accu, width, height,
-                    CLARG(dev_detail[0]), CLARG(dev_U2h), CLARG(dev_U4_tt), CLARG(width), CLARG(height), CLARG(hq));
-          if(nerr != CL_SUCCESS) goto hybrid_error;
           dt_opencl_finish_sync_pipe(devid, piece->pipe->type);
+
+          if(++hbatch == 4)
+          {
+            nerr = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_denoiseprofile_accu4, width, height,
+                      CLARG(dev_detail[0]), CLARG(dev_U2h),
+                      CLARG(hbuckets[2]), CLARG(hbuckets[3]), CLARG(hbuckets[4]), CLARG(hbuckets[5]),
+                      CLARG(width), CLARG(height),
+                      CLARG(hbatch_q[0]), CLARG(hbatch_q[1]), CLARG(hbatch_q[2]), CLARG(hbatch_q[3]));
+            if(nerr != CL_SUCCESS) goto hybrid_error;
+            dt_opencl_finish_sync_pipe(devid, piece->pipe->type);
+            hbatch = 0;
+          }
         }
+      }
+      for(int b = 0; b < hbatch; b++)
+      {
+        nerr = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_denoiseprofile_accu, width, height,
+                  CLARG(dev_detail[0]), CLARG(dev_U2h), CLARG(hbuckets[2 + b]),
+                  CLARG(width), CLARG(height), CLARG(hbatch_q[b]));
+        if(nerr != CL_SUCCESS) goto hybrid_error;
+        dt_opencl_finish_sync_pipe(devid, piece->pipe->type);
       }
 
       // normalize the accumulator back into dev_detail[0], in place --
@@ -2655,7 +2690,7 @@ static int process_wavelets_cl(dt_iop_module_t *self,
 
     hybrid_error:
       dt_opencl_release_mem_object(dev_U2h);
-      for(int k = 0; k < NUM_BUCKETS; k++)
+      for(int k = 0; k < HYBRID_NUM_BUCKETS; k++)
         dt_opencl_release_mem_object(hbuckets[k]);
       if(nerr != CL_SUCCESS) { err = nerr; goto error; }
     }
@@ -3060,12 +3095,18 @@ void init_global(dt_iop_module_so_t *self)
     dt_opencl_create_kernel(program, "denoiseprofile_init");
   gd->kernel_denoiseprofile_dist =
     dt_opencl_create_kernel(program, "denoiseprofile_dist");
+  gd->kernel_denoiseprofile_dist_horiz_hybrid =
+    dt_opencl_create_kernel(program, "denoiseprofile_dist_horiz_hybrid");
   gd->kernel_denoiseprofile_horiz =
     dt_opencl_create_kernel(program, "denoiseprofile_horiz");
   gd->kernel_denoiseprofile_vert =
     dt_opencl_create_kernel(program, "denoiseprofile_vert");
+  gd->kernel_denoiseprofile_vert_hybrid =
+    dt_opencl_create_kernel(program, "denoiseprofile_vert_hybrid");
   gd->kernel_denoiseprofile_accu =
     dt_opencl_create_kernel(program, "denoiseprofile_accu");
+  gd->kernel_denoiseprofile_accu4 =
+    dt_opencl_create_kernel(program, "denoiseprofile_accu4");
   gd->kernel_denoiseprofile_finish =
     dt_opencl_create_kernel(program, "denoiseprofile_finish");
   gd->kernel_denoiseprofile_finish_v2 =
@@ -3095,9 +3136,12 @@ void cleanup_global(dt_iop_module_so_t *self)
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_precondition_v2);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_init);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_dist);
+  dt_opencl_free_kernel(gd->kernel_denoiseprofile_dist_horiz_hybrid);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_horiz);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_vert);
+  dt_opencl_free_kernel(gd->kernel_denoiseprofile_vert_hybrid);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_accu);
+  dt_opencl_free_kernel(gd->kernel_denoiseprofile_accu4);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_finish);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_finish_v2);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_finish_plain);
