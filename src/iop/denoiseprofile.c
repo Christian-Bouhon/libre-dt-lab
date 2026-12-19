@@ -1048,8 +1048,12 @@ void tiling_callback(dt_iop_module_t *self,
   if(stages == 2)
   {
     // chaining the two algorithms needs an extra full-size intermediate buffer
+    // on the cpu path. on opencl the hybrid reuses the wavelets buffers for
+    // the finest-band nlm pass: its peak is either the wavelets detail
+    // buffers during decomposition or in + out + tmp + detail + U2 + buckets
+    // (3 + 3 = 6 full-size buffers) during the nlm pass, whichever is larger.
     tiling->factor += 1.0f;
-    tiling->factor_cl += 1.0f;
+    tiling->factor_cl = fmaxf(tiling->factor_cl, 6.0f);
   }
 }
 
@@ -2549,6 +2553,14 @@ static int process_wavelets_cl(dt_iop_module_t *self,
     if(s == 0 && n_hybrid != NULL)
     {
       cl_int nerr = CL_SUCCESS;
+      // make sure the previously released detail buffers have actually been
+      // freed on the device before we allocate the nlm scratch buffers; this
+      // has to wait even in async mode, where finish_sync_pipe does not
+      if(!dt_opencl_finish(devid))
+      {
+        nerr = DT_OPENCL_DEFAULT_ERROR;
+        goto hybrid_error;
+      }
       cl_mem dev_U2h = NULL;
       cl_mem hbuckets[NUM_BUCKETS] = { NULL };
       unsigned int hstate = 0;
@@ -2588,9 +2600,11 @@ static int process_wavelets_cl(dt_iop_module_t *self,
       const size_t hbwidth = ROUNDUP(width, hblocksize_l);
       const size_t hbheight = ROUNDUP(height, vblocksize_l);
 
+      // each pass also adds the mirrored offset -q, so the row kj_index = 0
+      // stops at ki_index = 0: its right half is the mirror of its left half
       for(int kj_index = -hK; kj_index <= 0; kj_index++)
       {
-        for(int ki_index = -hK; ki_index <= hK; ki_index++)
+        for(int ki_index = -hK; ki_index <= (kj_index < 0 ? hK : 0); ki_index++)
         {
           const int abs_kj = abs(kj_index);
           const int abs_ki = abs(ki_index);
@@ -2764,6 +2778,11 @@ static int process_wavelets_cl(dt_iop_module_t *self,
                               CLARG(dev_buf2), CLARG(width), CLARG(height),
                               CLARG(thrs), CLARG(boost));
     if(err != CL_SUCCESS) goto error;
+
+    // this detail band will not be used again; free it now so the hybrid
+    // nlm pass on band 0 does not keep all decomposition bands alive
+    dt_opencl_release_mem_object(dev_detail[s]);
+    dev_detail[s] = NULL;
 
     // swap buffers
     cl_mem dev_buf3 = dev_buf2;
