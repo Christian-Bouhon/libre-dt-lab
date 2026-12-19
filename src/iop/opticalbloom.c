@@ -18,6 +18,30 @@
 
     You should have received a copy of the GNU General Public License
     along with darktable.  If not, see <http://www.gnu.org/licenses/>.
+    
+    ---------------------------------------------------------------------------
+    Acknowledgments and Technical References (Libre DT-lab):
+
+    - dtrtuser experimental Glow module (pixls.us, 2026) : inspiration for the
+      bloom, halation and trail direction.
+      https://discuss.pixls.us/t/yet-another-experimental-darktable-branch-iphone-proraw-film-negative-inversion-manual-lens-corrections-and-glow/62651/7
+
+    - "How about a lens flare module?" (pixls.us, 2026) : community discussion
+      on adding a scene-referred lens flare module to darktable.
+      https://discuss.pixls.us/t/how-about-a-lens-flare-module/56202
+
+    - andriiryzhkov, RFC: add a scene-referred halation module
+      (darktable PR #22150) : per-channel spread and gain model, bounce
+      behaviour and energy-preservation approach that informed chromatic
+      halation.
+      https://github.com/darktable-org/darktable/pull/22150
+
+    - Jandren's suggestions on darktable PR #22150 : generalized-Gaussian-
+      inspired diffusion profile, chromatic halation spreading red wider than
+      green and blue, and keeping the control set compact.
+      https://en.wikipedia.org/wiki/Generalized_normal_distribution
+
+    ---------------------------------------------------------------------------
 */
 
 #include "bauhaus/bauhaus.h"
@@ -45,6 +69,9 @@
 #include <string.h>
 
 DT_MODULE_INTROSPECTION(1, dt_iop_opticalbloom_params_t)
+
+/* the highlight transition above the threshold is fixed to one EV */
+#define OPTICALBLOOM_KNEE_EV 1.0f
 
 typedef enum dt_iop_opticalbloom_effects_t
 {
@@ -111,9 +138,8 @@ typedef enum dt_iop_opticalbloom_split_t
 typedef struct dt_iop_opticalbloom_params_t
 {
   float threshold;       // $MIN: -8.0 $MAX: 8.0 $DEFAULT: 2.0 $STEP: 0.1 $DESCRIPTION: "threshold (EV)"
-  float knee;            // $MIN: 0.0 $MAX: 3.0 $DEFAULT: 1.0 $STEP: 0.05 $DESCRIPTION: "soft knee (EV)"
   float radius;          // $MIN: 0.0 $MAX: 25.0 $DEFAULT: 2.0 $STEP: 0.1 $DESCRIPTION: "diffusion scale"
-  float balance;         // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.5 $DESCRIPTION: "near/far balance"
+  float balance;         // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.5 $DESCRIPTION: "diffusion profile"
   float anisotropy;      // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $DESCRIPTION: "anisotropy"
   float angle;           // $MIN: -90.0 $MAX: 90.0 $DEFAULT: 0.0 $STEP: 1.0 $DESCRIPTION: "angle"
   float strength;        // $MIN: 0.0 $MAX: 2.0 $DEFAULT: 0.5 $STEP: 0.01 $DESCRIPTION: "strength"
@@ -218,7 +244,6 @@ typedef struct dt_iop_opticalbloom_global_data_t
 typedef struct dt_iop_opticalbloom_gui_data_t
 {
   GtkWidget *threshold;
-  GtkWidget *knee;
   GtkWidget *radius;
   GtkWidget *balance;
   GtkWidget *anisotropy;
@@ -427,7 +452,6 @@ void init_presets(dt_iop_module_so_t *self)
   dt_iop_opticalbloom_params_t p;
 
   _preset_defaults(self, &p);
-  p.knee = 1.5f;
   p.radius = 1.5f;
   p.strength = 0.35f;
   dt_gui_presets_add_generic(_("subtle glow"), self->op, self->version(),
@@ -1655,6 +1679,29 @@ static inline float _aniso_ratio(const float anisotropy)
   return powf(16.0f, anisotropy);
 }
 
+/* generalized-Gaussian-inspired shape control on the two existing Gaussian
+   scales. balance 0 is a single Gaussian; increasing it puts more weight in
+   a compact near core and a longer wide tail, while the standard deviations
+   are scaled so the mixture keeps the variance of radius_px. */
+static inline float _near_weight(const float balance)
+{
+  const float t = CLAMPF(balance, 0.0f, 1.0f);
+  const float s = t * t * (3.0f - 2.0f * t);
+  return 0.5f * s;
+}
+
+static inline float _wide_weight(const float balance)
+{
+  return 1.0f - _near_weight(balance);
+}
+
+static inline float _spread_scale(const float balance)
+{
+  const float wn = _near_weight(balance);
+  const float ww = 1.0f - wn;
+  return 1.0f / sqrtf(fmaxf(ww + wn * 0.0625f, 1e-6f));
+}
+
 static float _radius_px(const dt_iop_opticalbloom_params_t *p,
                         const dt_dev_pixelpipe_iop_t *piece,
                         const dt_iop_roi_t *roi)
@@ -1752,7 +1799,8 @@ static float _spread_support_px(const dt_iop_opticalbloom_params_t *p,
   {
     const float radius_px = _radius_px(p, piece, roi);
     const float ratio = _aniso_ratio(p->anisotropy);
-    halo_support = fmaxf(5.0f, 3.0f * sqrtf(ratio)) * radius_px;
+    halo_support = fmaxf(5.0f, 3.0f * sqrtf(ratio)) * radius_px
+                 * _spread_scale(p->balance);
   }
   float star_support = 0.0f;
   const float star_px = _star_length_px(p, piece, roi);
@@ -1895,6 +1943,86 @@ static dt_hash_t _flare_source_hash(dt_iop_module_t *self,
   return dt_hash(h, lum, 3 * sizeof(float));
 }
 
+enum
+{
+  _FLARE_CACHE_MISS = -2,
+  _FLARE_CACHE_WAIT = -1,
+};
+
+/* look up the shared whole-image source map for the current source state.
+   returns the cached source count, _FLARE_CACHE_WAIT when a live canvas must
+   wait for the preview to publish, or _FLARE_CACHE_MISS when the local map
+   has to be built. */
+static int _flare_cached_draw(dt_iop_module_t *self,
+                              dt_dev_pixelpipe_iop_t *piece,
+                              const dt_iop_opticalbloom_params_t *p,
+                              const dt_iop_roi_t *roi,
+                              const int ds,
+                              const float lum[3], const float grey,
+                              _flare_draw_t draw[OPTICALBLOOM_CACHED_SOURCES])
+{
+  if(!self || !self->dev || !piece || !piece->pipe || !p || !roi || !draw)
+    return _FLARE_CACHE_MISS;
+  dt_iop_opticalbloom_gui_data_t *g = self->gui_data;
+  dt_iop_opticalbloom_global_data_t *gd = self->global_data;
+  float img_w, img_h;
+  _image_size(piece, roi, &img_w, &img_h);
+  const gboolean cache_ok = gd && isfinite(img_w) && isfinite(img_h)
+                         && img_w > 0.0f && img_h > 0.0f;
+  if(!cache_ok) return _FLARE_CACHE_MISS;
+  const gboolean is_image = dt_pipe_is_image(piece->pipe);
+  const gboolean is_preview = dt_pipe_is_preview(piece->pipe);
+  const gboolean is_canvas = dt_pipe_is_canvas(piece->pipe) && !is_image;
+  const gboolean is_snapshot = is_image && self->dev->snapshot_id != -1;
+  const gboolean gui = self->dev->gui_attached && g;
+  const gboolean whole_image = roi->x == 0 && roi->y == 0
+    && (float)roi->width >= 0.98f * img_w
+    && (float)roi->height >= 0.98f * img_h;
+  const gboolean publish_preview = gui && is_preview && whole_image;
+  const gboolean publish_full = gui && dt_pipe_is_full(piece->pipe)
+                             && !is_image && whole_image;
+  const gboolean can_publish = publish_preview || publish_full;
+  const gboolean wants_cache = can_publish || (is_canvas && gui) || is_snapshot;
+  if(!wants_cache) return _FLARE_CACHE_MISS;
+
+  const dt_hash_t source_hash = _flare_source_hash(self, p, lum, grey);
+  _opticalbloom_cached_source_t cached[OPTICALBLOOM_CACHED_SOURCES];
+  int cached_ns = -1;
+  dt_pthread_mutex_lock(&gd->flare_lock);
+  if(gd->flare_hash == source_hash && gd->flare_ns >= 0)
+  {
+    cached_ns = CLAMP(gd->flare_ns, 0, OPTICALBLOOM_CACHED_SOURCES);
+    for(int s = 0; s < cached_ns; s++) cached[s] = gd->flare_src[s];
+  }
+  dt_pthread_mutex_unlock(&gd->flare_lock);
+
+  if(cached_ns >= 0)
+  {
+    dt_print(DT_DEBUG_PIPE,
+             "[opticalbloom] using %d cached flare sources\n", cached_ns);
+    const float off = 0.5f * (float)(ds - 1);
+    for(int s = 0; s < cached_ns; s++)
+    {
+      draw[s].x = (cached[s].x * img_w - roi->x - off) / (float)ds;
+      draw[s].y = (cached[s].y * img_h - roi->y - off) / (float)ds;
+      draw[s].nx = cached[s].x;
+      draw[s].ny = cached[s].y;
+      for(int c = 0; c < 3; c++) draw[s].color[c] = cached[s].color[c];
+    }
+    return cached_ns;
+  }
+
+  // the live canvas must not draw a second, locally detected flare map
+  // before the whole-image map is published: wait for the preview callback
+  if(gui && is_canvas)
+  {
+    dt_print(DT_DEBUG_PIPE,
+             "[opticalbloom] waiting for cached flare sources\n");
+    return _FLARE_CACHE_WAIT;
+  }
+  return _FLARE_CACHE_MISS;
+}
+
 /* publish the preview-pipe source map and return the ghosts to draw, in
    flare-buffer pixels. the cached map wins on the canvas pipes so that the
    ghosts do not move when the view is zoomed or panned; otherwise the local
@@ -1972,43 +2100,9 @@ static int _flare_prepare_draw(dt_iop_module_t *self,
     }
   }
 
-  if(wants_cache)
-  {
-    _opticalbloom_cached_source_t cached[OPTICALBLOOM_CACHED_SOURCES];
-    int cached_ns = -1;
-    dt_pthread_mutex_lock(&gd->flare_lock);
-    if(gd->flare_hash == source_hash && gd->flare_ns >= 0)
-    {
-      cached_ns = CLAMP(gd->flare_ns, 0, OPTICALBLOOM_CACHED_SOURCES);
-      for(int s = 0; s < cached_ns; s++) cached[s] = gd->flare_src[s];
-    }
-    dt_pthread_mutex_unlock(&gd->flare_lock);
-
-    if(cached_ns >= 0)
-    {
-      dt_print(DT_DEBUG_PIPE,
-               "[opticalbloom] using %d cached flare sources\n", cached_ns);
-      const float off = 0.5f * (float)(ds - 1);
-      for(int s = 0; s < cached_ns; s++)
-      {
-        draw[s].x = (cached[s].x * img_w - roi->x - off) / (float)ds;
-        draw[s].y = (cached[s].y * img_h - roi->y - off) / (float)ds;
-        draw[s].nx = cached[s].x;
-        draw[s].ny = cached[s].y;
-        for(int c = 0; c < 3; c++) draw[s].color[c] = cached[s].color[c];
-      }
-      return cached_ns;
-    }
-  }
-
-  // the live canvas must not draw a second, locally detected flare map
-  // before the whole-image map is published: wait for the preview callback
-  if(cache_ok && gui && is_canvas)
-  {
-    dt_print(DT_DEBUG_PIPE,
-             "[opticalbloom] waiting for cached flare sources\n");
-    return 0;
-  }
+  const int cached_ns = _flare_cached_draw(self, piece, p, roi, ds, lum, grey, draw);
+  if(cached_ns >= 0) return cached_ns;
+  if(cached_ns == _FLARE_CACHE_WAIT) return 0;
 
   dt_print(DT_DEBUG_PIPE,
            "[opticalbloom] using %d local flare sources\n", safe_ns);
@@ -2090,7 +2184,7 @@ void process(dt_iop_module_t *self,
   }
 
   const float t0 = grey * exp2f(p->threshold);
-  const float t1 = p->knee > 0.0f ? t0 * exp2f(p->knee) : t0;
+  const float t1 = t0 * exp2f(OPTICALBLOOM_KNEE_EV);
   const int blades = _aperture_blades(p->flare_aperture);
   const float radius_px = _radius_px(p, piece, roi_in);
   const gboolean do_halo = p->strength > 0.0f && radius_px >= 1.0f;
@@ -2101,6 +2195,17 @@ void process(dt_iop_module_t *self,
   float flare_cx;
   float flare_cy;
   _flare_geometry(piece, roi_in, flare_ds, &flare_cx, &flare_cy);
+
+  _flare_draw_t flare_draw[OPTICALBLOOM_CACHED_SOURCES];
+  int flare_draw_ns = 0;
+  gboolean flare_need_map = FALSE;
+  if(do_flare)
+  {
+    const int cached = _flare_cached_draw(self, piece, p, roi_in, flare_ds,
+                                          lum, grey, flare_draw);
+    if(cached >= 0) flare_draw_ns = cached;
+    else if(cached == _FLARE_CACHE_MISS) flare_need_map = TRUE;
+  }
 
   if(!do_halo && !do_stars && !do_flare && !do_trail)
   {
@@ -2136,9 +2241,10 @@ void process(dt_iop_module_t *self,
   float *const wide = _alloc_4c(pw1, ph1);
   float *const stars = do_stars ? _alloc_4c(pw1, ph1) : NULL;
   float *const flare = do_flare ? _alloc_4c(flare_w, flare_h) : NULL;
-  float *const smap = do_flare ? _alloc_4c(smap_w, smap_h) : NULL;
+  float *const smap = do_flare && flare_need_map ? _alloc_4c(smap_w, smap_h) : NULL;
 
-  if(!near || !wide || (do_stars && !stars) || (do_flare && (!flare || !smap)))
+  if(!near || !wide || (do_stars && !stars)
+     || (do_flare && (!flare || (flare_need_map && !smap))))
   {
     dt_free_align(near);
     dt_free_align(wide);
@@ -2156,9 +2262,6 @@ void process(dt_iop_module_t *self,
   _extract_and_downsample((const float *)ivoid, roi_in->width, roi_in->height,
                           lum, t0, t1, near, pw0, ph0);
   _downsample_2x2(near, pw0, ph0, wide, pw1, ph1);
-  if(do_flare)
-    _downsample_box_4c((const float *)ivoid, roi_in->width, roi_in->height,
-                       flare_cell, smap, smap_w, smap_h);
 
   if(do_stars
      && !_stars_generate(wide, stars, pw1, ph1, branches,
@@ -2179,37 +2282,42 @@ void process(dt_iop_module_t *self,
 
   if(do_flare)
   {
-    _flare_source_t flare_src[OPTICALBLOOM_FLARE_MAX_SOURCES];
-    const int flare_ns = _flare_find_sources(smap, smap_w, smap_h,
-                                             lum, t0,
-                                             OPTICALBLOOM_FLARE_SOURCE_WIN,
-                                             flare_src);
-    if(flare_ns < 0)
+    if(flare_need_map)
     {
-      dt_free_align(near);
-      dt_free_align(wide);
-      dt_free_align(stars);
-      dt_free_align(flare);
-      dt_free_align(smap);
-      dt_iop_set_module_trouble_message(self, _("out of memory"),
-                                        _("not enough memory to find the flare sources"),
-                                        NULL);
-      dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
-                            piece->colors, roi_in, roi_out);
-      return;
+      _downsample_box_4c((const float *)ivoid, roi_in->width, roi_in->height,
+                         flare_cell, smap, smap_w, smap_h);
+      _flare_source_t flare_src[OPTICALBLOOM_FLARE_MAX_SOURCES];
+      const int flare_ns = _flare_find_sources(smap, smap_w, smap_h,
+                                               lum, t0,
+                                               OPTICALBLOOM_FLARE_SOURCE_WIN,
+                                               flare_src);
+      if(flare_ns < 0)
+      {
+        dt_free_align(near);
+        dt_free_align(wide);
+        dt_free_align(stars);
+        dt_free_align(flare);
+        dt_free_align(smap);
+        dt_iop_set_module_trouble_message(self, _("out of memory"),
+                                          _("not enough memory to find the flare sources"),
+                                          NULL);
+        dt_iop_copy_image_roi((float *)ovoid, (const float *)ivoid,
+                              piece->colors, roi_in, roi_out);
+        return;
+      }
+
+      flare_draw_ns = _flare_prepare_draw(self, piece, p, roi_in,
+                                          flare_src, flare_ns,
+                                          flare_cell, flare_ds,
+                                          lum, grey, flare_draw);
     }
 
-    _flare_draw_t draw[OPTICALBLOOM_CACHED_SOURCES];
-    const int draw_ns_raw = _flare_prepare_draw(self, piece, p, roi_in,
-                                                flare_src, flare_ns,
-                                                flare_cell, flare_ds,
-                                                lum, grey, draw);
     const float flare_radius = flare_radius_px / (float)flare_ds;
     const float aspect = piece->buf_in.width > 0 && piece->buf_in.height > 0
                        ? (float)piece->buf_in.height / (float)piece->buf_in.width
                        : 1.0f;
-    const int draw_ns = _flare_filter_sources(p, draw, draw_ns_raw, aspect);
-    _flare_draw_sources(draw, draw_ns, flare, flare_w, flare_h,
+    const int draw_ns = _flare_filter_sources(p, flare_draw, flare_draw_ns, aspect);
+    _flare_draw_sources(flare_draw, draw_ns, flare, flare_w, flare_h,
                         flare_cx, flare_cy, flare_radius,
                         p->flare_distance, p->flare_spread,
                         p->flare_angle * M_PI_F / 180.0f,
@@ -2226,20 +2334,23 @@ void process(dt_iop_module_t *self,
   {
     gboolean near_ok;
     gboolean wide_ok;
+    const float spread_scale = _spread_scale(p->balance);
 
     if(p->anisotropy > 0.001f)
     {
       const float ratio = _aniso_ratio(p->anisotropy);
       near_ok = _blur_anisotropic_4c(near, pw0, ph0,
-                                     radius_px * 0.125f, ratio, p->angle);
+                                     radius_px * 0.125f * spread_scale,
+                                     ratio, p->angle);
       wide_ok = _blur_anisotropic_4c(wide, pw1, ph1,
-                                     radius_px * 0.25f, ratio, p->angle);
+                                     radius_px * 0.25f * spread_scale,
+                                     ratio, p->angle);
     }
     else
     {
       near_ok = wide_ok = TRUE;
-      _blur_4c(near, pw0, ph0, radius_px * 0.125f);
-      _blur_4c(wide, pw1, ph1, radius_px * 0.25f);
+      _blur_4c(near, pw0, ph0, radius_px * 0.125f * spread_scale);
+      _blur_4c(wide, pw1, ph1, radius_px * 0.25f * spread_scale);
     }
 
     if(!near_ok || !wide_ok)
@@ -2329,8 +2440,8 @@ void process(dt_iop_module_t *self,
   const int oy = roi_out->y - roi_in->y;
   const int in_width = roi_in->width;
   const int out_width = roi_out->width;
-  const float near_weight = 1.0f - p->balance;
-  const float wide_weight = p->balance;
+  const float near_weight = _near_weight(p->balance);
+  const float wide_weight = _wide_weight(p->balance);
   const float strength = p->strength;
   const float scatter = p->scatter;
   const float star_strength = p->star_strength;
@@ -2416,6 +2527,8 @@ void process(dt_iop_module_t *self,
         }
       }
 
+      float near_px[3] = { 0.0f, 0.0f, 0.0f };
+      float wide_px[3] = { 0.0f, 0.0f, 0.0f };
       float halo[3];
       if(do_halo)
       {
@@ -2434,9 +2547,8 @@ void process(dt_iop_module_t *self,
                               u1 - sdx * 0.25f, v1 - sdy * 0.25f, wr);
           _sample_bilinear_4c(wide, pw1, ph1,
                               u1 + sdx * 0.25f, v1 + sdy * 0.25f, wb);
-          halo[0] = near_weight * nr[0] + wide_weight * wr[0];
-          halo[1] = near_weight * nc[1] + wide_weight * wc[1];
-          halo[2] = near_weight * nb[2] + wide_weight * wb[2];
+          near_px[0] = nr[0]; near_px[1] = nc[1]; near_px[2] = nb[2];
+          wide_px[0] = wr[0]; wide_px[1] = wc[1]; wide_px[2] = wb[2];
         }
         else
         {
@@ -2445,8 +2557,13 @@ void process(dt_iop_module_t *self,
           _sample_bilinear_4c(near, pw0, ph0, u0, v0, n);
           _sample_bilinear_4c(wide, pw1, ph1, u1, v1, w);
           for(int c = 0; c < 3; c++)
-            halo[c] = near_weight * n[c] + wide_weight * w[c];
+          {
+            near_px[c] = n[c];
+            wide_px[c] = w[c];
+          }
         }
+        for(int c = 0; c < 3; c++)
+          halo[c] = near_weight * near_px[c] + wide_weight * wide_px[c];
       }
       else
       {
@@ -2458,12 +2575,27 @@ void process(dt_iop_module_t *self,
 
       if(halation > 0.0f)
       {
-        const float yh = lum[0] * halo[0] + lum[1] * halo[1] + lum[2] * halo[2];
-        // quadratic up to 2.0, then linear: the red scatter comes from the
-        // brightest highlights rather than from the whole glow
-        const float hw = halation * yh * fminf(yh, 2.0f);
-        for(int c = 0; c < 3; c++)
-          halo[c] += hw * halation_rgb[c];
+        if(do_halo)
+        {
+          // film halation is chromatic: red spreads through the wider scale
+          // more strongly, blue stays tighter
+          static const float hal_spread_bias[3] = { 0.25f, 0.0f, -0.25f };
+          for(int c = 0; c < 3; c++)
+          {
+            const float hw_c = CLAMPF(wide_weight + hal_spread_bias[c], 0.0f, 1.0f);
+            const float hraw = (1.0f - hw_c) * near_px[c] + hw_c * wide_px[c];
+            // quadratic up to 2.0, then linear: the red scatter comes from
+            // the brightest highlights rather than from the whole glow
+            halo[c] += halation * halation_rgb[c] * hraw * fminf(hraw, 2.0f);
+          }
+        }
+        else
+        {
+          const float yh = lum[0] * halo[0] + lum[1] * halo[1] + lum[2] * halo[2];
+          const float hw = halation * yh * fminf(yh, 2.0f);
+          for(int c = 0; c < 3; c++)
+            halo[c] += hw * halation_rgb[c];
+        }
       }
 
       float star[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -2669,7 +2801,7 @@ int process_cl(dt_iop_module_t *self,
   }
 
   const float t0 = grey * exp2f(p->threshold);
-  const float t1 = p->knee > 0.0f ? t0 * exp2f(p->knee) : t0;
+  const float t1 = t0 * exp2f(OPTICALBLOOM_KNEE_EV);
   const int blades = _aperture_blades(p->flare_aperture);
   const float radius_px = _radius_px(p, piece, roi_in);
   const float ratio = _aniso_ratio(p->anisotropy);
@@ -2681,6 +2813,17 @@ int process_cl(dt_iop_module_t *self,
   float flare_cx;
   float flare_cy;
   _flare_geometry(piece, roi_in, flare_ds, &flare_cx, &flare_cy);
+
+  _flare_draw_t flare_draw[OPTICALBLOOM_CACHED_SOURCES];
+  int flare_draw_ns = 0;
+  gboolean flare_need_map = FALSE;
+  if(do_flare)
+  {
+    const int cached = _flare_cached_draw(self, piece, p, roi_in, flare_ds,
+                                          lum, grey, flare_draw);
+    if(cached >= 0) flare_draw_ns = cached;
+    else if(cached == _FLARE_CACHE_MISS) flare_need_map = TRUE;
+  }
 
   if(!do_halo && !do_stars && !do_flare && !do_trail)
   {
@@ -2759,7 +2902,8 @@ int process_cl(dt_iop_module_t *self,
   size_t near_bytes = 0;
   size_t smap_bytes = 0;
   if(!_bytes_4c(pw0, ph0, &near_bytes)
-     || (do_flare && !_bytes_4c(smap_w, smap_h, &smap_bytes)))
+     || (do_flare && flare_need_map
+         && !_bytes_4c(smap_w, smap_h, &smap_bytes)))
   {
     err = CL_MEM_OBJECT_ALLOCATION_FAILURE;
     goto cleanup;
@@ -2775,7 +2919,8 @@ int process_cl(dt_iop_module_t *self,
   if(do_flare)
   {
     dev_flare = _alloc_dev_4c(devid, flare_w, flare_h);
-    dev_smap = dt_opencl_alloc_device_buffer(devid, smap_bytes);
+    if(flare_need_map)
+      dev_smap = dt_opencl_alloc_device_buffer(devid, smap_bytes);
   }
   if(do_stars || aniso)
     dev_tmp = dt_opencl_alloc_device_buffer(devid, near_bytes);
@@ -2789,7 +2934,7 @@ int process_cl(dt_iop_module_t *self,
   }
 
   if(!dev_near || !dev_wide || (do_stars && (!dev_stars || !dev_srot || !dev_sback))
-     || (do_flare && (!dev_flare || !dev_smap))
+     || (do_flare && (!dev_flare || (flare_need_map && !dev_smap)))
      || ((do_stars || aniso) && !dev_tmp)
      || (do_trail && (!dev_ttrail || !dev_trot || !dev_ttmp
                       || (trail_both && !dev_tback))))
@@ -2804,8 +2949,9 @@ int process_cl(dt_iop_module_t *self,
     if(aniso)
     {
       const float sqrt_ratio = sqrtf(ratio);
-      const float sigma_long = 0.25f * radius_px * sqrt_ratio;
-      const float sigma_short = fmaxf(0.25f * radius_px / sqrt_ratio, 0.6f);
+      const float spread_scale = _spread_scale(p->balance);
+      const float sigma_long = 0.25f * radius_px * sqrt_ratio * spread_scale;
+      const float sigma_short = fmaxf(0.25f * radius_px * spread_scale / sqrt_ratio, 0.6f);
       max_taps = MAX(max_taps, _convolve_1d_taps(sigma_long));
       max_taps = MAX(max_taps, _convolve_1d_taps(sigma_short));
     }
@@ -2830,33 +2976,36 @@ int process_cl(dt_iop_module_t *self,
 
   if(do_flare)
   {
-    err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_box, smap_w, smap_h,
-            CLARG(dev_in), CLARG(dev_smap),
-            CLARGINT(in_w), CLARGINT(in_h), CLARGINT(smap_w), CLARGINT(smap_h),
-            CLARGINT(flare_cell));
-    if(err != CL_SUCCESS) goto cleanup;
+    if(flare_need_map)
+    {
+      err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_box, smap_w, smap_h,
+              CLARG(dev_in), CLARG(dev_smap),
+              CLARGINT(in_w), CLARGINT(in_h), CLARGINT(smap_w), CLARGINT(smap_h),
+              CLARGINT(flare_cell));
+      if(err != CL_SUCCESS) goto cleanup;
 
-    host_smap = _alloc_4c(smap_w, smap_h);
-    if(!host_smap) { err = DT_OPENCL_SYSMEM_ALLOCATION; goto cleanup; }
+      host_smap = _alloc_4c(smap_w, smap_h);
+      if(!host_smap) { err = DT_OPENCL_SYSMEM_ALLOCATION; goto cleanup; }
 
-    err = dt_opencl_read_buffer_from_device(devid, host_smap, dev_smap, 0,
-            smap_bytes, CL_TRUE);
-    if(err != CL_SUCCESS) goto cleanup;
+      err = dt_opencl_read_buffer_from_device(devid, host_smap, dev_smap, 0,
+              smap_bytes, CL_TRUE);
+      if(err != CL_SUCCESS) goto cleanup;
 
-    // the sources and the draw list stay on the CPU: the map is small, and it
-    // keeps the preview-pipe cache identical to the CPU path
-    _flare_source_t src[OPTICALBLOOM_FLARE_MAX_SOURCES];
-    const int ns = _flare_find_sources(host_smap, smap_w, smap_h, lum, t0,
-                                       OPTICALBLOOM_FLARE_SOURCE_WIN, src);
-    if(ns < 0) { err = DT_OPENCL_SYSMEM_ALLOCATION; goto cleanup; }
+      // the sources and the draw list stay on the CPU: the map is small, and it
+      // keeps the preview-pipe cache identical to the CPU path
+      _flare_source_t src[OPTICALBLOOM_FLARE_MAX_SOURCES];
+      const int ns = _flare_find_sources(host_smap, smap_w, smap_h, lum, t0,
+                                         OPTICALBLOOM_FLARE_SOURCE_WIN, src);
+      if(ns < 0) { err = DT_OPENCL_SYSMEM_ALLOCATION; goto cleanup; }
 
-    _flare_draw_t draw[OPTICALBLOOM_CACHED_SOURCES];
-    const int draw_ns_raw = _flare_prepare_draw(self, piece, p, roi_in, src, ns,
-                                                flare_cell, flare_ds, lum, grey, draw);
+      flare_draw_ns = _flare_prepare_draw(self, piece, p, roi_in, src, ns,
+                                          flare_cell, flare_ds, lum, grey, flare_draw);
+    }
+
     const float aspect = piece->buf_in.width > 0 && piece->buf_in.height > 0
                        ? (float)piece->buf_in.height / (float)piece->buf_in.width
                        : 1.0f;
-    const int draw_ns = _flare_filter_sources(p, draw, draw_ns_raw, aspect);
+    const int draw_ns = _flare_filter_sources(p, flare_draw, flare_draw_ns, aspect);
 
     const int n = CLAMP(p->flare_ghosts, 1, OPTICALBLOOM_FLARE_MAX_GHOSTS);
     const float soft = 0.04f + 0.4f * CLAMPF(p->flare_softness, 0.0f, 1.0f);
@@ -2877,7 +3026,7 @@ int process_cl(dt_iop_module_t *self,
       for(int g = 0; g < n; g++)
       {
         _flare_ghost_t ghost;
-        _flare_ghost(&draw[s], g, flare_cx, flare_cy, fradius,
+        _flare_ghost(&flare_draw[s], g, flare_cx, flare_cy, fradius,
                      p->flare_distance, p->flare_spread,
                      cos_axis, sin_axis, &ghost);
 
@@ -2890,7 +3039,7 @@ int process_cl(dt_iop_module_t *self,
         const int bw = i1 - i0 + 1;
         const int bh = j1 - j0 + 1;
         float color[3];
-        _flare_ghost_color(&draw[s], g, p->flare_shade, p->flare_shades,
+        _flare_ghost_color(&flare_draw[s], g, p->flare_shade, p->flare_shades,
                            lum, color);
 
         err = dt_opencl_enqueue_kernel_2d_args(devid, gd->kernel_flare_add, bw, bh,
@@ -2969,10 +3118,13 @@ int process_cl(dt_iop_module_t *self,
 
   if(do_halo)
   {
+    const float spread_scale = _spread_scale(p->balance);
     if(aniso)
     {
-      const float sigma_long_n = radius_px * 0.125f * sqrtf(ratio);
-      const float sigma_short_n = fmaxf(radius_px * 0.125f / sqrtf(ratio), 0.6f);
+      const float sqrt_ratio = sqrtf(ratio);
+      const float sigma_long_n = radius_px * 0.125f * sqrt_ratio * spread_scale;
+      const float sigma_short_n =
+        fmaxf(radius_px * 0.125f * spread_scale / sqrt_ratio, 0.6f);
       const float theta = p->angle * M_PI_F / 180.0f;
       const float ct = cosf(theta);
       const float st = sinf(theta);
@@ -2984,8 +3136,9 @@ int process_cl(dt_iop_module_t *self,
                 pw0, ph0, sigma_short_n, -st, ct, dev_kernel);
       if(err == CL_SUCCESS)
       {
-        const float sigma_long_w = radius_px * 0.25f * sqrtf(ratio);
-        const float sigma_short_w = fmaxf(radius_px * 0.25f / sqrtf(ratio), 0.6f);
+        const float sigma_long_w = radius_px * 0.25f * sqrt_ratio * spread_scale;
+        const float sigma_short_w =
+          fmaxf(radius_px * 0.25f * spread_scale / sqrt_ratio, 0.6f);
         err = _convolve_1d_cl(devid, gd->kernel_convolve1d, dev_wide, dev_tmp,
                 pw1, ph1, sigma_long_w, ct, st, dev_kernel);
         if(err == CL_SUCCESS)
@@ -2997,16 +3150,16 @@ int process_cl(dt_iop_module_t *self,
     else
     {
       // same IIR gaussian as _blur_4c(), on the device buffers
-      if(radius_px * 0.125f >= 0.1f)
+      const float sigma_near = radius_px * 0.125f * spread_scale;
+      const float sigma_wide = radius_px * 0.25f * spread_scale;
+      if(sigma_near >= 0.1f)
       {
-        err = dt_gaussian_mean_blur_cl(devid, dev_near, pw0, ph0, 4,
-                                       radius_px * 0.125f);
+        err = dt_gaussian_mean_blur_cl(devid, dev_near, pw0, ph0, 4, sigma_near);
         if(err != CL_SUCCESS) goto cleanup;
       }
-      if(radius_px * 0.25f >= 0.1f)
+      if(sigma_wide >= 0.1f)
       {
-        err = dt_gaussian_mean_blur_cl(devid, dev_wide, pw1, ph1, 4,
-                                       radius_px * 0.25f);
+        err = dt_gaussian_mean_blur_cl(devid, dev_wide, pw1, ph1, 4, sigma_wide);
         if(err != CL_SUCCESS) goto cleanup;
       }
     }
@@ -3076,8 +3229,8 @@ int process_cl(dt_iop_module_t *self,
     if(err != CL_SUCCESS) goto cleanup;
   }
 
-  const float near_weight = 1.0f - p->balance;
-  const float wide_weight = p->balance;
+  const float near_weight = _near_weight(p->balance);
+  const float wide_weight = _wide_weight(p->balance);
   const float flare_off = 0.5f * (float)(flare_ds - 1);
   const float flare_inv = 1.0f / (float)flare_ds;
   const gboolean colorize = fabsf(p->tint) > 1e-6f
@@ -3385,13 +3538,8 @@ void gui_init(dt_iop_module_t *self)
   gtk_widget_set_tooltip_text(g->threshold,
                               _("highlights above this scene-linear level are diffused\n"
                                 "the value is in EV above middle gray\n"
+                                "the transition spans the next 1 EV\n"
                                 "the lens flare also takes its sources from this level"));
-
-  g->knee = dt_bauhaus_slider_from_params(self, "knee");
-  dt_bauhaus_slider_set_digits(g->knee, 2);
-  gtk_widget_set_tooltip_text(g->knee,
-                              _("width of the soft transition above the threshold, in EV\n"
-                                "zero gives a hard cutoff"));
 
   dt_gui_box_add(main_box, dt_ui_section_label_new(C_("section", "diffusion")));
 
@@ -3406,8 +3554,9 @@ void gui_init(dt_iop_module_t *self)
   dt_bauhaus_slider_set_factor(g->balance, 100.0f);
   dt_bauhaus_slider_set_digits(g->balance, 0);
   gtk_widget_set_tooltip_text(g->balance,
-                              _("zero keeps the glow close to the highlights\n"
-                                "higher values spread it into a wide atmosphere"));
+                              _("shape of the diffusion profile\n"
+                                "zero gives a smooth Gaussian with the radius above\n"
+                                "higher values mix in a sharper core and a longer atmospheric tail"));
 
   g->anisotropy = dt_bauhaus_slider_from_params(self, "anisotropy");
   dt_bauhaus_slider_set_format(g->anisotropy, "%");
@@ -3461,7 +3610,8 @@ void gui_init(dt_iop_module_t *self)
   dt_bauhaus_slider_set_factor(g->halation, 100.0f);
   dt_bauhaus_slider_set_digits(g->halation, 0);
   gtk_widget_set_tooltip_text(g->halation,
-                              _("adds a warm red scatter to the strongest highlights, like film halation"));
+                              _("adds a warm halation to the strongest highlights\n"
+                                "red spreads wider than green and blue, like film halation"));
 
   g->split_mode = dt_bauhaus_combobox_from_params(self, "split_mode");
   gtk_widget_set_tooltip_text(g->split_mode,

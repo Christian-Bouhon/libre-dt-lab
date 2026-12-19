@@ -668,6 +668,8 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
     }
   }
 
+  float3 near_px = (float3)(0.0f);
+  float3 wide_px = (float3)(0.0f);
   float3 halo;
   if(do_halo)
   {
@@ -684,16 +686,15 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
                                      u1 - sdx * 0.25f, v1 - sdy * 0.25f);
       const float4 wb = _ob_bilinear(wide_buf, ww, wh,
                                      u1 + sdx * 0.25f, v1 + sdy * 0.25f);
-      halo = (float3)(near_weight * nr.x + wide_weight * wr.x,
-                      near_weight * nc.y + wide_weight * wc.y,
-                      near_weight * nb.z + wide_weight * wb.z);
+      near_px = (float3)(nr.x, nc.y, nb.z);
+      wide_px = (float3)(wr.x, wc.y, wb.z);
     }
     else
     {
-      const float3 n = _ob_bilinear(near_buf, nw, nh, u0, v0).xyz;
-      const float3 w = _ob_bilinear(wide_buf, ww, wh, u1, v1).xyz;
-      halo = near_weight * n + wide_weight * w;
+      near_px = _ob_bilinear(near_buf, nw, nh, u0, v0).xyz;
+      wide_px = _ob_bilinear(wide_buf, ww, wh, u1, v1).xyz;
     }
+    halo = near_weight * near_px + wide_weight * wide_px;
   }
   else
   {
@@ -705,11 +706,23 @@ __kernel void opticalbloom_combine(__read_only image2d_t in,
 
   if(halation > 0.0f)
   {
-    const float yh = dot(halo, lum);
-    // quadratic up to 2.0, then linear: the red scatter comes from the
-    // brightest highlights rather than from the whole glow
-    const float hw = halation * yh * fmin(yh, 2.0f);
-    halo += hw * hal_rgb;
+    if(do_halo)
+    {
+      // film halation is chromatic: red spreads through the wider scale more
+      // strongly, blue stays tighter
+      const float3 bias = (float3)(0.25f, 0.0f, -0.25f);
+      const float3 hw_c = clamp((float3)(wide_weight) + bias, 0.0f, 1.0f);
+      const float3 hraw = (1.0f - hw_c) * near_px + hw_c * wide_px;
+      halo += halation * hal_rgb * hraw * fmin(hraw, (float3)(2.0f));
+    }
+    else
+    {
+      const float yh = dot(halo, lum);
+      // quadratic up to 2.0, then linear: the red scatter comes from the
+      // brightest highlights rather than from the whole glow
+      const float hw = halation * yh * fmin(yh, 2.0f);
+      halo += hw * hal_rgb;
+    }
   }
 
   float3 star = (float3)(0.0f);

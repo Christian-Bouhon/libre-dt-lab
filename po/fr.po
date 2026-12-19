@@ -45718,35 +45718,31 @@ msgctxt "section"
 msgid "trail"
 msgstr "Traînée"
 
-#: ../src/iop/opticalbloom.c:1586
+#: ../src/iop/opticalbloom.c:3395
 msgid ""
 "highlights above this scene-linear level are diffused\n"
 "the value is in EV above middle gray\n"
+"the transition spans the next 1 EV\n"
 "the lens flare also takes its sources from this level"
 msgstr ""
 "Les hautes lumières au-dessus de ce niveau de scène linéaire sont diffusées\n"
 "la valeur est en EV au-dessus du gris moyen\n"
+"la transition s’étend sur l’EV suivant\n"
 "le flare optique prend aussi ses sources à ce niveau"
-
-#: ../src/iop/opticalbloom.c:1593
-msgid ""
-"width of the soft transition above the threshold, in EV\n"
-"zero gives a hard cutoff"
-msgstr ""
-"Largeur de la transition douce au-dessus du seuil, en EV\n"
-"zéro donne une coupure nette"
 
 #: ../src/iop/opticalbloom.c:1602
 msgid "standard deviation of the widest diffusion, in % of the image diagonal"
 msgstr "Écart type de la diffusion la plus large, en % de la diagonale de l’image"
 
-#: ../src/iop/opticalbloom.c:1609
+#: ../src/iop/opticalbloom.c:3528
 msgid ""
-"zero keeps the glow close to the highlights\n"
-"higher values spread it into a wide atmosphere"
+"shape of the diffusion profile\n"
+"zero gives a smooth Gaussian with the radius above\n"
+"higher values mix in a sharper core and a longer atmospheric tail"
 msgstr ""
-"Zéro garde la lueur près des hautes lumières\n"
-"des valeurs plus élevées l’étalent en une large atmosphère"
+"Forme du profil de diffusion\n"
+"zéro donne un gaussien lisse avec le rayon ci-dessus\n"
+"des valeurs plus élevées ajoutent un cœur plus net et une traîne atmosphérique plus longue"
 
 #: ../src/iop/opticalbloom.c:1617
 msgid ""
@@ -45772,9 +45768,13 @@ msgstr "Négatif refroidit la lueur, positif la réchauffe"
 msgid "chroma of the glow; 100 keeps the extracted color"
 msgstr "Chroma de la lueur ; 100 conserve la couleur extraite"
 
-#: ../src/iop/opticalbloom.c:1654
-msgid "adds a warm red scatter to the strongest highlights, like film halation"
-msgstr "Ajoute une diffusion rouge chaude aux hautes lumières les plus fortes, comme l’halation argentique"
+#: ../src/iop/opticalbloom.c:3583
+msgid ""
+"adds a warm halation to the strongest highlights\n"
+"red spreads wider than green and blue, like film halation"
+msgstr ""
+"Ajoute une halation chaude aux hautes lumières les plus fortes\n"
+"le rouge se diffuse plus loin que le vert et le bleu, comme l’halation argentique"
 
 #: ../src/iop/opticalbloom.c:1660
 msgid "add one or more optical effects to the diffused highlights"
@@ -45948,16 +45948,12 @@ msgid "threshold (EV)"
 msgstr "Seuil (EV)"
 
 #: ../src/iop/opticalbloom.c:72
-msgid "soft knee (EV)"
-msgstr "genou (EV)"
-
-#: ../src/iop/opticalbloom.c:73
 msgid "diffusion scale"
 msgstr "Echelle de diffusion"
 
-#: ../src/iop/opticalbloom.c:74
-msgid "near/far balance"
-msgstr "Equilibre proche/lointain"
+#: ../src/iop/opticalbloom.c:73
+msgid "diffusion profile"
+msgstr "Profil de diffusion"
 
 #: ../src/iop/opticalbloom.c:75
 msgid "anisotropy"
