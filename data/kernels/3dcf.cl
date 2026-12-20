@@ -642,10 +642,14 @@ static inline float3 st_pipeline_eval(float3 rgb_in, const dt_st_cl_params_t *p)
         w_final = fmin(w_final + w_vib, 1.0f);
       }
 
-      /* Blend toward white with linear ramp */
+      /* blend toward the pixel luma: preserves luma and avoids clipping
+         toward white, unlike a fixed white target (see st_gamut_compress) */
       const float ts = fmin(w_final, 1.0f);
       if(isfinite(ts))
-        rgb = rgb * (1.0f - ts) + (float3)(1.0f, 1.0f, 1.0f) * ts;
+      {
+        const float luma = p->luma_coeff[0] * rgb.x + p->luma_coeff[1] * rgb.y + p->luma_coeff[2] * rgb.z;
+        rgb = rgb * (1.0f - ts) + (float3)(luma, luma, luma) * ts;
+      }
     }
   }
 
