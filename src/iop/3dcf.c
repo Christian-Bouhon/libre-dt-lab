@@ -85,7 +85,7 @@
 #include <stdio.h>
 #include <string.h>
 
-DT_MODULE_INTROSPECTION(11, dt_iop_3dcf_params_t)
+DT_MODULE_INTROSPECTION(12, dt_iop_3dcf_params_t)
 
 /* Type definitions for the ACES 2.0 SSTS pipeline context.
    spectral_tone_data.c and spectral_tone_pipeline.c have been merged into
@@ -165,6 +165,9 @@ typedef struct dt_iop_3dcf_params_t
      darkening red and blue. Shares the chroma axes' scale and ST_MONO_FILTER_K
      factor; mono-only (ignored in colour looks). Default 0.0 = no-op. */
   float mono_green;            // $MIN: 0.0 $MAX: 10.0 $DEFAULT: 0.0 $STEP: 0.01 $DESCRIPTION: "green filter"
+
+  /* Pre-SSTS scalar highlight curve on scene luminance. 0 = off. */
+  float input_curve;           // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $STEP: 0.01 $DESCRIPTION: "input highlight curve"
 } dt_iop_3dcf_params_t;
 
 /* SSTS (ACES 2.0 Single-Stage Tone Scale) precomputed parameters */
@@ -277,6 +280,7 @@ typedef struct dt_st_cl_params_t
   float ssts_n;
   float look_opacity;
   float hl_detail_recovery;
+  float input_curve;
   float hl_shoulder_start;
   float hl_shoulder_d0;
   float hl_shoulder_k;
@@ -312,6 +316,7 @@ typedef struct dt_iop_3dcf_gui_data_t
   GtkWidget *shoulder_power;
   GtkWidget *peak_luminance;
   GtkWidget *input_exposure;
+  GtkWidget *input_curve;
   GtkWidget *mid_tone;
   GtkWidget *vibrance;
   GtkWidget *chromatic_boost;
@@ -1245,6 +1250,22 @@ static gboolean _auto_apply_to_gui(gpointer user_data)
   free(res);
   if(assistant_done) assistant_done(assistant_data);
   return G_SOURCE_REMOVE;
+}
+
+/* Pre-SSTS scalar highlight curve on max(R,G,B) before RGB -> XYZ: identity
+   below the knee, logarithmic shoulder above, blended by the user strength.
+   Scaling all three channels by the same ratio preserves chromaticity/hue. */
+#define ST_INPUT_CURVE_KNEE 0.5f
+#define ST_INPUT_CURVE_SCALE 0.5f
+
+static inline float st_input_curve_ratio(float m_exp, float strength)
+{
+  if(strength <= 0.0f || !isfinite(m_exp) || m_exp <= ST_INPUT_CURVE_KNEE) return 1.0f;
+  const float s = fminf(fmaxf(strength, 0.0f), 1.0f);
+  const float t = (m_exp - ST_INPUT_CURVE_KNEE) / ST_INPUT_CURVE_SCALE;
+  const float m_log = ST_INPUT_CURVE_KNEE + ST_INPUT_CURVE_SCALE * logf(1.0f + t);
+  const float m_out = m_exp + s * (m_log - m_exp);
+  return m_out / m_exp;
 }
 
 /* Desaturation weight for highlights.
@@ -2724,6 +2745,49 @@ int legacy_params(dt_iop_module_t *self,
     return 0;
   }
 
+  // v11 → v12: added input_curve (pre-SSTS scalar highlight curve). Defaults
+  // to 0 so existing edits/presets keep their exact rendering.
+  if(old_version == 11)
+  {
+    typedef struct dt_iop_3dcf_params_v11_t
+    {
+      float contrast;
+      float gamma;
+      float vibrance;
+      float chromatic_boost;
+      float peak_luminance;
+      float input_exposure;
+      float hl_hue_shift;
+      float hl_desaturation;
+      float hl_desat_threshold;
+      float gamut_knee;
+      float gamut_steepness;
+      dt_iop_st_colorspace_t output_cs;
+      dt_iop_st_look_t color_look;
+      float look_opacity;
+      float contrast_pivot;
+      float toe_power;
+      float shoulder_power;
+      float hl_detail_recovery;
+      float chroma_x_contrast;
+      float chroma_x_pivot;
+      float chroma_z_contrast;
+      float chroma_z_pivot;
+      float mono_green;
+    } dt_iop_3dcf_params_v11_t;
+
+    const dt_iop_3dcf_params_v11_t *old = old_params;
+    dt_iop_3dcf_params_t *new_p = calloc(1, sizeof(dt_iop_3dcf_params_t));
+    memcpy(new_p, old, sizeof(dt_iop_3dcf_params_v11_t));
+
+    new_p->input_curve = 0.0f;
+
+    *new_params = new_p;
+    *new_params_size = sizeof(dt_iop_3dcf_params_t);
+    *new_version = 12;
+    return 0;
+  }
+
   return 1;
 }
 
@@ -2964,11 +3028,15 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
       fprintf(stderr, "[3dcf] failed to allocate guide_sanitized (%zu bytes), detail recovery disabled\n",
               sizeof(float) * (size_t)npixels * ch);
     const float bf = d->ctx.exposure_factor;
+    const float ic_strength = d->params.input_curve;
+    const float hl_desat = d->ctx.hl_desat;
+    const float hl_thr = d->ctx.hl_desat_threshold;
+    const float *Mi = d->ctx.input_matrix;
 
     const float *lc = d->ctx.luma_coeff;
     #ifdef _OPENMP
     #pragma omp parallel for default(none) \
-      shared(in, lum_orig_g, guide_sanitized, npixels, ch, lc, bf)
+      shared(in, lum_orig_g, guide_sanitized, npixels, ch, lc, bf, Mi, ic_strength, hl_desat, hl_thr)
     #endif
     for(size_t k = 0; k < npixels; k++)
     {
@@ -2977,6 +3045,31 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
       r = isfinite(r) ? fmaxf(r, 0.0f) : 0.0f;
       g = isfinite(g) ? fmaxf(g, 0.0f) : 0.0f;
       b = isfinite(b) ? fmaxf(b, 0.0f) : 0.0f;
+
+      if(ic_strength > 0.0f)
+      {
+        /* mirror the safety net then the max(R,G,B) input curve below */
+        const float lum = fmaxf(fmaxf(r, g), b);
+        const float lum_target = Mi[3] * r + Mi[4] * g + Mi[5] * b;
+        const float w = st_desat_weight(lum * bf, hl_desat, hl_thr);
+        if(w > 0.0f && isfinite(w))
+        {
+          const float t = fminf(w, 1.0f);
+          const float ts = (t * t) / (t * t + (1.0f - t) * (1.0f - t) + 1e-6f);
+          if(isfinite(ts) && ts > 0.0f)
+          {
+            r = r * (1.0f - ts) + lum_target * ts;
+            g = g * (1.0f - ts) + lum_target * ts;
+            b = b * (1.0f - ts) + lum_target * ts;
+          }
+        }
+        const float m_exp = fmaxf(fmaxf(r, g), b) * bf;
+        const float ratio = st_input_curve_ratio(m_exp, ic_strength);
+        r *= ratio;
+        g *= ratio;
+        b *= ratio;
+      }
+
       r *= bf;
       g *= bf;
       b *= bf;
@@ -3006,10 +3099,12 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
     }
   }
 
+  const float ic_strength = d->params.input_curve;
+  const float *Mi = d->ctx.input_matrix;
   #ifdef _OPENMP
   #pragma omp parallel for default(none) \
     shared(in, out, width, height, ch, d, npixels, mat, look_opacity, \
-           hl_detail_recovery, lum_orig_g, base_orig_g, guide_ok)
+           hl_detail_recovery, lum_orig_g, base_orig_g, guide_ok, Mi, ic_strength)
   #endif
   for(size_t k = 0; k < npixels; k++)
   {
@@ -3054,7 +3149,6 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
          target=luma L*=93.7 C*=20.3. Small at the default hl_desaturation,
          growing with it. MUST stay mirrored in kernel_3dcf (3dcf.cl). */
       const float lum = fmaxf(fmaxf(rgb_in[0], rgb_in[1]), rgb_in[2]);
-      const float *Mi = d->ctx.input_matrix;
       const float lum_target = Mi[3] * rgb_in[0] + Mi[4] * rgb_in[1] + Mi[5] * rgb_in[2];
       const float w = st_desat_weight(lum * d->ctx.exposure_factor, d->ctx.hl_desat, d->ctx.hl_desat_threshold);
       if(w > 0.0f && isfinite(w))
@@ -3066,6 +3160,24 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
         {
           for(int c = 0; c < 3; c++)
             rgb_in[c] = rgb_in[c] * (1.0f - ts) + lum_target * ts;
+        }
+      }
+    }
+
+    if(ic_strength > 0.0f)
+    {
+      const float m_exp = fmaxf(fmaxf(rgb_in[0], rgb_in[1]), rgb_in[2])
+                        * d->ctx.exposure_factor;
+      const float ratio = st_input_curve_ratio(m_exp, ic_strength);
+      if(ratio != 1.0f)
+      {
+        for(int c = 0; c < 3; c++)
+          rgb_in[c] *= ratio;
+        if(hl_detail_recovery > 0.0f)
+        {
+          const float *lc = d->ctx.luma_coeff;
+          lum_orig = (lc[0] * rgb_in[0] + lc[1] * rgb_in[1] + lc[2] * rgb_in[2])
+                   * d->ctx.exposure_factor;
         }
       }
     }
@@ -3184,6 +3296,7 @@ static void st_fill_cl_params(const dt_iop_3dcf_data_t *d,
   clp->toe_power       = ctx->toe_power;
   clp->shoulder_power  = ctx->shoulder_power;
   clp->hl_detail_recovery = ctx->hl_detail_recovery;
+  clp->input_curve = d->params.input_curve;
   clp->hl_shoulder_start = ctx->hl_shoulder_start;
   clp->hl_shoulder_d0 = ctx->hl_shoulder_d0;
   clp->hl_shoulder_k = ctx->hl_shoulder_k;
@@ -3387,6 +3500,7 @@ void init_presets(dt_iop_module_so_t *self)
   p.chroma_x_pivot = 50.0f;
   p.chroma_z_contrast = 0.0f;
   p.chroma_z_pivot = 50.0f;
+  p.input_curve = 0.0f;
 
   if(auto_apply_st)
   {
@@ -3622,6 +3736,7 @@ void gui_update(dt_iop_module_t *self)
   dt_bauhaus_slider_set(g->shoulder_power, p->shoulder_power);
   dt_bauhaus_slider_set(g->toe_power, p->toe_power);
   dt_bauhaus_slider_set(g->input_exposure, p->input_exposure);
+  dt_bauhaus_slider_set(g->input_curve, p->input_curve);
   dt_bauhaus_slider_set(g->peak_luminance, p->peak_luminance);
   dt_bauhaus_slider_set(g->mid_tone, p->gamma);
   dt_bauhaus_slider_set(g->vibrance, p->vibrance);
@@ -4560,6 +4675,15 @@ void gui_init(dt_iop_module_t *self)
     _("Pre-SSTS exposure in EV steps. Positive values brighten the image \n"
       "and push more signal into the SSTS. Negative values darken it. \n"
       "0 EV = no compensation (ACES 2.0 reference)."));
+
+  g->input_curve = dt_bauhaus_slider_from_params(self, "input_curve");
+  dt_bauhaus_slider_set_factor(g->input_curve, 100.0f);
+  dt_bauhaus_slider_set_format(g->input_curve, " %");
+  dt_bauhaus_slider_set_digits(g->input_curve, 0);
+  gtk_widget_set_tooltip_text(g->input_curve,
+    _("Pre-SSTS highlight compression curve on max(R,G,B). \n"
+      "0% = off (current rendering). Higher values compress highlights \n"
+      "before SSTS while preserving chromaticity and hue."));
 
   g->peak_luminance = dt_bauhaus_slider_from_params(self, "peak_luminance");
   dt_bauhaus_slider_set_format(g->peak_luminance, _("%"));

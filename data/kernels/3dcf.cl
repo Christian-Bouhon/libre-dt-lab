@@ -65,6 +65,7 @@ typedef struct dt_st_cl_params_t
   float ssts_n;
   float look_opacity;
   float hl_detail_recovery;
+  float input_curve;
   float hl_shoulder_start;
   float hl_shoulder_d0;
   float hl_shoulder_k;
@@ -99,6 +100,19 @@ static inline float st_srgb_eotf(float v)
 {
   if(v <= 0.04045f) return v / 12.92f;
   return pow((fmax(v, 0.0f) + 0.055f) / 1.055f, 2.4f);
+}
+
+#define ST_INPUT_CURVE_KNEE 0.5f
+#define ST_INPUT_CURVE_SCALE 0.5f
+
+static inline float st_input_curve_ratio(float m_exp, float strength)
+{
+  if(strength <= 0.0f || !isfinite(m_exp) || m_exp <= ST_INPUT_CURVE_KNEE) return 1.0f;
+  const float s = fmin(fmax(strength, 0.0f), 1.0f);
+  const float t = (m_exp - ST_INPUT_CURVE_KNEE) / ST_INPUT_CURVE_SCALE;
+  const float m_log = ST_INPUT_CURVE_KNEE + ST_INPUT_CURVE_SCALE * log(1.0f + t);
+  const float m_out = m_exp + s * (m_log - m_exp);
+  return m_out / m_exp;
 }
 
 /* Tone-mapped Y from scene-linear Y (SSTS + BT.1886 + contrast S-curve) */
@@ -776,12 +790,29 @@ __kernel void kernel_3dcf_extract_lum(
   const int2 pos = (int2)(x, y);
   const float4 pixel = read_imagef(input, sampleri, pos);
 
-  const float3 rgb = select(fmax(pixel.xyz, 0.0f), (float3)(0.0f), !isfinite(pixel.xyz));
+  float3 rgb = select(fmax(pixel.xyz, 0.0f), (float3)(0.0f), !isfinite(pixel.xyz));
+  if(p.input_curve > 0.0f)
+  {
+    /* mirror the safety net then the max(R,G,B) input curve below */
+    const float lum = fmax(fmax(rgb.x, rgb.y), rgb.z);
+    const float lum_target = p.input_matrix[3] * rgb.x + p.input_matrix[4] * rgb.y + p.input_matrix[5] * rgb.z;
+    const float w = st_desat_weight(lum * p.exposure_factor, p.hl_desat, p.hl_desat_threshold);
+    if(w > 0.0f && isfinite(w))
+    {
+      const float t = fmin(w, 1.0f);
+      const float ts = (t * t) / (t * t + (1.0f - t) * (1.0f - t) + 1e-6f);
+      if(isfinite(ts) && ts > 0.0f)
+        rgb = rgb * (1.0f - ts) + (float3)(lum_target, lum_target, lum_target) * ts;
+    }
+    const float m_exp = fmax(fmax(rgb.x, rgb.y), rgb.z) * p.exposure_factor;
+    rgb *= st_input_curve_ratio(m_exp, p.input_curve);
+  }
+  rgb *= p.exposure_factor;
 
-  const float lum = (p.luma_coeff[0] * rgb.x + p.luma_coeff[1] * rgb.y + p.luma_coeff[2] * rgb.z) * p.exposure_factor;
+  const float lum = p.luma_coeff[0] * rgb.x + p.luma_coeff[1] * rgb.y + p.luma_coeff[2] * rgb.z;
   write_imagef(dev_lum, pos, (float4)(lum, 0.0f, 0.0f, 0.0f));
 
-  write_imagef(output_sanitized, pos, (float4)(rgb.x * p.exposure_factor, rgb.y * p.exposure_factor, rgb.z * p.exposure_factor, pixel.w));
+  write_imagef(output_sanitized, pos, (float4)(rgb.x, rgb.y, rgb.z, pixel.w));
 }
 
 __kernel void kernel_3dcf(
@@ -829,6 +860,19 @@ __kernel void kernel_3dcf(
       hl_desat_factor = ts;
       if(isfinite(ts) && ts > 0.0f)
         rgb_in = rgb_in * (1.0f - ts) + (float3)(lum_target, lum_target, lum_target) * ts;
+    }
+  }
+
+  if(p.input_curve > 0.0f)
+  {
+    const float m_exp = fmax(fmax(rgb_in.x, rgb_in.y), rgb_in.z) * p.exposure_factor;
+    const float ratio = st_input_curve_ratio(m_exp, p.input_curve);
+    if(ratio != 1.0f)
+    {
+      rgb_in *= ratio;
+      if(p.hl_detail_recovery > 0.0f)
+        lum_orig = (p.luma_coeff[0] * rgb_in.x + p.luma_coeff[1] * rgb_in.y + p.luma_coeff[2] * rgb_in.z)
+                 * p.exposure_factor;
     }
   }
 
