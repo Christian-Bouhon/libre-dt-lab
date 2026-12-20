@@ -352,7 +352,7 @@ denoiseprofile_vert_hybrid(global float* U4_in, global float* U4_out, const int 
 
   if(x < width)
   {
-    float *const col = buffer + lx * stride;
+    local float *const col = buffer + lx * stride;
 
     // center rows, clamped like the 1d kernel's gidx
     const int cy = min(y, height - 1);
@@ -372,7 +372,7 @@ denoiseprofile_vert_hybrid(global float* U4_in, global float* U4_out, const int 
 
   if(x >= width || y >= height) return;
 
-  const float *const col = buffer + lx * stride + P + ly;
+  local const float *const col = buffer + lx * stride + P + ly;
   float distacc = 0.0f;
   for(int pj = -P; pj <= P; pj++)
   {
