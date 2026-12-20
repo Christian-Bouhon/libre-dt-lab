@@ -3521,8 +3521,8 @@ void init_presets(dt_iop_module_so_t *self)
   p.chroma_z_contrast = 0.0f;
   p.chroma_z_pivot = 50.0f;
   p.input_curve = 0.5f;
-  new_p->input_curve_length = 0.10f; // CB 0.35f
-  new_p->input_curve_slope = 0.35f; // CB 0.25f
+  p.input_curve_length = 0.10f; // CB 0.35f
+  p.input_curve_slope = 0.35f; // CB 0.25f
 
   if(auto_apply_st)
   {
