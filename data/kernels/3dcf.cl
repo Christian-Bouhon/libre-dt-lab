@@ -65,6 +65,9 @@ typedef struct dt_st_cl_params_t
   float ssts_n;
   float look_opacity;
   float hl_detail_recovery;
+  float hl_shoulder_start;
+  float hl_shoulder_d0;
+  float hl_shoulder_k;
   float spectral_boundary[360];
   float chroma_x_gain;
   float chroma_x_shift;
@@ -92,6 +95,12 @@ static inline float st_ssts_fwd(const dt_st_cl_params_t *p, const float x)
   return h * p->ssts_n_r;
 }
 
+static inline float st_srgb_eotf(float v)
+{
+  if(v <= 0.04045f) return v / 12.92f;
+  return pow((fmax(v, 0.0f) + 0.055f) / 1.055f, 2.4f);
+}
+
 /* Tone-mapped Y from scene-linear Y (SSTS + BT.1886 + contrast S-curve) */
 static inline float st_compute_y_tm(const float y_scene, const dt_st_cl_params_t *p)
 {
@@ -99,12 +108,19 @@ static inline float st_compute_y_tm(const float y_scene, const dt_st_cl_params_t
 
   float y_tm = st_ssts_fwd(p, y_scene * p->exposure_factor) / p->ssts_n_r;
 
-  /* BT.1886 OETF */
-  y_tm = pow(fmax(y_tm, 0.0f), 1.0f / 2.4f);
+  const float y_code = pow(fmax(y_tm, 0.0f), 1.0f / 2.4f);
 
-  /* Clamp to [0, 1] before contrast curve: the shoulder formula assumes
-   * y_tm ∈ [0,1] and produces NaN/Inf when y_tm > 1 (pow(0, negative)). */
-  y_tm = fmin(y_tm, 1.0f);
+  if(y_code > p->hl_shoulder_start)
+  {
+    const float d0 = p->hl_shoulder_d0;
+    const float k = p->hl_shoulder_k;
+    const float d = d0 + (1.0f - d0) * (1.0f - exp(-k * (y_code - p->hl_shoulder_start)));
+    const float lin = st_srgb_eotf(fmin(fmax(d, 0.0f), 1.0f));
+    if(p->gamma != 0.0f) return pow(fmax(lin, 1e-8f), 1.0f / p->gamma_power);
+    return lin;
+  }
+
+  y_tm = fmin(y_code, 1.0f);
 
   /* Post-SSTS contrast S-curve pivoted at contrast_pivot */
   if(p->contrast != 1.0f || p->toe_power != 1.0f || p->shoulder_power != 1.0f)

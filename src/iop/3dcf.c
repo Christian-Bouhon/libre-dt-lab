@@ -201,6 +201,9 @@ typedef struct
   float toe_power;
   float shoulder_power;
   float hl_detail_recovery;
+  float hl_shoulder_start;
+  float hl_shoulder_d0;
+  float hl_shoulder_k;
   float spectral_boundary[360];  /* max CIE xz distance from D50 per angle degree */
   float gamut_fwd[9];
   float gamut_inv[9];
@@ -274,6 +277,9 @@ typedef struct dt_st_cl_params_t
   float ssts_n;
   float look_opacity;
   float hl_detail_recovery;
+  float hl_shoulder_start;
+  float hl_shoulder_d0;
+  float hl_shoulder_k;
   float spectral_boundary[360];
   float chroma_x_gain;
   float chroma_x_shift;
@@ -557,6 +563,26 @@ float dt_st_ssts_fwd(const dt_st_ssts_params_t *p, float x)
   return h * n_r;
 }
 
+#define ST_HL_SHOULDER_START 0.65f
+
+static inline float st_srgb_oetf(float v)
+{
+  if(v <= 0.0031308f) return 12.92f * v;
+  return 1.055f * powf(fmaxf(v, 0.0f), 1.0f / 2.4f) - 0.055f;
+}
+
+static inline float st_srgb_oetf_deriv(float v)
+{
+  if(v <= 0.0031308f) return 12.92f;
+  return (1.055f / 2.4f) * powf(fmaxf(v, 0.0f), 1.0f / 2.4f - 1.0f);
+}
+
+static inline float st_srgb_eotf(float v)
+{
+  if(v <= 0.04045f) return v / 12.92f;
+  return powf((fmaxf(v, 0.0f) + 0.055f) / 1.055f, 2.4f);
+}
+
 float dt_st_compute_y_tm(float y_scene, const dt_st_context_t *ctx)
 {
   if(ctx->ssts.n <= 0.0) return 0.0f;
@@ -564,11 +590,21 @@ float dt_st_compute_y_tm(float y_scene, const dt_st_context_t *ctx)
   float y_tm = dt_st_ssts_fwd(&ctx->ssts, y_scene * ctx->exposure_factor)
              / (float)ctx->ssts.n_r;
 
-  y_tm = powf(fmaxf(y_tm, 0.0f), 1.0f / 2.4f);
+  const float y_code = powf(fmaxf(y_tm, 0.0f), 1.0f / 2.4f);
 
-  /* Clamp to [0, 1] before contrast curve: the shoulder formula assumes
-     y_tm in [0,1] and produces NaN/Inf when y_tm > 1 (powf(0, negative)). */
-  y_tm = fminf(y_tm, 1.0f);
+  if(y_code > ctx->hl_shoulder_start)
+  {
+    /* C1 soft shoulder in the display code domain, decoded to linear light
+       so colorout applies the output TRC only once above the threshold */
+    const float d0 = ctx->hl_shoulder_d0;
+    const float k = ctx->hl_shoulder_k;
+    const float d = d0 + (1.0f - d0) * (1.0f - expf(-k * (y_code - ctx->hl_shoulder_start)));
+    const float lin = st_srgb_eotf(fminf(fmaxf(d, 0.0f), 1.0f));
+    if(ctx->gamma != 0.0f) return powf(fmaxf(lin, 1e-8f), 1.0f / ctx->gamma_power);
+    return lin;
+  }
+
+  y_tm = fminf(y_code, 1.0f);
 
   if(ctx->contrast != 1.0f || ctx->toe_power != 1.0f || ctx->shoulder_power != 1.0f)
   {
@@ -2192,6 +2228,52 @@ static void st_compute_context(dt_iop_3dcf_params_t *p,
   ctx->toe_power = fmaxf(p->toe_power, 0.0f);
   ctx->shoulder_power = fmaxf(p->shoulder_power, 0.0f);
   ctx->hl_detail_recovery = fmaxf(p->hl_detail_recovery, 0.0f);
+  ctx->gamma = -fmaxf(fminf(p->gamma, 1.0f), -1.0f);
+  ctx->gamma_power = exp2f(ctx->gamma);
+
+  /* Highlight shoulder: match value and slope of the current coded curve at
+     ST_HL_SHOULDER_START, then roll off asymptotically toward white. */
+  {
+    const float y0 = ST_HL_SHOULDER_START;
+    const float c  = ctx->contrast;
+    const float pivot = ctx->contrast_pivot;
+    const float ct = ctx->toe_power;
+    const float cs = ctx->shoulder_power;
+    float c0, dc0;
+    if(c == 1.0f && ct == 1.0f && cs == 1.0f)
+    {
+      c0 = y0;
+      dc0 = 1.0f;
+    }
+    else if(y0 <= pivot)
+    {
+      const float t = (pivot > 0.0f) ? y0 / pivot : 0.0f;
+      const float e = c * (ct + (1.0f - ct) * t);
+      c0 = pivot * powf(fmaxf(t, 0.0f), e);
+      dc0 = powf(fmaxf(t, 1e-6f), e) * (c * (1.0f - ct) * logf(fmaxf(t, 1e-6f)) + e / fmaxf(t, 1e-6f));
+    }
+    else
+    {
+      const float rp = 1.0f - pivot;
+      const float t = (rp > 0.0f) ? (1.0f - y0) / rp : 0.0f;
+      const float e = c * (cs + (1.0f - cs) * t);
+      c0 = 1.0f - rp * powf(fmaxf(t, 0.0f), e);
+      dc0 = powf(fmaxf(t, 1e-6f), e) * (c * (1.0f - cs) * logf(fmaxf(t, 1e-6f)) + e / fmaxf(t, 1e-6f));
+    }
+    c0 = fminf(fmaxf(c0, 0.0f), 1.0f);
+    dc0 = fmaxf(dc0, 0.0f);
+    if(ctx->gamma != 0.0f)
+    {
+      const float gp = ctx->gamma_power;
+      dc0 *= gp * powf(fmaxf(c0, 1e-6f), gp - 1.0f);
+      c0 = powf(c0, gp);
+    }
+    const float d0 = st_srgb_oetf(c0);
+    const float dd0 = st_srgb_oetf_deriv(c0) * dc0;
+    ctx->hl_shoulder_start = y0;
+    ctx->hl_shoulder_d0 = d0;
+    ctx->hl_shoulder_k = dd0 / fmaxf(1.0f - d0, 1e-4f);
+  }
 
   /* Chroma contrast sigmoid — precompute gain/shift/normalization per axis.
      Mirrors sigmoidAdj() from Ohnishi's XYZ sigmoid curve GIMP plug-in:
@@ -2274,10 +2356,6 @@ static void st_compute_context(dt_iop_3dcf_params_t *p,
   st_compute_spectral_boundary(ctx->spectral_boundary,
                                 ctx->white_chroma_x,
                                 ctx->white_chroma_z);
-
-  /* Mid-tone gamma adjustment, inverted so that 'right' brightens (gamma < 1.0) */
-  ctx->gamma = -fmaxf(fminf(p->gamma, 1.0f), -1.0f);
-  ctx->gamma_power = exp2f(ctx->gamma);
 
   ctx->vibrance = fmaxf(p->vibrance, 0.0f);
   ctx->chromatic_boost = fmaxf(p->chromatic_boost, 0.0f);
@@ -3095,6 +3173,9 @@ static void st_fill_cl_params(const dt_iop_3dcf_data_t *d,
   clp->toe_power       = ctx->toe_power;
   clp->shoulder_power  = ctx->shoulder_power;
   clp->hl_detail_recovery = ctx->hl_detail_recovery;
+  clp->hl_shoulder_start = ctx->hl_shoulder_start;
+  clp->hl_shoulder_d0 = ctx->hl_shoulder_d0;
+  clp->hl_shoulder_k = ctx->hl_shoulder_k;
 
   for(int i = 0; i < 9; i++) clp->gamut_fwd[i] = ctx->gamut_fwd[i];
   for(int i = 0; i < 9; i++) clp->gamut_inv[i] = ctx->gamut_inv[i];
