@@ -108,6 +108,9 @@
 - 3DCF's highlight roll-off now desaturates toward the pixel's luminance
   instead of fixed white, preserving brightness and avoiding new clipping
   when the roll-off strength is raised.
+- Added a pre-SSTS input highlight curve to 3DCF, applied on max(R,G,B) and
+  preserving chromaticity and hue, with strength and shape controls plus the
+  desaturation threshold moved to the advanced tab.
 - The 3DCF module is now split into three tabs, tone, colors and advanced,
   instead of one long panel. The highlight hue rotation, highlight roll-off
   and desaturation threshold sit at the end of the colors tab. The active tab
