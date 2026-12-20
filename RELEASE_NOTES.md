@@ -105,6 +105,9 @@
 - 3DCF's highlight detail recovery now runs on the GPU. The OpenCL path
   rejected its own working images and silently fell back to the CPU, so
   exports with detail recovery enabled were much slower than they should be.
+- 3DCF's highlight roll-off now desaturates toward the pixel's luminance
+  instead of fixed white, preserving brightness and avoiding new clipping
+  when the roll-off strength is raised.
 - The 3DCF module is now split into three tabs, tone, colors and advanced,
   instead of one long panel. The highlight hue rotation, highlight roll-off
   and desaturation threshold sit at the end of the colors tab. The active tab
