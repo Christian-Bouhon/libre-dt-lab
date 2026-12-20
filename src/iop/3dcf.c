@@ -166,8 +166,11 @@ typedef struct dt_iop_3dcf_params_t
      factor; mono-only (ignored in colour looks). Default 0.0 = no-op. */
   float mono_green;            // $MIN: 0.0 $MAX: 10.0 $DEFAULT: 0.0 $STEP: 0.01 $DESCRIPTION: "green filter"
 
-  /* Pre-SSTS scalar highlight curve on scene luminance. 0 = off. */
-  float input_curve;           // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.0 $STEP: 0.01 $DESCRIPTION: "input highlight curve"
+  /* Pre-SSTS scalar highlight curve on max(R,G,B). 0 = off.
+     Slider displays -100..+100 % centred on the 0.5 default (shown as 0 %). */
+  float input_curve;           // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.5 $STEP: 0.01 $DESCRIPTION: "input highlight curve"
+  float input_curve_length;    // $MIN: 0.05 $MAX: 2.0 $DEFAULT: 0.10 $STEP: 0.01 $DESCRIPTION: "input curve L"
+  float input_curve_slope;     // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.35 $STEP: 0.01 $DESCRIPTION: "input curve m"
 } dt_iop_3dcf_params_t;
 
 /* SSTS (ACES 2.0 Single-Stage Tone Scale) precomputed parameters */
@@ -281,6 +284,8 @@ typedef struct dt_st_cl_params_t
   float look_opacity;
   float hl_detail_recovery;
   float input_curve;
+  float input_curve_length;
+  float input_curve_slope;
   float hl_shoulder_start;
   float hl_shoulder_d0;
   float hl_shoulder_k;
@@ -317,6 +322,8 @@ typedef struct dt_iop_3dcf_gui_data_t
   GtkWidget *peak_luminance;
   GtkWidget *input_exposure;
   GtkWidget *input_curve;
+  GtkWidget *input_curve_length;
+  GtkWidget *input_curve_slope;
   GtkWidget *mid_tone;
   GtkWidget *vibrance;
   GtkWidget *chromatic_boost;
@@ -1253,18 +1260,22 @@ static gboolean _auto_apply_to_gui(gpointer user_data)
 }
 
 /* Pre-SSTS scalar highlight curve on max(R,G,B) before RGB -> XYZ: identity
-   below the knee, logarithmic shoulder above, blended by the user strength.
-   Scaling all three channels by the same ratio preserves chromaticity/hue. */
-#define ST_INPUT_CURVE_KNEE 0.5f
-#define ST_INPUT_CURVE_SCALE 0.5f
+   below the knee, exponential shoulder with a positive asymptotic slope above.
+   Unlike a logarithmic shoulder whose slope vanishes in the far highlights,
+   the residual slope preserves local highlight contrast. Scaling all three
+   channels by the same ratio preserves chromaticity and hue. */
+#define ST_INPUT_CURVE_KNEE 0.50f
 
-static inline float st_input_curve_ratio(float m_exp, float strength)
+static inline float st_input_curve_ratio(float m_exp, float strength, float length, float slope)
 {
   if(strength <= 0.0f || !isfinite(m_exp) || m_exp <= ST_INPUT_CURVE_KNEE) return 1.0f;
   const float s = fminf(fmaxf(strength, 0.0f), 1.0f);
-  const float t = (m_exp - ST_INPUT_CURVE_KNEE) / ST_INPUT_CURVE_SCALE;
-  const float m_log = ST_INPUT_CURVE_KNEE + ST_INPUT_CURVE_SCALE * logf(1.0f + t);
-  const float m_out = m_exp + s * (m_log - m_exp);
+  const float k = ST_INPUT_CURVE_KNEE;
+  const float l = fmaxf(length, 1e-4f);
+  const float m = fminf(fmaxf(slope, 0.0f), 1.0f);
+  const float d = m_exp - k;
+  const float m_curve = k + m * d + (1.0f - m) * l * (1.0f - expf(-d / l));
+  const float m_out = m_exp + s * (m_curve - m_exp);
   return m_out / m_exp;
 }
 
@@ -2745,8 +2756,8 @@ int legacy_params(dt_iop_module_t *self,
     return 0;
   }
 
-  // v11 → v12: added input_curve (pre-SSTS scalar highlight curve). Defaults
-  // to 0 so existing edits/presets keep their exact rendering.
+  // v11 → v12: added input_curve (pre-SSTS scalar highlight curve) with its
+  // length and slope. Defaults keep existing edits/presets unchanged.
   if(old_version == 11)
   {
     typedef struct dt_iop_3dcf_params_v11_t
@@ -2781,6 +2792,8 @@ int legacy_params(dt_iop_module_t *self,
     memcpy(new_p, old, sizeof(dt_iop_3dcf_params_v11_t));
 
     new_p->input_curve = 0.0f;
+    new_p->input_curve_length = 0.10f;
+    new_p->input_curve_slope = 0.35f;
 
     *new_params = new_p;
     *new_params_size = sizeof(dt_iop_3dcf_params_t);
@@ -3029,6 +3042,8 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
               sizeof(float) * (size_t)npixels * ch);
     const float bf = d->ctx.exposure_factor;
     const float ic_strength = d->params.input_curve;
+    const float ic_len = d->params.input_curve_length;
+    const float ic_slope = d->params.input_curve_slope;
     const float hl_desat = d->ctx.hl_desat;
     const float hl_thr = d->ctx.hl_desat_threshold;
     const float *Mi = d->ctx.input_matrix;
@@ -3036,7 +3051,7 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
     const float *lc = d->ctx.luma_coeff;
     #ifdef _OPENMP
     #pragma omp parallel for default(none) \
-      shared(in, lum_orig_g, guide_sanitized, npixels, ch, lc, bf, Mi, ic_strength, hl_desat, hl_thr)
+      shared(in, lum_orig_g, guide_sanitized, npixels, ch, lc, bf, Mi, ic_strength, ic_len, ic_slope, hl_desat, hl_thr)
     #endif
     for(size_t k = 0; k < npixels; k++)
     {
@@ -3064,7 +3079,7 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
           }
         }
         const float m_exp = fmaxf(fmaxf(r, g), b) * bf;
-        const float ratio = st_input_curve_ratio(m_exp, ic_strength);
+        const float ratio = st_input_curve_ratio(m_exp, ic_strength, ic_len, ic_slope);
         r *= ratio;
         g *= ratio;
         b *= ratio;
@@ -3100,11 +3115,13 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
   }
 
   const float ic_strength = d->params.input_curve;
+  const float ic_len = d->params.input_curve_length;
+  const float ic_slope = d->params.input_curve_slope;
   const float *Mi = d->ctx.input_matrix;
   #ifdef _OPENMP
   #pragma omp parallel for default(none) \
     shared(in, out, width, height, ch, d, npixels, mat, look_opacity, \
-           hl_detail_recovery, lum_orig_g, base_orig_g, guide_ok, Mi, ic_strength)
+           hl_detail_recovery, lum_orig_g, base_orig_g, guide_ok, Mi, ic_strength, ic_len, ic_slope)
   #endif
   for(size_t k = 0; k < npixels; k++)
   {
@@ -3168,7 +3185,7 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
     {
       const float m_exp = fmaxf(fmaxf(rgb_in[0], rgb_in[1]), rgb_in[2])
                         * d->ctx.exposure_factor;
-      const float ratio = st_input_curve_ratio(m_exp, ic_strength);
+      const float ratio = st_input_curve_ratio(m_exp, ic_strength, ic_len, ic_slope);
       if(ratio != 1.0f)
       {
         for(int c = 0; c < 3; c++)
@@ -3297,6 +3314,8 @@ static void st_fill_cl_params(const dt_iop_3dcf_data_t *d,
   clp->shoulder_power  = ctx->shoulder_power;
   clp->hl_detail_recovery = ctx->hl_detail_recovery;
   clp->input_curve = d->params.input_curve;
+  clp->input_curve_length = d->params.input_curve_length;
+  clp->input_curve_slope = d->params.input_curve_slope;
   clp->hl_shoulder_start = ctx->hl_shoulder_start;
   clp->hl_shoulder_d0 = ctx->hl_shoulder_d0;
   clp->hl_shoulder_k = ctx->hl_shoulder_k;
@@ -3500,7 +3519,9 @@ void init_presets(dt_iop_module_so_t *self)
   p.chroma_x_pivot = 50.0f;
   p.chroma_z_contrast = 0.0f;
   p.chroma_z_pivot = 50.0f;
-  p.input_curve = 0.0f;
+  p.input_curve = 0.5f;
+  p.input_curve_length = 0.10f;
+  p.input_curve_slope = 0.35f;
 
   if(auto_apply_st)
   {
@@ -3737,6 +3758,8 @@ void gui_update(dt_iop_module_t *self)
   dt_bauhaus_slider_set(g->toe_power, p->toe_power);
   dt_bauhaus_slider_set(g->input_exposure, p->input_exposure);
   dt_bauhaus_slider_set(g->input_curve, p->input_curve);
+  dt_bauhaus_slider_set(g->input_curve_length, p->input_curve_length);
+  dt_bauhaus_slider_set(g->input_curve_slope, p->input_curve_slope);
   dt_bauhaus_slider_set(g->peak_luminance, p->peak_luminance);
   dt_bauhaus_slider_set(g->mid_tone, p->gamma);
   dt_bauhaus_slider_set(g->vibrance, p->vibrance);
@@ -4677,13 +4700,14 @@ void gui_init(dt_iop_module_t *self)
       "0 EV = no compensation (ACES 2.0 reference)."));
 
   g->input_curve = dt_bauhaus_slider_from_params(self, "input_curve");
-  dt_bauhaus_slider_set_factor(g->input_curve, 100.0f);
+  dt_bauhaus_slider_set_factor(g->input_curve, 200.0f);
+  dt_bauhaus_slider_set_offset(g->input_curve, -100.0f);
   dt_bauhaus_slider_set_format(g->input_curve, " %");
   dt_bauhaus_slider_set_digits(g->input_curve, 0);
   gtk_widget_set_tooltip_text(g->input_curve,
     _("Pre-SSTS highlight compression curve on max(R,G,B). \n"
-      "0% = off (current rendering). Higher values compress highlights \n"
-      "before SSTS while preserving chromaticity and hue."));
+      "0% = default strength, -100% = off, +100% = maximum compression. \n"
+      "Compresses highlights before SSTS while preserving chromaticity and hue."));
 
   g->peak_luminance = dt_bauhaus_slider_from_params(self, "peak_luminance");
   dt_bauhaus_slider_set_format(g->peak_luminance, _("%"));
@@ -4895,6 +4919,12 @@ void gui_init(dt_iop_module_t *self)
     _("Highlight roll-off combining luminance desaturation and vibrance-negative. \n"
       "0% = off, 15% = natural rolloff, 100% = maximum desaturation."));
 
+  /* Apply the initial show/hide for the lock-dependent chroma widgets. */
+  _chroma_set_visibility(self, g->chroma_linked);
+
+  /* Page: advanced */
+  self->widget = dt_ui_notebook_page(g->notebook, N_("advanced"), NULL);
+
   g->hl_desat_threshold = dt_bauhaus_slider_from_params(self, "hl_desat_threshold");
   dt_bauhaus_slider_set_factor(g->hl_desat_threshold, 100.0f);
   dt_bauhaus_slider_set_format(g->hl_desat_threshold, " %");
@@ -4903,11 +4933,23 @@ void gui_init(dt_iop_module_t *self)
     _("Luminance threshold at which highlight desaturation begins. \n"
       "Lower values desaturate earlier (more protection), higher values preserve saturation longer."));
 
-  /* Apply the initial show/hide for the lock-dependent chroma widgets. */
-  _chroma_set_visibility(self, g->chroma_linked);
+  dt_gui_box_add(GTK_BOX(self->widget), dt_ui_section_label_new(_("input highlight curve")));
 
-  /* Page: advanced */
-  self->widget = dt_ui_notebook_page(g->notebook, N_("advanced"), NULL);
+  g->input_curve_length = dt_bauhaus_slider_from_params(self, "input_curve_length");
+  dt_bauhaus_slider_set_factor(g->input_curve_length, 100.0f);
+  dt_bauhaus_slider_set_format(g->input_curve_length, " %");
+  dt_bauhaus_slider_set_digits(g->input_curve_length, 0);
+  gtk_widget_set_tooltip_text(g->input_curve_length,
+    _("Input highlight curve shoulder length (L). Larger values spread the \n"
+      "compression over a wider scene range; smaller values compress more abruptly."));
+
+  g->input_curve_slope = dt_bauhaus_slider_from_params(self, "input_curve_slope");
+  dt_bauhaus_slider_set_factor(g->input_curve_slope, 100.0f);
+  dt_bauhaus_slider_set_format(g->input_curve_slope, " %");
+  dt_bauhaus_slider_set_digits(g->input_curve_slope, 0);
+  gtk_widget_set_tooltip_text(g->input_curve_slope,
+    _("Input highlight curve residual slope (m). Higher values preserve more \n"
+      "local contrast in the far highlights; lower values compress them further."));
 
   dt_gui_box_add(GTK_BOX(self->widget), dt_ui_section_label_new(_("detail recovery")));
 

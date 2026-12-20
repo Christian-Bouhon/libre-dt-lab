@@ -66,6 +66,8 @@ typedef struct dt_st_cl_params_t
   float look_opacity;
   float hl_detail_recovery;
   float input_curve;
+  float input_curve_length;
+  float input_curve_slope;
   float hl_shoulder_start;
   float hl_shoulder_d0;
   float hl_shoulder_k;
@@ -102,16 +104,18 @@ static inline float st_srgb_eotf(float v)
   return pow((fmax(v, 0.0f) + 0.055f) / 1.055f, 2.4f);
 }
 
-#define ST_INPUT_CURVE_KNEE 0.5f
-#define ST_INPUT_CURVE_SCALE 0.5f
+#define ST_INPUT_CURVE_KNEE 0.50f
 
-static inline float st_input_curve_ratio(float m_exp, float strength)
+static inline float st_input_curve_ratio(float m_exp, float strength, float length, float slope)
 {
   if(strength <= 0.0f || !isfinite(m_exp) || m_exp <= ST_INPUT_CURVE_KNEE) return 1.0f;
   const float s = fmin(fmax(strength, 0.0f), 1.0f);
-  const float t = (m_exp - ST_INPUT_CURVE_KNEE) / ST_INPUT_CURVE_SCALE;
-  const float m_log = ST_INPUT_CURVE_KNEE + ST_INPUT_CURVE_SCALE * log(1.0f + t);
-  const float m_out = m_exp + s * (m_log - m_exp);
+  const float k = ST_INPUT_CURVE_KNEE;
+  const float l = fmax(length, 1e-4f);
+  const float m = fmin(fmax(slope, 0.0f), 1.0f);
+  const float d = m_exp - k;
+  const float m_curve = k + m * d + (1.0f - m) * l * (1.0f - exp(-d / l));
+  const float m_out = m_exp + s * (m_curve - m_exp);
   return m_out / m_exp;
 }
 
@@ -805,7 +809,7 @@ __kernel void kernel_3dcf_extract_lum(
         rgb = rgb * (1.0f - ts) + (float3)(lum_target, lum_target, lum_target) * ts;
     }
     const float m_exp = fmax(fmax(rgb.x, rgb.y), rgb.z) * p.exposure_factor;
-    rgb *= st_input_curve_ratio(m_exp, p.input_curve);
+    rgb *= st_input_curve_ratio(m_exp, p.input_curve, p.input_curve_length, p.input_curve_slope);
   }
   rgb *= p.exposure_factor;
 
@@ -866,7 +870,7 @@ __kernel void kernel_3dcf(
   if(p.input_curve > 0.0f)
   {
     const float m_exp = fmax(fmax(rgb_in.x, rgb_in.y), rgb_in.z) * p.exposure_factor;
-    const float ratio = st_input_curve_ratio(m_exp, p.input_curve);
+    const float ratio = st_input_curve_ratio(m_exp, p.input_curve, p.input_curve_length, p.input_curve_slope);
     if(ratio != 1.0f)
     {
       rgb_in *= ratio;
