@@ -817,7 +817,10 @@ __kernel void kernel_3dcf(
    * mismatch, creating a halo outside the object. */
   float hl_desat_factor = 0.0f;
   {
+    /* Weight from the brightest channel (thresholds unchanged), blend TARGET =
+     * true luminance (Y row of the input matrix). Mirrors process() in 3dcf.c. */
     const float lum = fmax(fmax(rgb_in.x, rgb_in.y), rgb_in.z);
+    const float lum_target = p.input_matrix[3] * rgb_in.x + p.input_matrix[4] * rgb_in.y + p.input_matrix[5] * rgb_in.z;
     const float w = st_desat_weight(lum * p.exposure_factor, p.hl_desat, p.hl_desat_threshold);
     if(w > 0.0f && isfinite(w))
     {
@@ -825,7 +828,7 @@ __kernel void kernel_3dcf(
       const float ts = (t * t) / (t * t + (1.0f - t) * (1.0f - t) + 1e-6f);
       hl_desat_factor = ts;
       if(isfinite(ts) && ts > 0.0f)
-        rgb_in = rgb_in * (1.0f - ts) + (float3)(lum, lum, lum) * ts;
+        rgb_in = rgb_in * (1.0f - ts) + (float3)(lum_target, lum_target, lum_target) * ts;
     }
   }
 

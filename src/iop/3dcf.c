@@ -3044,7 +3044,18 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
        creating a halo outside the object. */
     float hl_desat_factor = 0.0f;
     {
+      /* The weight keeps using the brightest channel (thresholds unchanged),
+         but the blend TARGET is the pixel's true luminance (Y row of the
+         input matrix), as the comment above states. Blending toward
+         max(R,G,B) pulls a saturated highlight up to its brightest channel's
+         level: a brightening as much as a desaturation. Measured against
+         ACES 2.0 at default curve settings with hl_desaturation = 1.0
+         (orange, +3 stops over grey): target=max L*=94.8 C*=16.5,
+         target=luma L*=93.7 C*=20.3. Small at the default hl_desaturation,
+         growing with it. MUST stay mirrored in kernel_3dcf (3dcf.cl). */
       const float lum = fmaxf(fmaxf(rgb_in[0], rgb_in[1]), rgb_in[2]);
+      const float *Mi = d->ctx.input_matrix;
+      const float lum_target = Mi[3] * rgb_in[0] + Mi[4] * rgb_in[1] + Mi[5] * rgb_in[2];
       const float w = st_desat_weight(lum * d->ctx.exposure_factor, d->ctx.hl_desat, d->ctx.hl_desat_threshold);
       if(w > 0.0f && isfinite(w))
       {
@@ -3054,7 +3065,7 @@ void process(dt_iop_module_t *self, dt_dev_pixelpipe_iop_t *piece,
         if(isfinite(ts) && ts > 0.0f)
         {
           for(int c = 0; c < 3; c++)
-            rgb_in[c] = rgb_in[c] * (1.0f - ts) + lum * ts;
+            rgb_in[c] = rgb_in[c] * (1.0f - ts) + lum_target * ts;
         }
       }
     }
