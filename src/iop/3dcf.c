@@ -167,7 +167,8 @@ typedef struct dt_iop_3dcf_params_t
   float mono_green;            // $MIN: 0.0 $MAX: 10.0 $DEFAULT: 0.0 $STEP: 0.01 $DESCRIPTION: "green filter"
 
   /* Pre-SSTS scalar highlight curve on max(R,G,B). 0 = off.
-     Slider displays -100..+100 % centred on the 0.5 default (shown as 0 %). */
+     Slider displays -100..+100 % centred on the 0.5 default (shown as 0 %).
+     Default value for the first test = "input curve L" = 035 & "input curve L" = 0.25  */
   float input_curve;           // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.5 $STEP: 0.01 $DESCRIPTION: "input highlight curve"
   float input_curve_length;    // $MIN: 0.05 $MAX: 2.0 $DEFAULT: 0.10 $STEP: 0.01 $DESCRIPTION: "input curve L"
   float input_curve_slope;     // $MIN: 0.0 $MAX: 1.0 $DEFAULT: 0.35 $STEP: 0.01 $DESCRIPTION: "input curve m"
@@ -2792,8 +2793,8 @@ int legacy_params(dt_iop_module_t *self,
     memcpy(new_p, old, sizeof(dt_iop_3dcf_params_v11_t));
 
     new_p->input_curve = 0.0f;
-    new_p->input_curve_length = 0.10f;
-    new_p->input_curve_slope = 0.35f;
+    new_p->input_curve_length = 0.10f; // CB 0.35f
+    new_p->input_curve_slope = 0.35f; // CB 0.25f
 
     *new_params = new_p;
     *new_params_size = sizeof(dt_iop_3dcf_params_t);
@@ -3520,8 +3521,8 @@ void init_presets(dt_iop_module_so_t *self)
   p.chroma_z_contrast = 0.0f;
   p.chroma_z_pivot = 50.0f;
   p.input_curve = 0.5f;
-  p.input_curve_length = 0.10f;
-  p.input_curve_slope = 0.35f;
+  new_p->input_curve_length = 0.10f; // CB 0.35f
+  new_p->input_curve_slope = 0.35f; // CB 0.25f
 
   if(auto_apply_st)
   {
