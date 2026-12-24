@@ -57,8 +57,9 @@ typedef struct dt_lib_history_t
   GtkWidget *create_button;
   GtkWidget *compress_button;
   GtkWidget *remove_disabled_button;
+  GtkWidget *seal_button;
   // how a compared step is shown, usable while comparing
-  GtkWidget *mode_button, *rotate_button;
+  GtkWidget *mode_button, *rotate_button, *invert_button;
   // the compare toggles are being set from code, not clicked
   gboolean syncing_compare;
   // the history up to the compared step as it was when the comparison began,
@@ -104,6 +105,8 @@ static gboolean _lib_history_button_clicked_callback(GtkWidget *widget,
 
 static void _lib_history_create_style_button_clicked_callback(GtkWidget *widget,
                                                               gpointer user_data);
+static void _lib_history_seal_clicked_callback(GtkWidget *widget,
+                                               gpointer user_data);
 /* signal callback for history change */
 
 static void _lib_history_will_change_callback(gpointer instance,
@@ -145,6 +148,32 @@ uint32_t container(dt_lib_module_t *self)
 int position(const dt_lib_module_t *self)
 {
   return 900;
+}
+
+GtkWidget *gui_tool_box(dt_lib_module_t *self)
+{
+  dt_lib_history_t *d = self->data;
+
+  // history has no presets or preferences: hide the unused presets menu and
+  // put the commit-to-history toggle in its place
+  if(self->presets_button)
+  {
+    g_object_set_data(G_OBJECT(self->presets_button), "replaced-by-tool-box",
+                      GINT_TO_POINTER(1));
+    gtk_widget_set_no_show_all(self->presets_button, TRUE);
+    gtk_widget_hide(self->presets_button);
+  }
+
+  // a toggle: lit while the next change is going to start a new item
+  d->seal_button = dtgtk_togglebutton_new(dtgtk_cairo_paint_plus, CPF_NONE, NULL);
+  g_signal_connect(G_OBJECT(d->seal_button), "clicked",
+                   G_CALLBACK(_lib_history_seal_clicked_callback), self);
+  gtk_widget_set_tooltip_text(d->seal_button,
+                              _("keep the current state as a history item: the next change\n"
+                                "starts a new item instead of adding to this one"));
+  dt_action_define(DT_ACTION(self), NULL, N_("commit to history"),
+                   d->seal_button, &dt_action_def_toggle);
+  return d->seal_button;
 }
 
 void gui_init(dt_lib_module_t *self)
@@ -202,14 +231,22 @@ void gui_init(dt_lib_module_t *self)
   gtk_widget_set_name(d->rotate_button, "non-flat");
   gtk_widget_set_tooltip_text(d->rotate_button,
                               _("turn the split between left/right and top/bottom"));
+  d->invert_button = dtgtk_button_new(dtgtk_cairo_paint_compare_swap, CPF_NONE, NULL);
+  g_signal_connect(G_OBJECT(d->invert_button), "clicked",
+                   G_CALLBACK(_lib_history_layout_clicked_callback), self);
+  gtk_widget_set_name(d->invert_button, "non-flat");
+  gtk_widget_set_tooltip_text(d->invert_button,
+                              _("swap the sides of the comparison"));
   // usable while a step is compared, see _lib_history_compare_changed()
   gtk_widget_set_sensitive(d->mode_button, FALSE);
   gtk_widget_set_sensitive(d->rotate_button, FALSE);
+  gtk_widget_set_sensitive(d->invert_button, FALSE);
 
   self->widget = dt_gui_vbox
     (dt_ui_resize_wrap(d->history_box, 1, "plugins/darkroom/history/windowheight"),
      dt_gui_hbox(dt_gui_expand(d->compress_button), d->remove_disabled_button,
-                 d->create_button, d->mode_button, d->rotate_button));
+                 d->create_button, d->mode_button, d->rotate_button,
+                 d->invert_button));
   gtk_widget_set_name(self->widget, "history-ui");
   gtk_widget_show_all(self->widget);
 
@@ -261,6 +298,10 @@ static void _lib_history_layout_clicked_callback(GtkWidget *widget,
   {
     if(lib->proxy.snapshots.rotate_layout) lib->proxy.snapshots.rotate_layout(snapshots);
   }
+  else if(widget == d->invert_button)
+  {
+    if(lib->proxy.snapshots.invert_layout) lib->proxy.snapshots.invert_layout(snapshots);
+  }
   else if(lib->proxy.snapshots.set_sidebyside && lib->proxy.snapshots.get_sidebyside)
     lib->proxy.snapshots.set_sidebyside(snapshots, !lib->proxy.snapshots.get_sidebyside(snapshots));
 }
@@ -311,6 +352,7 @@ static void _lib_history_compare_changed(gpointer user_data)
   const gboolean overlay = darktable.lib->proxy.snapshots.enabled;
   gtk_widget_set_sensitive(d->mode_button, overlay);
   gtk_widget_set_sensitive(d->rotate_button, overlay);
+  gtk_widget_set_sensitive(d->invert_button, overlay);
   dtgtk_button_set_active(DTGTK_BUTTON(d->mode_button), sidebyside);
   gtk_widget_queue_draw(d->mode_button);
 }
@@ -1360,6 +1402,17 @@ void gui_update(dt_lib_module_t *self)
       lib->proxy.snapshots.compare_history(lib->proxy.snapshots.module, d->compare_keys_end);
   }
   d->shown_history_end = darktable.develop->history_end;
+
+  // lit from the click until the next change starts the new item
+  if(d->seal_button)
+  {
+    g_signal_handlers_block_matched(d->seal_button, G_SIGNAL_MATCH_FUNC, 0, 0, NULL,
+                                    _lib_history_seal_clicked_callback, NULL);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->seal_button),
+                                 darktable.develop->history_sealed);
+    g_signal_handlers_unblock_matched(d->seal_button, G_SIGNAL_MATCH_FUNC, 0, 0, NULL,
+                                      _lib_history_seal_clicked_callback, NULL);
+  }
 }
 
 // what a history item contributes to the image, to tell if a step is the same
@@ -1736,6 +1789,17 @@ static void _lib_history_create_style_button_clicked_callback(GtkWidget *widget,
     dt_dev_write_history(darktable.develop);
     dt_gui_styles_dialog_new(darktable.develop->image_storage.id);
   }
+}
+
+static void _lib_history_seal_clicked_callback(GtkWidget *widget,
+                                               gpointer user_data)
+{
+  if(!darktable.develop->image_storage.id) return;
+
+  // pressing it again while lit cancels
+  const gboolean seal = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(widget));
+  dt_dev_history_seal(darktable.develop, seal);
+  if(seal) dt_toast_log(_("the next change starts a new history item"));
 }
 
 void gui_reset(dt_lib_module_t *self)

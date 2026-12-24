@@ -373,6 +373,9 @@ void dtgtk_cairo_paint_compare(cairo_t *cr, gint x, gint y, gint w, gint h, gint
     its left half filled for an overlay with a split line. CPF_ACTIVE: side by side */
 void dtgtk_cairo_paint_compare_mode(cairo_t *cr, gint x, gint y, gint w, gint h, gint flags, void *data);
 
+/** Paint two arrows swapping the sides of a comparison */
+void dtgtk_cairo_paint_compare_swap(cairo_t *cr, gint x, gint y, gint w, gint h, gint flags, void *data);
+
 G_END_DECLS
 
 // clang-format off

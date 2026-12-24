@@ -110,6 +110,8 @@ typedef struct dt_lib_t
                              const gboolean sidebyside);
       gboolean (*get_sidebyside)(struct dt_lib_module_t *self);
       void (*rotate_layout)(struct dt_lib_module_t *self);
+      // swap which side of the split shows the snapshot
+      void (*invert_layout)(struct dt_lib_module_t *self);
       // called when the comparison starts, changes or ends
       void (*compare_changed)(gpointer user_data);
       gpointer compare_user_data;

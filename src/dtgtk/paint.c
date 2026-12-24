@@ -3690,6 +3690,29 @@ void dtgtk_cairo_paint_compare_mode(cairo_t *cr, const gint x, const gint y, con
   FINISH
 }
 
+void dtgtk_cairo_paint_compare_swap(cairo_t *cr, const gint x, const gint y, const gint w, const gint h, gint flags, void *data)
+{
+  PREAMBLE(1, 1, 0, 0)
+
+  // top arrow to the right
+  cairo_move_to(cr, 0.12, 0.30);
+  cairo_line_to(cr, 0.88, 0.30);
+  cairo_move_to(cr, 0.68, 0.12);
+  cairo_line_to(cr, 0.88, 0.30);
+  cairo_line_to(cr, 0.68, 0.48);
+  cairo_stroke(cr);
+
+  // bottom arrow to the left
+  cairo_move_to(cr, 0.88, 0.70);
+  cairo_line_to(cr, 0.12, 0.70);
+  cairo_move_to(cr, 0.32, 0.52);
+  cairo_line_to(cr, 0.12, 0.70);
+  cairo_line_to(cr, 0.32, 0.88);
+  cairo_stroke(cr);
+
+  FINISH
+}
+
 // clang-format off
 // modelines: These editor modelines have been set for all relevant files by tools/update_modelines.py
 // vim: shiftwidth=2 expandtab tabstop=2 cindent

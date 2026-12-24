@@ -1406,7 +1406,15 @@ GtkWidget *dt_lib_gui_get_expander(dt_lib_module_t *module)
 
   /* add button box - for module's specific action button */
   if(module->gui_tool_box)
-    gtk_box_pack_end(GTK_BOX(header), module->gui_tool_box(module), FALSE, FALSE, 0);
+  {
+    GtkWidget *tool_box = module->gui_tool_box(module);
+    gtk_box_pack_end(GTK_BOX(header), tool_box, FALSE, FALSE, 0);
+    // a module that hid the presets button gets its tool box in that place,
+    // at the end of the header
+    if(module->presets_button
+       && g_object_get_data(G_OBJECT(module->presets_button), "replaced-by-tool-box"))
+      gtk_box_reorder_child(GTK_BOX(header), tool_box, 0);
+  }
 
   gtk_widget_show_all(expander);
 

@@ -32,7 +32,6 @@
 
 DT_MODULE(1)
 
-#define HANDLE_SIZE 0.02
 #define MAX_SNAPSHOT 10
 
 // the snapshot offset in the memory table to use an area not used by the
@@ -77,27 +76,22 @@ typedef struct dt_lib_snapshots_t
 
   /* change snapshot overlay controls */
   gboolean dragging, vertical, inverted, panning, sidebyside;
-  double vp_width, vp_height, vp_xpointer, vp_ypointer, vp_xrotate, vp_yrotate;
-  gboolean on_going;
-  gboolean rotsym_lightup;
+  double vp_width, vp_height, vp_xpointer, vp_ypointer;
 
-  GtkWidget *take_button, *sidebyside_button, *rotate_button;
+  GtkWidget *take_button, *sidebyside_button, *rotate_button, *invert_button;
 
   // id of the snapshot made by a click on the compare icon of a history entry,
   // 0 if none. It is replaced by the next click, so comparing entry after
   // entry takes one slot
   uint32_t compare_id;
-  // a press on the split line of a compared step that may still turn into a
-  // drag: where it was and where the line was
+  // a press on the split line of a compared step that has not moved yet:
+  // where the press was and where the line was
   gboolean pending_click;
   // the overlay took the press of the button now down, so it takes the release
   gboolean owns_press;
   double press_xp, press_yp, line_xp, line_yp;
-  // a press on the boundary of the side-by-side halves of a compared step
-  gboolean separator_pressed, separator_dragged;
-  // the resize cursor shown over what a click swaps the sides of, NULL if not
+  // the resize cursor shown over the split line, NULL if not
   const char *cursor;
-  double separator_x, separator_y;
 } dt_lib_snapshots_t;
 
 // history_end of the snapshot being compared with the live edit on behalf of
@@ -111,6 +105,8 @@ static int _compare_history_end(const dt_lib_snapshots_t *d)
 }
 
 static void _compare_rotate(dt_lib_module_t *self);
+
+static void _compare_invert(dt_lib_module_t *self);
 
 // the layout of the comparison is a global preference shared with the history
 // module, so it is kept across snapshots and sessions
@@ -129,6 +125,7 @@ static void _compare_changed(void)
   if(d && d->rotate_button)
   {
     gtk_widget_set_sensitive(d->rotate_button, d->selected >= 0);
+    gtk_widget_set_sensitive(d->invert_button, d->selected >= 0);
     gtk_widget_set_sensitive(d->sidebyside_button, d->selected >= 0);
   }
 
@@ -153,6 +150,8 @@ static void _compare_set_sidebyside(dt_lib_module_t *self,
                                     const gboolean sidebyside);
 
 static void _compare_rotate(dt_lib_module_t *self);
+
+static void _compare_invert(dt_lib_module_t *self);
 
 static gboolean _compare_get_sidebyside(dt_lib_module_t *self);
 
@@ -242,35 +241,6 @@ static gboolean _snap_expose_again(gpointer user_data)
   d->snap_requested = TRUE;
   dt_control_queue_redraw_center();
   return FALSE;
-}
-
-/* check if (x,y) closer to rotation sym than area_size. Set the size of area s
-   and the center of the sym (rx, ry). Return TRUE if (x,y) in sym area. */
-static inline gboolean _get_rotation_area(dt_lib_module_t *self,
-                                          const int32_t x,
-                                          const int32_t y,
-                                          double *s,
-                                          gint *rx,
-                                          gint *ry)
-{
-  dt_lib_snapshots_t *d = self->data;
-
-  const double _s = fmin(24, d->vp_width * HANDLE_SIZE);
-  const gint _rx = (d->vertical
-                    ? d->vp_width * d->vp_xpointer
-                    : d->vp_width * 0.5) - (_s * 0.5);
-  const gint _ry = (d->vertical
-                    ? d->vp_height * 0.5
-                    : d->vp_height * d->vp_ypointer) - (_s * 0.5);
-
-  if(s)  *s = _s;
-  if(rx) *rx = _rx;
-  if(ry) *ry = _ry;
-
-  const int area_size = 40;
-
-  // rotation symbol is light-up or light-off when moving close.
-  return (abs(x - _rx) < area_size) && (abs(y - _ry) < area_size);
 }
 
 /* expose snapshot over center viewport */
@@ -426,28 +396,19 @@ void gui_post_expose(dt_lib_module_t *self,
         _draw_sym(cri, center, ly, FALSE, d->inverted);
       }
     }
-
-    /* if mouse over control lets draw center rotate control, hide if split is dragged */
-    if(!d->dragging && !d->sidebyside)
-    {
-      double s = 0.0;
-      gint rx = 0;
-      gint ry = 0;
-
-      d->rotsym_lightup = _get_rotation_area(self, pointerx, pointery, &s, &rx, &ry);
-
-      dt_draw_set_color_overlay(cri, TRUE, d->rotsym_lightup ? 1.0 : 0.3);
-
-      cairo_set_line_width(cri, 0.5);
-      dtgtk_cairo_paint_refresh(cri, rx, ry, s, s, 0, NULL);
-    }
-
-    d->on_going = FALSE;
   }
 }
 
-// the pointer is on the split line or its rotation handle, the only places of
-// a snapshot's overlay that take a click
+// keep the split a few pixels inside the viewport so its line stays grabbable
+// when dragged past an edge
+static double _clamp_split_pos(const double pos, const double size)
+{
+  const double margin = size > 0.0 ? fmin(DT_PIXEL_APPLY_DPI(10) / size, 0.5) : 0.5;
+  return CLAMP(pos, margin, 1.0 - margin);
+}
+
+// the pointer is on the split line, the only place of a snapshot's overlay
+// that takes a click
 static gboolean _near_split_line(const dt_lib_snapshots_t *d,
                                  const double x,
                                  const double y)
@@ -458,28 +419,6 @@ static gboolean _near_split_line(const dt_lib_snapshots_t *d,
   return fabs((d->vertical ? x : y) - line) < tol;
 }
 
-static gboolean _on_split_control(dt_lib_module_t *self,
-                                  const double x,
-                                  const double y)
-{
-  const dt_lib_snapshots_t *d = self->data;
-  if(_near_split_line(d, x, y)) return TRUE;
-  return _get_rotation_area(self, x, y, NULL, NULL, NULL);
-}
-
-// side-by-side: the pointer is on the edge the two halves share. The first
-// widget is the left or top half, the snapshot widget the other one
-static gboolean _on_sidebyside_separator(const dt_lib_snapshots_t *d,
-                                         const double x,
-                                         const double y,
-                                         const gboolean second)
-{
-  const double tol = DT_PIXEL_APPLY_DPI(8);
-  const double pos = d->vertical ? x : y;
-  const double size = d->vertical ? d->vp_width : d->vp_height;
-  return second ? pos < tol : pos > size - tol;
-}
-
 // a click of the darkroom, not of the split, while a snapshot is shown: the
 // image stays editable
 static gboolean _compare_passes(dt_lib_module_t *self,
@@ -488,7 +427,7 @@ static gboolean _compare_passes(dt_lib_module_t *self,
 {
   const dt_lib_snapshots_t *d = self->data;
   if(d->selected < 0) return FALSE;
-  return d->sidebyside || !_on_split_control(self, x, y);
+  return d->sidebyside || !_near_split_line(d, x, y);
 }
 
 int mouse_leave(struct dt_lib_module_t *self)
@@ -517,23 +456,8 @@ int button_released(struct dt_lib_module_t *self,
     return 0;
   }
 
-  if(d->separator_pressed)
-  {
-    d->separator_pressed = FALSE;
-    // only a click swaps the halves, not an attempt to drag the boundary
-    if(!d->separator_dragged)
-    {
-      d->inverted = !d->inverted;
-      _layout_store(d);
-      d->snap_requested = TRUE;
-      dt_control_queue_redraw_center();
-    }
-    return 1;
-  }
-
   // the darkroom needs the release of a click it got the press of, see
-  // button_pressed(). Redraws clear on_going and dragging, so the press is
-  // tracked on its own
+  // button_pressed(); the press is tracked on its own
   const gboolean owned = d->owns_press;
   d->owns_press = FALSE;
   if(d->selected >= 0 && !owned)
@@ -541,15 +465,12 @@ int button_released(struct dt_lib_module_t *self,
 
   if(d->selected >= 0)
   {
-    // a click on the split line, not a drag, swaps the sides
+    // a click on the split line without dragging leaves it where it was
     if(d->pending_click)
     {
       d->pending_click = FALSE;
       d->vp_xpointer = d->line_xp;
       d->vp_ypointer = d->line_yp;
-      d->inverted = !d->inverted;
-      _layout_store(d);
-      d->snap_requested = TRUE;
       dt_control_queue_redraw_center();
     }
     d->dragging = FALSE;
@@ -557,8 +478,6 @@ int button_released(struct dt_lib_module_t *self,
   }
   return 0;
 }
-
-static int _lib_snapshot_rotation_cnt = 0;
 
 int button_pressed(struct dt_lib_module_t *self,
                    const double x,
@@ -576,76 +495,24 @@ int button_pressed(struct dt_lib_module_t *self,
     return 0;
   }
 
-  // comparing a history entry side-by-side: the image stays editable, so the
-  // click goes on to the darkroom instead of turning the split
-  // a click on the boundary between the halves swaps them
-  if(d->sidebyside && d->selected >= 0 && _on_sidebyside_separator(d, x, y, darktable.gui->press_in_snapshot))
-  {
-    d->separator_pressed = TRUE;
-    d->separator_dragged = FALSE;
-    d->separator_x = x;
-    d->separator_y = y;
-    return 1;
-  }
-
   if(_compare_passes(self, x, y)) return 0;
 
   if(d->selected >= 0 && which != GDK_BUTTON_MIDDLE)
   {
     d->owns_press = TRUE;
-    if(d->on_going) return 1;
 
     const double xp = x / d->vp_width;
     const double yp = y / d->vp_height;
 
-    /* do the split rotating */
-    const double hhs = HANDLE_SIZE * 0.5;
-    if(((d->vertical
-         && xp > d->vp_xpointer - hhs
-         && xp < d->vp_xpointer + hhs)
-        && yp > 0.5 - hhs && yp < 0.5 + hhs)
-        || ((!d->vertical && yp > d->vp_ypointer - hhs
-             && yp < d->vp_ypointer + hhs)
-            && xp > 0.5 - hhs && xp < 0.5 + hhs)
-        || d->sidebyside
-        || (d->vp_xrotate > xp - hhs
-            && d->vp_xrotate <= xp + hhs
-            && d->vp_yrotate > yp - hhs
-            && d->vp_yrotate <= yp + hhs))
-    {
-      /* let's rotate */
-      _lib_snapshot_rotation_cnt++;
-
-      d->vertical = !d->vertical;
-      gtk_orientable_set_orientation(GTK_ORIENTABLE(gtk_widget_get_parent(dt_ui_snapshot(darktable.gui->ui))),
-                                     d->vertical ?  GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL);
-      if(_lib_snapshot_rotation_cnt % 2) d->inverted = !d->inverted;
-      _layout_store(d);
-      if(d->sidebyside)
-        d->snap_requested = TRUE;
-
-      d->vp_xpointer = CLAMP(xp, 0.0, 1.0);
-      d->vp_ypointer = CLAMP(yp, 0.0, 1.0);
-      d->vp_xrotate = xp;
-      d->vp_yrotate = yp;
-      d->on_going = TRUE;
-      dt_control_queue_redraw_center();
-    }
-    /* do the dragging !? */
-    else
-    {
-      d->pending_click = TRUE;
-      d->press_xp = xp;
-      d->press_yp = yp;
-      d->line_xp = d->vp_xpointer;
-      d->line_yp = d->vp_ypointer;
-      d->dragging = TRUE;
-      d->vp_ypointer = CLAMP(yp, 0.0, 1.0);
-      d->vp_xpointer = CLAMP(xp, 0.0, 1.0);
-      d->vp_xrotate = 0.0;
-      d->vp_yrotate = 0.0;
-      dt_control_queue_redraw_center();
-    }
+    d->pending_click = TRUE;
+    d->press_xp = xp;
+    d->press_yp = yp;
+    d->line_xp = d->vp_xpointer;
+    d->line_yp = d->vp_ypointer;
+    d->dragging = TRUE;
+    d->vp_ypointer = _clamp_split_pos(yp, d->vp_height);
+    d->vp_xpointer = _clamp_split_pos(xp, d->vp_width);
+    dt_control_queue_redraw_center();
     return 1;
   }
   return 0;
@@ -662,13 +529,11 @@ int mouse_moved(dt_lib_module_t *self,
   // if panning, do not handle here, let darkroom do the job
   if(d->panning) return 0;
 
-  // an arrow over the split line or the boundary of the halves of a compared step
-  if(!d->separator_pressed && !d->dragging)
+  // an arrow over the split line while a snapshot is shown, except side-by-side
+  if(!d->dragging)
   {
-    const gboolean over = d->selected >= 0
-      && (d->sidebyside
-          ? _on_sidebyside_separator(d, x, y, darktable.gui->pointer_in_snapshot)
-          : _near_split_line(d, x, y));
+    const gboolean over = d->selected >= 0 && !d->sidebyside
+      && _near_split_line(d, x, y);
     // an arrow across the split: left/right for a vertical one
     const char *cursor = over ? d->vertical ? "ew-resize" : "ns-resize" : NULL;
     if(cursor != d->cursor)
@@ -678,52 +543,23 @@ int mouse_moved(dt_lib_module_t *self,
     }
   }
 
-  if(d->separator_pressed)
-  {
-    if(fabs(x - d->separator_x) + fabs(y - d->separator_y) > DT_PIXEL_APPLY_DPI(4))
-      d->separator_dragged = TRUE;
-    return 1;
-  }
-
   // nothing to move unless the split is being dragged
-  if(d->selected >= 0 && (d->sidebyside || !d->dragging))
-  {
-    if(!d->sidebyside
-       && _get_rotation_area(self, x, y, NULL, NULL, NULL) != d->rotsym_lightup)
-      dt_control_queue_redraw_center();
+  if(d->selected < 0 || d->sidebyside || !d->dragging)
     return 0;
-  }
 
-  if(d->selected >= 0)
-  {
-    const double xp = x / d->vp_width;
-    const double yp = y / d->vp_height;
+  const double xp = x / d->vp_width;
+  const double yp = y / d->vp_height;
 
-    if(d->pending_click
-       && fabs(xp - d->press_xp) * d->vp_width + fabs(yp - d->press_yp) * d->vp_height
-          > DT_PIXEL_APPLY_DPI(4))
-      d->pending_click = FALSE;
+  if(d->pending_click
+     && fabs(xp - d->press_xp) * d->vp_width + fabs(yp - d->press_yp) * d->vp_height
+        > DT_PIXEL_APPLY_DPI(4))
+    d->pending_click = FALSE;
 
-    /* update x pointer */
-    if(d->dragging)
-    {
-      // keep the split inside the viewport: dragged past an edge, the line
-      // would be drawn out of view and could no longer be grabbed
-      d->vp_xpointer = CLAMP(xp, 0.0, 1.0);
-      d->vp_ypointer = CLAMP(yp, 0.0, 1.0);
-    }
+  d->vp_xpointer = _clamp_split_pos(xp, d->vp_width);
+  d->vp_ypointer = _clamp_split_pos(yp, d->vp_height);
+  dt_control_queue_redraw_center();
 
-    // Here to ensure the rotation symbol is light-up or light-off
-    // when moving close.
-    const gboolean display_rotation = _get_rotation_area(self, x, y, NULL, NULL, NULL);
-
-    if(d->dragging || display_rotation != d->rotsym_lightup)
-      dt_control_queue_redraw_center();
-
-    return 1;
-  }
-
-  return 0;
+  return 1;
 }
 
 static void _lib_snapshots_toggle_last(dt_action_t *action)
@@ -1023,6 +859,11 @@ static void _rotate_button_clicked(GtkWidget *widget, dt_lib_module_t *self)
   _compare_rotate(self);
 }
 
+static void _invert_button_clicked(GtkWidget *widget, dt_lib_module_t *self)
+{
+  _compare_invert(self);
+}
+
 void gui_init(dt_lib_module_t *self)
 {
   /* initialize ui widgets */
@@ -1032,13 +873,9 @@ void gui_init(dt_lib_module_t *self)
   /* initialize snapshot storages */
   d->vp_xpointer = 0.5;
   d->vp_ypointer = 0.5;
-  d->vp_xrotate = 0.0;
-  d->vp_yrotate = 0.0;
   d->sidebyside = dt_conf_get_bool("plugins/darkroom/snapshots/sidebyside");
   d->vertical = dt_conf_get_bool("plugins/darkroom/snapshots/vertical");
   d->inverted = dt_conf_get_bool("plugins/darkroom/snapshots/inverted");
-  d->on_going = FALSE;
-  d->rotsym_lightup = FALSE;
   d->panning = FALSE;
   d->selected = -1;
   d->snap_requested = FALSE;
@@ -1053,6 +890,7 @@ void gui_init(dt_lib_module_t *self)
   darktable.lib->proxy.snapshots.set_sidebyside = _compare_set_sidebyside;
   darktable.lib->proxy.snapshots.get_sidebyside = _compare_get_sidebyside;
   darktable.lib->proxy.snapshots.rotate_layout = _compare_rotate;
+  darktable.lib->proxy.snapshots.invert_layout = _compare_invert;
 
   /* initialize ui containers */
   self->widget = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1142,6 +980,14 @@ void gui_init(dt_lib_module_t *self)
   gtk_widget_set_sensitive(d->rotate_button, FALSE);
   gtk_box_pack_start(GTK_BOX(hbox), d->rotate_button, FALSE, TRUE, 0);
 
+  d->invert_button = dtgtk_button_new(dtgtk_cairo_paint_compare_swap, CPF_NONE, NULL);
+  g_signal_connect(G_OBJECT(d->invert_button), "clicked",
+                   G_CALLBACK(_invert_button_clicked), self);
+  gtk_widget_set_tooltip_text(d->invert_button,
+                              _("swap the sides of the comparison"));
+  gtk_widget_set_sensitive(d->invert_button, FALSE);
+  gtk_box_pack_start(GTK_BOX(hbox), d->invert_button, FALSE, TRUE, 0);
+
   gtk_box_pack_start(GTK_BOX(self->widget), hbox, TRUE, TRUE, 0);
 
   dt_action_register(DT_ACTION(self), N_("toggle last snapshot"),
@@ -1164,6 +1010,7 @@ void gui_cleanup(dt_lib_module_t *self)
   darktable.lib->proxy.snapshots.set_sidebyside = NULL;
   darktable.lib->proxy.snapshots.get_sidebyside = NULL;
   darktable.lib->proxy.snapshots.rotate_layout = NULL;
+  darktable.lib->proxy.snapshots.invert_layout = NULL;
 
   g_free(self->data);
   self->data = NULL;
@@ -1332,6 +1179,17 @@ static void _compare_rotate(dt_lib_module_t *self)
   d->snap_requested = TRUE;
   dt_control_queue_redraw_center();
   _compare_changed();
+}
+
+// swap which side of the split shows the snapshot and the live edit
+static void _compare_invert(dt_lib_module_t *self)
+{
+  dt_lib_snapshots_t *d = self->data;
+
+  d->inverted = !d->inverted;
+  _layout_store(d);
+  d->snap_requested = TRUE;
+  dt_control_queue_redraw_center();
 }
 
 static gboolean _compare_get_sidebyside(dt_lib_module_t *self)
