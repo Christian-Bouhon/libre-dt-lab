@@ -2942,24 +2942,33 @@ void process(dt_iop_module_t *self,
   }
 }
 
+// profiles with a missing or invalid poissonian parameter would make logf()
+// return NaN and the radius/scattering conversions undefined. fall back to
+// the generic poissonian slope for them.
+static inline float _profile_auto_a(const float a)
+{
+  return (isfinite(a) && a > 0.0f) ? a : 3.0e-5f;
+}
+
 static inline unsigned infer_radius_from_profile(const float a)
 {
-  return MIN((unsigned)(1.0f + a * 15000.0f + a * a * 300000.0f), 8);
+  const float ap = _profile_auto_a(a);
+  return MIN((unsigned)(1.0f + ap * 15000.0f + ap * ap * 300000.0f), 8);
 }
 
 static inline float infer_scattering_from_profile(const float a)
 {
-  return MIN(3000.0f * a, 1.0f);
+  return MIN(3000.0f * _profile_auto_a(a), 1.0f);
 }
 
 static inline float infer_shadows_from_profile(const float a)
 {
-  return MIN(MAX(0.1f - 0.1 * logf(a), 0.7f), 1.8f);
+  return MIN(MAX(0.1f - 0.1 * logf(_profile_auto_a(a)), 0.7f), 1.8f);
 }
 
 static inline float infer_bias_from_profile(const float a)
 {
-  return -MAX(5 + 0.5 * logf(a), 0.0);
+  return -MAX(5 + 0.5 * logf(_profile_auto_a(a)), 0.0);
 }
 
 void init(dt_iop_module_t *self)
