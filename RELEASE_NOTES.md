@@ -250,7 +250,10 @@ changes (where available).
 
 ## UI/UX Improvements
 
-- N/A
+- Added a *file type* filter to the lighttable filter bar, to show only raw,
+  sRaw (including linear DNG) or non-raw images.
+- Pinned topbar filters can now be reordered independently of the order in
+  which they were added.
 
 ## Performance Improvements
 
