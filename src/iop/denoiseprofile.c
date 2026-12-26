@@ -3134,6 +3134,7 @@ void cleanup_global(dt_iop_module_so_t *self)
   dt_iop_denoiseprofile_global_data_t *gd = self->data;
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_precondition);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_precondition_v2);
+  dt_opencl_free_kernel(gd->kernel_denoiseprofile_precondition_Y0U0V0);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_init);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_dist);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_dist_horiz_hybrid);
@@ -3147,6 +3148,7 @@ void cleanup_global(dt_iop_module_so_t *self)
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_finish_plain);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_backtransform);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_backtransform_v2);
+  dt_opencl_free_kernel(gd->kernel_denoiseprofile_backtransform_Y0U0V0);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_decompose);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_synthesize);
   dt_opencl_free_kernel(gd->kernel_denoiseprofile_reduce_first);
