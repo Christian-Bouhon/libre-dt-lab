@@ -2978,7 +2978,7 @@ void init(dt_iop_module_t *self)
   dt_iop_denoiseprofile_params_t *d = self->default_params;
 
   // default curve
-  _set_wavelet_curve_preset(d, DENOISE_CURVE_NEUTRAL);
+  _set_wavelet_curve_preset(d, DENOISE_CURVE_PRESERVE_DETAILS);
   memcpy(d->custom_x, d->x, sizeof(d->custom_x));
   memcpy(d->custom_y, d->y, sizeof(d->custom_y));
   d->custom_curve_valid = TRUE;
@@ -3025,7 +3025,7 @@ void reload_defaults(dt_iop_module_t *self)
   d->nlmeans_central_pixel_weight = 0.1f;
   d->nlmeans_overshooting = 1.0f;
   // default curve
-  _set_wavelet_curve_preset(d, DENOISE_CURVE_NEUTRAL);
+  _set_wavelet_curve_preset(d, DENOISE_CURVE_PRESERVE_DETAILS);
   memcpy(d->custom_x, d->x, sizeof(d->custom_x));
   memcpy(d->custom_y, d->y, sizeof(d->custom_y));
   d->custom_curve_valid = TRUE;
