@@ -2953,7 +2953,8 @@ static inline float _profile_auto_a(const float a)
 static inline unsigned infer_radius_from_profile(const float a)
 {
   const float ap = _profile_auto_a(a);
-  return MIN((unsigned)(1.0f + ap * 15000.0f + ap * ap * 300000.0f), 8);
+  const float r = 1.0f + ap * 15000.0f + ap * ap * 300000.0f;
+  return (unsigned)MIN(r, 8.0f);
 }
 
 static inline float infer_scattering_from_profile(const float a)
