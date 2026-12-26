@@ -18208,6 +18208,22 @@ msgstr "RAW"
 msgid "sRaw"
 msgstr "sRaw"
 
+#: ../src/libs/filters/filetype.c
+msgid "file type"
+msgstr "Type de fichier"
+
+#: ../src/libs/filters/filetype.c
+msgid "filter by file type"
+msgstr "Filtrer par type de fichier"
+
+#: ../src/libs/filtering.c
+msgid "move filter up"
+msgstr "Déplacer le filtre vers le haut"
+
+#: ../src/libs/filtering.c
+msgid "move filter down"
+msgstr "Déplacer le filtre vers le bas"
+
 #: ../src/gui/presets.c:59 ../src/libs/metadata_view.c:378
 msgid "HDR"
 msgstr "HDR"

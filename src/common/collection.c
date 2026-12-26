@@ -650,6 +650,8 @@ const char *dt_collection_name_untranslated(const dt_collection_properties_t pro
       return N_("aspect ratio");
     case DT_COLLECTION_PROP_FILENAME:
       return N_("filename");
+    case DT_COLLECTION_PROP_FILETYPE:
+      return N_("file type");
     case DT_COLLECTION_PROP_GEOTAGGING:
       return N_("geotagging");
     case DT_COLLECTION_PROP_GROUP_ID:
@@ -1556,6 +1558,30 @@ static gchar *get_query_string(const dt_collection_properties_t property, const 
                                   no_location ? "not" : "",
                                   name_clause);
           // clang-format on
+      }
+      break;
+
+    case DT_COLLECTION_PROP_FILETYPE: // file type
+      if(!g_strcmp0(escaped_text, _("raw"))
+         || !g_strcmp0(escaped_text, "raw"))
+      {
+        query = g_strdup_printf("(flags & %d)", DT_IMAGE_RAW);
+      }
+      else if(!g_strcmp0(escaped_text, _("sRaw"))
+              || !g_strcmp0(escaped_text, "sRaw")
+              || !g_strcmp0(escaped_text, "sraw"))
+      {
+        query = g_strdup_printf("(flags & %d)", DT_IMAGE_S_RAW | DT_IMAGE_LINEAR_DNG);
+      }
+      else if(!g_strcmp0(escaped_text, _("non-raw"))
+              || !g_strcmp0(escaped_text, "non-raw"))
+      {
+        query = g_strdup_printf("((flags & %d) = 0)",
+                                DT_IMAGE_RAW | DT_IMAGE_S_RAW | DT_IMAGE_LINEAR_DNG);
+      }
+      else // by default, we select all the images
+      {
+        query = g_strdup("1 = 1");
       }
       break;
 

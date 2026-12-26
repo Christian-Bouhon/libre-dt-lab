@@ -210,6 +210,7 @@ typedef struct _filter_t
 #include "libs/filters/exposure.c"
 #include "libs/filters/exposure_bias.c"
 #include "libs/filters/filename.c"
+#include "libs/filters/filetype.c"
 #include "libs/filters/focal.c"
 #include "libs/filters/history.c"
 #include "libs/filters/iso.c"
@@ -225,6 +226,7 @@ typedef struct _filter_t
 static _filter_t filters[]
     = { { DT_COLLECTION_PROP_COLORLABEL, _colors_widget_init, _colors_update },
         { DT_COLLECTION_PROP_FILENAME, _filename_widget_init, _filename_update },
+        { DT_COLLECTION_PROP_FILETYPE, _filetype_widget_init, _filetype_update },
         { DT_COLLECTION_PROP_TEXTSEARCH, _search_widget_init, _search_update },
         { DT_COLLECTION_PROP_DAY, _date_widget_init, _date_update },
         { DT_COLLECTION_PROP_MONTH, _month_widget_init, _month_update },
@@ -890,6 +892,7 @@ static gboolean _rule_show_popup(GtkWidget *widget, dt_lib_filtering_rule_t *rul
   ADD_COLLECT_ENTRY(spop, DT_COLLECTION_PROP_FILMROLL);
   ADD_COLLECT_ENTRY(spop, DT_COLLECTION_PROP_FOLDERS);
   ADD_COLLECT_ENTRY(spop, DT_COLLECTION_PROP_FILENAME);
+  ADD_COLLECT_ENTRY(spop, DT_COLLECTION_PROP_FILETYPE);
 
   _popup_add_item(spop, _("metadata"), 0, TRUE, NULL, NULL, self, 0.0);
   ADD_COLLECT_ENTRY(spop, DT_COLLECTION_PROP_TAG);
@@ -951,6 +954,7 @@ static void _populate_rules_combo(GtkWidget *w)
   ADD_COLLECT_ENTRY(DT_COLLECTION_PROP_FILMROLL);
   ADD_COLLECT_ENTRY(DT_COLLECTION_PROP_FOLDERS);
   ADD_COLLECT_ENTRY(DT_COLLECTION_PROP_FILENAME);
+  ADD_COLLECT_ENTRY(DT_COLLECTION_PROP_FILETYPE);
 
   dt_bauhaus_combobox_add_section(w, _("metadata"));
   ADD_COLLECT_ENTRY(DT_COLLECTION_PROP_TAG);
@@ -1042,6 +1046,7 @@ static gboolean _topbar_reset_press(GtkWidget *w,
   //close the popup
   dt_lib_filtering_t *d = self->data;
   gtk_widget_destroy(d->topbar_popup);
+  d->topbar_popup = NULL;
 
   return FALSE;
 }
@@ -1054,6 +1059,172 @@ static gboolean _topbar_label_press(GtkWidget *w,
   if(e->button == GDK_BUTTON_PRIMARY && e->type == GDK_2BUTTON_PRESS)
     _topbar_reset(self);
   return FALSE;
+}
+
+static int _topbar_prop_priority(const dt_collection_properties_t prop)
+{
+  switch(prop)
+  {
+    case DT_COLLECTION_PROP_FILETYPE: return 0;
+    case DT_COLLECTION_PROP_ORDER: return 1;
+    case DT_COLLECTION_PROP_COLORLABEL: return 2;
+    case DT_COLLECTION_PROP_RATING_RANGE: return 3;
+    case DT_COLLECTION_PROP_RATING: return 4;
+    case DT_COLLECTION_PROP_FILENAME: return 5;
+    case DT_COLLECTION_PROP_TEXTSEARCH: return 6;
+    default: return 100 + prop;
+  }
+}
+
+static int _topbar_rule_index(dt_lib_filtering_t *d, const int prop)
+{
+  for(int i = 0; i < d->nb_rules; i++)
+  {
+    if(d->rule[i].topbar && d->rule[i].prop == prop) return i;
+  }
+  return -1;
+}
+
+static GArray *_topbar_order_load(dt_lib_filtering_t *d)
+{
+  GArray *order = g_array_new(FALSE, FALSE, sizeof(int));
+  gchar *stored = dt_conf_get_string("plugins/lighttable/filtering/topbar_order");
+
+  if(stored)
+  {
+    gchar **parts = g_strsplit(stored, ",", -1);
+    for(int k = 0; parts && parts[k]; k++)
+    {
+      gchar *end = NULL;
+      const long prop = g_ascii_strtoll(parts[k], &end, 10);
+      if(end == parts[k] || prop < 0 || prop >= DT_COLLECTION_PROP_LAST) continue;
+      if(_topbar_rule_index(d, prop) < 0) continue;
+      gboolean exists = FALSE;
+      for(guint j = 0; j < order->len; j++)
+      {
+        if(g_array_index(order, int, j) == prop)
+        {
+          exists = TRUE;
+          break;
+        }
+      }
+      if(!exists)
+      {
+        const int p = prop;
+        g_array_append_val(order, p);
+      }
+    }
+    g_strfreev(parts);
+  }
+  g_free(stored);
+
+  GArray *missing = g_array_new(FALSE, FALSE, sizeof(int));
+  for(int i = 0; i < d->nb_rules; i++)
+  {
+    if(!d->rule[i].topbar) continue;
+    const int prop = d->rule[i].prop;
+    gboolean exists = FALSE;
+    for(guint j = 0; j < order->len; j++)
+    {
+      if(g_array_index(order, int, j) == prop)
+      {
+        exists = TRUE;
+        break;
+      }
+    }
+    if(!exists)
+    {
+      gboolean dup = FALSE;
+      for(guint j = 0; j < missing->len; j++)
+      {
+        if(g_array_index(missing, int, j) == prop)
+        {
+          dup = TRUE;
+          break;
+        }
+      }
+      if(!dup)
+      {
+        const int p = prop;
+        g_array_append_val(missing, p);
+      }
+    }
+  }
+
+  for(guint i = 0; i < missing->len; i++)
+  {
+    for(guint j = i + 1; j < missing->len; j++)
+    {
+      if(_topbar_prop_priority(g_array_index(missing, int, j))
+         < _topbar_prop_priority(g_array_index(missing, int, i)))
+      {
+        const int tmp = g_array_index(missing, int, i);
+        g_array_index(missing, int, i) = g_array_index(missing, int, j);
+        g_array_index(missing, int, j) = tmp;
+      }
+    }
+    g_array_append_val(order, g_array_index(missing, int, i));
+  }
+  g_array_free(missing, TRUE);
+
+  return order;
+}
+
+static void _topbar_order_save(GArray *order)
+{
+  GString *str = g_string_new(NULL);
+  for(guint i = 0; i < order->len; i++)
+  {
+    if(i) g_string_append_c(str, ',');
+    g_string_append_printf(str, "%d", g_array_index(order, int, i));
+  }
+  dt_conf_set_string("plugins/lighttable/filtering/topbar_order", str->str);
+  g_string_free(str, TRUE);
+}
+
+static void _topbar_update(dt_lib_module_t *self);
+static gboolean _topbar_refresh_pref_menu(gpointer user_data);
+
+static void _topbar_rule_move(dt_lib_filtering_rule_t *rule, dt_lib_module_t *self, const int delta)
+{
+  dt_lib_filtering_t *d = self->data;
+  GArray *order = _topbar_order_load(d);
+  int pos = -1;
+  for(guint i = 0; i < order->len; i++)
+  {
+    if(g_array_index(order, int, i) == rule->prop)
+    {
+      pos = i;
+      break;
+    }
+  }
+  const int newpos = pos + delta;
+  if(pos >= 0 && newpos >= 0 && newpos < (int)order->len)
+  {
+    const int tmp = g_array_index(order, int, pos);
+    g_array_index(order, int, pos) = g_array_index(order, int, newpos);
+    g_array_index(order, int, newpos) = tmp;
+    _topbar_order_save(order);
+    g_array_free(order, TRUE);
+    _topbar_update(self);
+    g_idle_add(_topbar_refresh_pref_menu, self);
+  }
+  else
+    g_array_free(order, TRUE);
+}
+
+static gboolean _topbar_rule_move_up(GtkWidget *widget, GdkEventButton *event, dt_lib_module_t *self)
+{
+  dt_lib_filtering_rule_t *rule = (dt_lib_filtering_rule_t *)g_object_get_data(G_OBJECT(widget), "rule");
+  if(rule) _topbar_rule_move(rule, self, -1);
+  return TRUE;
+}
+
+static gboolean _topbar_rule_move_down(GtkWidget *widget, GdkEventButton *event, dt_lib_module_t *self)
+{
+  dt_lib_filtering_rule_t *rule = (dt_lib_filtering_rule_t *)g_object_get_data(G_OBJECT(widget), "rule");
+  if(rule) _topbar_rule_move(rule, self, 1);
+  return TRUE;
 }
 
 static void _topbar_update(dt_lib_module_t *self)
@@ -1070,41 +1241,47 @@ static void _topbar_update(dt_lib_module_t *self)
   }
   g_list_free(childrens);
 
-  // and we add all the special widgets with a top structure
-  int nb = 0;
+  // destroy widgets that are no longer pinned
   for(int i = 0; i < d->nb_rules; i++)
   {
-    if(d->rule[i].topbar)
+    if(!d->rule[i].topbar && d->rule[i].w_special_box_top)
     {
-      // we create the widget if needed
-      if(!d->rule[i].w_special_box_top)
-      {
-        _widget_init_special(&d->rule[i], d->rule[i].raw_text, self, TRUE);
-        _widget_update(&d->rule[i]);
-      }
-      // we add the filter label if it's the first filter
-      if(nb == 0)
-      {
-        GtkWidget *evtb = gtk_event_box_new();
-        GtkWidget *label = gtk_label_new(C_("quickfilter", "filter"));
-        gtk_container_add(GTK_CONTAINER(evtb), label);
-        g_signal_connect(G_OBJECT(evtb), "button-press-event", G_CALLBACK(_topbar_label_press), self);
-        gtk_box_pack_start(GTK_BOX(fbox), evtb, TRUE, TRUE, 0);
-        gtk_widget_show_all(evtb);
-      }
-      gtk_box_pack_start(GTK_BOX(fbox), d->rule[i].w_special_box_top, FALSE, TRUE, 0);
-      gtk_widget_show_all(d->rule[i].w_special_box_top);
-      nb++;
-    }
-    else if(d->rule[i].w_special_box_top)
-    {
-      // we destroy the widget if needed
       gtk_widget_destroy(d->rule[i].w_special_box_top);
       d->rule[i].w_special_box_top = NULL;
       g_free(d->rule[i].w_specific_top);
       d->rule[i].w_specific_top = NULL;
     }
   }
+
+  // and we add all the special widgets with a top structure, in saved order
+  GArray *order = _topbar_order_load(d);
+  int nb = 0;
+  for(guint k = 0; k < order->len; k++)
+  {
+    const int i = _topbar_rule_index(d, g_array_index(order, int, k));
+    if(i < 0) continue;
+
+    // we create the widget if needed
+    if(!d->rule[i].w_special_box_top)
+    {
+      _widget_init_special(&d->rule[i], d->rule[i].raw_text, self, TRUE);
+      _widget_update(&d->rule[i]);
+    }
+    // we add the filter label if it's the first filter
+    if(nb == 0)
+    {
+      GtkWidget *evtb = gtk_event_box_new();
+      GtkWidget *label = gtk_label_new(C_("quickfilter", "filter"));
+      gtk_container_add(GTK_CONTAINER(evtb), label);
+      g_signal_connect(G_OBJECT(evtb), "button-press-event", G_CALLBACK(_topbar_label_press), self);
+      gtk_box_pack_start(GTK_BOX(fbox), evtb, TRUE, TRUE, 0);
+      gtk_widget_show_all(evtb);
+    }
+    gtk_box_pack_start(GTK_BOX(fbox), d->rule[i].w_special_box_top, FALSE, TRUE, 0);
+    gtk_widget_show_all(d->rule[i].w_special_box_top);
+    nb++;
+  }
+  g_array_free(order, TRUE);
 }
 
 static void _widget_header_update(dt_lib_filtering_rule_t *rule)
@@ -1620,6 +1797,7 @@ static void _topbar_populate_rules_combo(GtkWidget *w, dt_lib_filtering_t *d)
   ADD_COLLECT_ENTRY(DT_COLLECTION_PROP_FILMROLL);
   ADD_COLLECT_ENTRY(DT_COLLECTION_PROP_FOLDERS);
   ADD_COLLECT_ENTRY(DT_COLLECTION_PROP_FILENAME);
+  ADD_COLLECT_ENTRY(DT_COLLECTION_PROP_FILETYPE);
   // if we have not added any entry, remove the section
   if(nb == dt_bauhaus_combobox_length(w)) dt_bauhaus_combobox_remove_at(w, nb - 1);
 
@@ -1693,9 +1871,39 @@ static gboolean _topbar_rule_remove(GtkWidget *widget, GdkEventButton *event, dt
 
 static GtkWidget *_topbar_menu_new_rule(dt_lib_filtering_rule_t *rule, dt_lib_module_t *self)
 {
+  dt_lib_filtering_t *d = self->data;
+  GArray *order = _topbar_order_load(d);
+  int pos = -1;
+  for(guint i = 0; i < order->len; i++)
+  {
+    if(g_array_index(order, int, i) == rule->prop)
+    {
+      pos = i;
+      break;
+    }
+  }
+  const gboolean can_up = pos > 0;
+  const gboolean can_down = pos >= 0 && pos < (int)order->len - 1;
+  g_array_free(order, TRUE);
+
   GtkWidget *hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   GtkWidget *lb = gtk_label_new(dt_collection_name(rule->prop));
   gtk_box_pack_start(GTK_BOX(hb), lb, TRUE, TRUE, 0);
+
+  GtkWidget *btu = dtgtk_button_new(dtgtk_cairo_paint_arrow, CPF_DIRECTION_UP, NULL);
+  gtk_widget_set_tooltip_text(btu, _("move filter up"));
+  gtk_widget_set_sensitive(btu, can_up);
+  g_object_set_data(G_OBJECT(btu), "rule", rule);
+  g_signal_connect(G_OBJECT(btu), "button-press-event", G_CALLBACK(_topbar_rule_move_up), self);
+  gtk_box_pack_start(GTK_BOX(hb), btu, FALSE, TRUE, 0);
+
+  GtkWidget *btd = dtgtk_button_new(dtgtk_cairo_paint_arrow, CPF_DIRECTION_DOWN, NULL);
+  gtk_widget_set_tooltip_text(btd, _("move filter down"));
+  gtk_widget_set_sensitive(btd, can_down);
+  g_object_set_data(G_OBJECT(btd), "rule", rule);
+  g_signal_connect(G_OBJECT(btd), "button-press-event", G_CALLBACK(_topbar_rule_move_down), self);
+  gtk_box_pack_start(GTK_BOX(hb), btd, FALSE, TRUE, 0);
+
   GtkWidget *btr = dtgtk_button_new(dtgtk_cairo_paint_remove, 0, NULL);
   g_object_set_data(G_OBJECT(btr), "rule", rule);
   g_signal_connect(G_OBJECT(btr), "button-press-event", G_CALLBACK(_topbar_rule_remove), self);
@@ -1732,18 +1940,14 @@ static void _topbar_rule_add(GtkWidget *widget, dt_lib_module_t *self)
   gtk_box_pack_start(GTK_BOX(gtk_widget_get_parent(widget)),
                      _topbar_menu_new_rule(&d->rule[d->nb_rules - 1], self), TRUE, TRUE, 0);
   gtk_widget_show_all(gtk_widget_get_parent(widget));
+  g_idle_add(_topbar_refresh_pref_menu, self);
 }
 
-static void _topbar_show_pref_menu(dt_lib_module_t *self, GtkWidget *bt)
+static GtkWidget *_topbar_pref_menu_build(dt_lib_module_t *self)
 {
   dt_lib_filtering_t *d = self->data;
 
-  // initialize the popover
-  d->topbar_popup = gtk_popover_new(bt);
-  g_object_set(G_OBJECT(d->topbar_popup), "transitions-enabled", FALSE, NULL);
-
   GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-  gtk_container_add(GTK_CONTAINER(d->topbar_popup), vbox);
 
   // fill the popover with all pinned rules
   GtkWidget *vbox2 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1751,13 +1955,14 @@ static void _topbar_show_pref_menu(dt_lib_module_t *self, GtkWidget *bt)
   dt_gui_add_class(lb, "dt_section_label");
   gtk_box_pack_start(GTK_BOX(vbox2), lb, TRUE, TRUE, 0);
 
-  for(int i = 0; i < d->nb_rules; i++)
+  GArray *order = _topbar_order_load(d);
+  for(guint k = 0; k < order->len; k++)
   {
-    if(d->rule[i].topbar)
-    {
+    const int i = _topbar_rule_index(d, g_array_index(order, int, k));
+    if(i >= 0)
       gtk_box_pack_start(GTK_BOX(vbox2), _topbar_menu_new_rule(&d->rule[i], self), TRUE, TRUE, 0);
-    }
   }
+  g_array_free(order, TRUE);
 
   // the "add new rule" part
   GtkWidget *nr = dt_bauhaus_combobox_new(NULL);
@@ -1776,6 +1981,40 @@ static void _topbar_show_pref_menu(dt_lib_module_t *self, GtkWidget *bt)
   dt_gui_add_class(btr, "dt_transparent_background");
   g_signal_connect(G_OBJECT(btr), "button-press-event", G_CALLBACK(_topbar_reset_press), self);
   gtk_box_pack_start(GTK_BOX(vbox), btr, TRUE, TRUE, 0);
+
+  return vbox;
+}
+
+static gboolean _topbar_refresh_pref_menu(gpointer user_data)
+{
+  dt_lib_module_t *self = (dt_lib_module_t *)user_data;
+  dt_lib_filtering_t *d = self->data;
+  if(!d->topbar_popup) return G_SOURCE_REMOVE;
+
+  GtkWidget *old = gtk_bin_get_child(GTK_BIN(d->topbar_popup));
+  GtkWidget *vbox = _topbar_pref_menu_build(self);
+  if(old) gtk_widget_destroy(old);
+  gtk_container_add(GTK_CONTAINER(d->topbar_popup), vbox);
+  gtk_widget_show_all(d->topbar_popup);
+  return G_SOURCE_REMOVE;
+}
+
+static void _topbar_show_pref_menu(dt_lib_module_t *self, GtkWidget *bt)
+{
+  dt_lib_filtering_t *d = self->data;
+
+  if(d->topbar_popup)
+  {
+    gtk_widget_destroy(d->topbar_popup);
+    d->topbar_popup = NULL;
+  }
+
+  // initialize the popover
+  d->topbar_popup = gtk_popover_new(bt);
+  g_object_set(G_OBJECT(d->topbar_popup), "transitions-enabled", FALSE, NULL);
+
+  GtkWidget *vbox = _topbar_pref_menu_build(self);
+  gtk_container_add(GTK_CONTAINER(d->topbar_popup), vbox);
 
   // show the popover
   GdkDevice *pointer = gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default()));
