@@ -3330,8 +3330,7 @@ void commit_params(dt_iop_module_t *self,
   // decomposition and non-local means denoises its finest detail band);
   // otherwise the enabled technique runs on its own. the strength slider is
   // global: when wavelets is off it also drives the standalone non-local means.
-  const float nlmeans_strength = p->wavelets_enabled ? p->nlmeans_strength
-                                                     : p->wavelets_strength;
+  const float nlmeans_strength = p->wavelets_strength;
 
   _commit_tech(&d->wavelets, &pp,
                p->wavelets_enabled, p->wavelets_auto,
