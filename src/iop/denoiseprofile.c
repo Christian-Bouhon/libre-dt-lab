@@ -681,10 +681,10 @@ int legacy_params_to11(dt_iop_module_t *self,
       memcpy(&v9, old_params, sizeof(v9)); // was v9 already
     dt_iop_denoiseprofile_params_v10_t *v10 = new_params;
 
-    // Start with a clean default. default_params is the current (v12) layout,
+    // Start with a clean default. default_params is the current (v13) layout,
     // of which v10 is a prefix, so take only what this version has room for:
     // new_params is a v11-sized allocation (see legacy_params below), and
-    // assigning a whole v12 through it would run off the end.
+    // assigning a whole v13 through it would run off the end.
     memcpy(v10, self->default_params, sizeof(*v10));
 
     v10->radius = v9.radius;
@@ -723,8 +723,8 @@ int legacy_params_to11(dt_iop_module_t *self,
   else if(new_version == 11)
   {
     // v11 and v10 are the same, just need to update strength when needed.
-    // Deliberately the v10 type: the current struct is v12, four bytes longer
-    // (compensate_hilite_pres), and new_params is only v11-sized.
+    // Deliberately the v10 type: the current struct is v13, larger, and
+    // new_params is only v11-sized.
     dt_iop_denoiseprofile_params_v10_t *v11 = new_params;
     if(old_version < 10)
     {
